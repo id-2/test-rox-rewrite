@@ -1,14 +1,15 @@
 use super::types::AIDiffResponse;
 use super::types::{PROMPT, REWRITE_MODEL};
-use crate::tool_context::{RequestContext, ToolScribe, ToolServiceContext};
-use ai::tool::{AsyncTool, ToolCallError, ToolResult};
+use crate::tool_context::ToolScribe;
 use ai::types::{MessageBuilder, RequestBuilder};
 use ai_format::document::Document;
+use ai_toolset::{AsyncTool, RequestContext, ServiceContext, ToolCallError, ToolResult};
 use anyhow::Error;
 use async_trait::async_trait;
 use model::document::FileType;
 use schemars::JsonSchema;
 use serde::Deserialize;
+use std::sync::Arc;
 
 #[derive(Deserialize, JsonSchema, Debug, Clone)]
 #[schemars(
@@ -27,40 +28,33 @@ pub struct MarkdownRewrite {
 }
 
 #[async_trait]
-impl AsyncTool<ToolServiceContext, RequestContext> for MarkdownRewrite {
+impl AsyncTool<Arc<ToolScribe>> for MarkdownRewrite {
     type Output = AIDiffResponse;
 
-    #[tracing::instrument(skip_all, fields(user_id=?request_context.user_id), err)]
+    #[tracing::instrument(skip_all, fields(user_id=?(*request_context.user_id).as_ref()), err)]
     async fn call(
         &self,
-        sc: ToolServiceContext,
+        scribe: ServiceContext<Arc<ToolScribe>>,
         request_context: RequestContext,
     ) -> ToolResult<Self::Output> {
         tracing::info!(markdown_file_id=?self.markdown_file_id, "Rewrite params");
 
-        rewrite_markdown(
-            self.clone(),
-            &sc.scribe,
-            &request_context.user_id,
-            request_context.jwt_token.clone(),
-        )
-        .await
-        .map_err(|err| ToolCallError {
-            description: "An internal error occured rewriting generating rewrite".into(),
-            internal_error: err,
-        })
+        rewrite_markdown(self.clone(), &scribe)
+            .await
+            .map_err(|err| ToolCallError {
+                description: "An internal error occured rewriting generating rewrite".into(),
+                internal_error: err,
+            })
     }
 }
 
 pub async fn rewrite_markdown(
     request: MarkdownRewrite,
     scribe: &ToolScribe,
-    _user_id: &str,
-    jwt: String,
 ) -> Result<AIDiffResponse, Error> {
     let document = scribe
         .document
-        .fetch_with_auth(request.markdown_file_id.clone(), jwt)
+        .fetch(request.markdown_file_id.clone())
         .document_content()
         .await?;
     if document.file_type() != FileType::Md {

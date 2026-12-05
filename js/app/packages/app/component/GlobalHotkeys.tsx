@@ -2,51 +2,107 @@ import { useOpenInstructionsMd } from '@core/component/AI/util/instructions';
 import { useSettingsState } from '@core/constant/SettingsState';
 import { TOKENS } from '@core/hotkey/tokens';
 import type { ValidHotkey } from '@core/hotkey/types';
-import { useBigChat } from '@core/signal/layout';
-import { AiInstructionsIcon } from '@service-storage/instructionsMd';
+import { AiInstructionsIcon } from '@queries/storage/instructions-md';
 import { registerHotkey } from 'core/hotkey/hotkeys';
-import { createMemo } from 'solid-js';
+import { createMemo, onCleanup } from 'solid-js';
+import { useLogout } from '@core/auth/logout';
+import LogoutIcon from '@icon/regular/sign-out.svg';
+import UserIcon from '@icon/regular/user.svg';
 import {
-  beveledCorners,
-  blackBezels,
   monochromeIcons,
-  setBeveledCorners,
-  setBlackBezels,
   setDarkModeTheme,
   setLightModeTheme,
   setMonochromeIcons,
   setThemeShouldMatchSystem,
   themeShouldMatchSystem,
   themes,
-  toggleGutterSize,
 } from '../../block-theme/signals/themeSignals';
 import { applyTheme } from '../../block-theme/utils/themeUtils';
 import { globalSplitManager } from '../signal/splitLayout';
-import { playSound } from '../util/sound';
+import { CommandState } from './command';
 import {
-  konsoleOpen,
-  resetKonsoleMode,
-  toggleKonsoleVisibility,
-} from './command/state';
-import { CREATABLE_BLOCKS, setCreateMenuOpen } from './Launcher';
+  CREATABLE_BLOCKS,
+  createMenuOpen,
+  setCreateMenuOpen,
+} from './Launcher';
 import { useSplitLayout } from './split-layout/layout';
+import {
+  openFilePicker,
+  openFolderPicker,
+  handleFolderSelect,
+} from '@core/util/upload';
+import { useHandleFileUpload } from '@app/util/handleFileUpload';
+import Upload from '@icon/regular/upload.svg';
+import { useAnalytics } from '@app/component/analytics-context';
+import { useSubscribeToKeypress } from '@app/signal/hotkeyRoot';
+import { debounce } from '@solid-primitives/scheduled';
+
+function useHotkeyAnalytics(): void {
+  const analytics = useAnalytics();
+
+  const track = (
+    description: string,
+    token: string | undefined,
+    key: string
+  ) => {
+    analytics.track('hotkey_use', {
+      action: description,
+      token,
+      key,
+    });
+  };
+
+  const debouncedTrack = debounce(track, 250);
+
+  let lastFired: string | undefined;
+  useSubscribeToKeypress((context) => {
+    // Only track when a command was actually executed
+    if (!context.commandCaptured) return;
+
+    const command = context.commandCaptured;
+    const description =
+      typeof command.description === 'function'
+        ? command.description()
+        : command.description;
+
+    const pressedKeysString = context.pressedKeysString;
+
+    // If we keep firing the same key, we can debounce the track call to avoid
+    // sending many of the same event (like for tab, j, k, etc.). Otherwise, we
+    // can just track normally for unique events
+    let trackFn = lastFired === pressedKeysString ? debouncedTrack : track;
+
+    if (lastFired !== pressedKeysString) {
+      debouncedTrack.clear();
+    }
+
+    trackFn(description, command.hotkeyToken, pressedKeysString);
+
+    lastFired = pressedKeysString;
+  });
+
+  onCleanup(() => {
+    debouncedTrack.clear();
+  });
+}
 
 export default function GlobalShortcuts() {
-  const [_, setBigChatOpen] = useBigChat();
+  const canFit = () => globalSplitManager()?.canAppendSplit() ?? true;
 
-  const canFit = () =>
-    globalSplitManager()?.resizeContext()?.canFit({ minSize: 400 }) ?? true;
-  const { toggleSettings } = useSettingsState();
+  const analytics = useAnalytics();
+
+  useHotkeyAnalytics();
+
+  const { toggleSettings, openSettings } = useSettingsState();
+  const logout = useLogout();
+
+  const handleFileUpload = useHandleFileUpload();
 
   const handleCommandMenu = () => {
-    const wasOpen = konsoleOpen();
-    resetKonsoleMode();
-    toggleKonsoleVisibility();
-    // Play sound when opening (not closing)
-    if (!wasOpen) {
-      playSound('Kick - Struct - Tight Minimal 4');
+    if (!CommandState.isOpen()) {
+      analytics.track('command_menu_open', { from: 'global_hotkey' });
     }
-    return;
+    CommandState.toggle();
   };
 
   const createCommandScope = registerHotkey({
@@ -55,6 +111,12 @@ export default function GlobalShortcuts() {
     scopeId: 'global',
     description: 'Create',
     keyDownHandler: () => {
+      const willOpen = !createMenuOpen();
+
+      if (willOpen) {
+        analytics.track('create_menu_open', { from: 'global_hotkey' });
+      }
+
       setCreateMenuOpen((prev) => !prev);
       return true;
     },
@@ -95,40 +157,40 @@ export default function GlobalShortcuts() {
     hotkey: 'cmd+k',
     scopeId: 'global',
     description: () => {
-      return konsoleOpen() ? 'Close command menu' : 'Open command menu';
+      return CommandState.isOpen() ? 'Close command menu' : 'Open command menu';
     },
     keyDownHandler: () => {
+      console.log('## CMD K - global');
       handleCommandMenu();
       return true;
     },
     displayPriority: 10,
-    hide: konsoleOpen,
+    hide: CommandState.isOpen,
     runWithInputFocused: true,
   });
 
-  registerHotkey({
-    hotkeyToken: TOKENS.global.toggleBigChat,
-    hotkey: 'cmd+j',
-    scopeId: 'global',
-    description: 'Toggle big chat',
-    keyDownHandler: () => {
-      setBigChatOpen((v) => !v);
-      return true;
-    },
-    runWithInputFocused: true,
-  });
+  const { openWithSplit } = useSplitLayout();
 
-  const { insertSplit } = useSplitLayout();
+  const createNewSplit = () => {
+    analytics.track('split_created', { from: 'global_hotkey' });
+    openWithSplit(
+      { type: 'component', id: 'inbox' },
+      {
+        referredFrom: 'hotkey',
+        allowDuplicate: true,
+        preferNewSplit: true,
+      }
+    );
+    return true;
+  };
+
   registerHotkey({
     hotkeyToken: TOKENS.global.createNewSplit,
     hotkey: 'cmd+\\',
     scopeId: 'global',
     description: 'Create new split',
     condition: canFit,
-    keyDownHandler: () => {
-      insertSplit({ type: 'component', id: 'unified-list' }, 'hotkey');
-      return true;
-    },
+    keyDownHandler: createNewSplit,
     runWithInputFocused: true,
   });
 
@@ -137,10 +199,7 @@ export default function GlobalShortcuts() {
     scopeId: 'global',
     description: 'Create new split',
     condition: canFit,
-    keyDownHandler: () => {
-      insertSplit({ type: 'component', id: 'unified-list' }, 'hotkey');
-      return true;
-    },
+    keyDownHandler: createNewSplit,
   });
 
   registerHotkey({
@@ -150,6 +209,28 @@ export default function GlobalShortcuts() {
     description: 'Toggle settings',
     keyDownHandler: () => {
       toggleSettings();
+      return true;
+    },
+    runWithInputFocused: true,
+  });
+
+  registerHotkey({
+    scopeId: 'global',
+    description: 'Account',
+    icon: UserIcon,
+    keyDownHandler: () => {
+      openSettings('Account');
+      return true;
+    },
+    runWithInputFocused: true,
+  });
+
+  registerHotkey({
+    scopeId: 'global',
+    description: 'Logout',
+    icon: LogoutIcon,
+    keyDownHandler: () => {
+      logout();
       return true;
     },
     runWithInputFocused: true,
@@ -185,6 +266,7 @@ export default function GlobalShortcuts() {
       description: `${theme.name}`,
       keyDownHandler: () => {
         applyTheme(theme.id);
+        analytics.track('theme_changed', { themeId: theme.id });
         return true;
       },
       runWithInputFocused: true,
@@ -207,6 +289,7 @@ export default function GlobalShortcuts() {
       description: `${theme.name}`,
       keyDownHandler: () => {
         setLightModeTheme(theme.id);
+        analytics.track('theme_changed', { themeId: theme.id });
         return true;
       },
       runWithInputFocused: true,
@@ -229,6 +312,7 @@ export default function GlobalShortcuts() {
       description: `${theme.name}`,
       keyDownHandler: () => {
         setDarkModeTheme(theme.id);
+        analytics.track('theme_changed', { themeId: theme.id });
         return true;
       },
       runWithInputFocused: true,
@@ -260,33 +344,29 @@ export default function GlobalShortcuts() {
 
   registerHotkey({
     scopeId: 'global',
-    description: 'Toggle beveled corners',
+    description: 'Upload files',
+    icon: () => <Upload class="size-4" />,
     keyDownHandler: () => {
-      setBeveledCorners(!beveledCorners());
+      openFilePicker({ multiple: true }, async (files) => {
+        await handleFileUpload(files, false);
+      });
       return true;
     },
-    runWithInputFocused: true,
   });
 
   registerHotkey({
     scopeId: 'global',
-    description: 'Toggle black bezels',
+    description: 'Upload folders',
+    icon: () => <Upload class="size-4" />,
     keyDownHandler: () => {
-      setBlackBezels(!blackBezels());
+      openFolderPicker({ multiple: true }, async (files) => {
+        await handleFolderSelect(files, async (entries) => {
+          await handleFileUpload(entries, false);
+        });
+      });
       return true;
     },
-    runWithInputFocused: true,
   });
 
-  registerHotkey({
-    scopeId: 'global',
-    description: 'Toggle gutter size',
-    keyDownHandler: () => {
-      toggleGutterSize();
-      return true;
-    },
-    runWithInputFocused: true,
-  });
-
-  return '';
+  return null;
 }

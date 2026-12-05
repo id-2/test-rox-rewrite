@@ -4,7 +4,6 @@ import {
   StaticSplitLabel,
 } from '@app/component/split-layout/components/SplitLabel';
 import { SplitToolbarLeft } from '@app/component/split-layout/components/SplitToolbar';
-import { isInBlock } from '@core/block';
 import { FileDropOverlay } from '@core/component/FileDropOverlay';
 import { RecipientSelector } from '@core/component/RecipientSelector';
 import { fileFolderDrop } from '@core/directive/fileFolderDrop';
@@ -16,12 +15,9 @@ import {
   type WithCustomUserInput,
 } from '@core/user';
 import { handleFileFolderDrop } from '@core/util/upload';
+import InfoIcon from '@icon/regular/info.svg';
 import { createEffect, createMemo, createSignal, on, Show } from 'solid-js';
 import { createStore } from 'solid-js/store';
-import {
-  isDraggingOverChannelSignal,
-  isValidChannelDragSignal,
-} from '../signal/attachment';
 import { handleFileUpload } from '../utils/inputAttachments';
 import { DraftChannelInput } from './ChannelInput';
 
@@ -31,12 +27,6 @@ export function ChannelCompose() {
   const [channelName, setChannelName] = createSignal<string>('');
 
   const [isDraggedOver, setIsDraggedOver] = createSignal(false);
-  const [isValidChannelDrag] = isInBlock()
-    ? isValidChannelDragSignal
-    : createSignal(true);
-  const [isDraggingOverChannel, setIsDraggingOverChannel] = isInBlock()
-    ? isDraggingOverChannelSignal
-    : createSignal(false);
 
   const [channelInputAttachmentsStore, setChannelInputAttachmentsStore] =
     createStore<Record<string, InputAttachment[]>>({});
@@ -117,7 +107,6 @@ export function ChannelCompose() {
         class="relative flex flex-col w-full h-full panel"
         use:fileFolderDrop={{
           onDrop: (files, folders) => {
-            setIsDraggingOverChannel(false);
             handleFileFolderDrop(files, folders, (uploadEntries) =>
               handleFileUpload(uploadEntries, {
                 store: channelInputAttachmentsStore,
@@ -134,20 +123,15 @@ export function ChannelCompose() {
           },
         }}
       >
-        <Show when={isDraggedOver() || isDraggingOverChannel()}>
-          <FileDropOverlay valid={isValidChannelDrag()}>
-            <Show when={!isValidChannelDrag()}>
-              <div class="font-mono text-failure">
-                [!] Invalid attachment file
-              </div>
-            </Show>
+        <Show when={isDraggedOver()}>
+          <FileDropOverlay valid={true}>
             <div class="font-mono">
               Drop any file here to add it to the conversation
             </div>
           </FileDropOverlay>
         </Show>
-        <div class="pt-2 h-full grow w-full overflow-y-auto px-4">
-          <div class="macro-message-width mx-auto pb-1 h-full">
+        <div class="pt-2 h-full grow w-full overflow-y-auto @min-[40rem]:px-4">
+          <div class="macro-message-width macro-message-padding mx-auto pb-1 h-full">
             <input
               type="text"
               value={channelName()}
@@ -169,10 +153,19 @@ export function ChannelCompose() {
               triedToSubmit={triedToSubmit}
               focusOnMount
             />
+            <div class="mt-6 p-3 flex flex-row items-center border border-edge-muted text-ink-placeholder rounded-md">
+              <InfoIcon class="shrink-0 size-8 mr-4 fill-edge" />
+              <p class="text-xs">
+                Send a Macro message to anyone. Share your files, tasks, emails;
+                you can <code>@mention</code> anything. If your message
+                recipient is not already a Macro user, they will receive an
+                email letting them know they received a message on Macro.
+              </p>
+            </div>
           </div>
         </div>
-        <div class="shrink-0 w-full px-4 pb-2">
-          <div class="mx-auto w-full macro-message-width">
+        <div class="shrink-0 w-full pb-2 @min-[40rem]:px-4">
+          <div class="mx-auto w-full macro-message-width macro-message-padding">
             <DraftChannelInput
               selectedRecipients={selectedRecipients}
               channelName={channelName}

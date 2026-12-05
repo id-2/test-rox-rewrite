@@ -6,7 +6,7 @@ use axum::{
 use futures::StreamExt;
 use macro_user_id::cowlike::CowLike;
 use model::{
-    document::{BasicDocument, build_cloud_storage_bucket_document_key},
+    document::{BasicDocument, build_extensionless_document_key},
     response::{ErrorResponse, GenericErrorResponse, GenericSuccessResponse},
 };
 use model_user::axum_extractor::MacroUserExtractor;
@@ -168,11 +168,10 @@ pub async fn handler(
                     None => format!("{ONBOARDING_FOLDER_NAME}/{}", uri_document_name),
                 };
 
-                let target_key = build_cloud_storage_bucket_document_key(
+                let target_key = build_extensionless_document_key(
                     user_id.as_ref(),
                     &document.document_id,
                     document.document_version_id,
-                    deref_file_type,
                 );
 
                 match deref_file_type {
@@ -244,18 +243,6 @@ pub async fn handler(
         )
             .into_response()
     })?;
-
-    // Flagging this off for now until we have a dedicated "onboarding" user
-    // let _ = ctx
-    //     .comms_service_client
-    //     .create_welcome_message(CreateWelcomeMessageRequest {
-    //         welcome_user_id: "macro|mary@macro.com".to_string(),
-    //         to_user_id: user_context.user_id.clone(),
-    //     })
-    //     .await
-    //     .inspect_err(|e| {
-    //         tracing::error!(error=?e, "unable to create welcome message");
-    //     });
 
     Ok((StatusCode::OK, Json(GenericSuccessResponse::default())).into_response())
 }

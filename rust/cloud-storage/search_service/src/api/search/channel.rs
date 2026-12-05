@@ -2,8 +2,8 @@ use crate::api::search::simple::SearchError;
 use indexmap::IndexMap;
 use std::collections::HashMap;
 
-use crate::api::ApiContext;
-use model::comms::{ChannelHistoryInfo, GetChannelsHistoryRequest};
+use crate::api::context::SearchHandlerState;
+use model::comms::ChannelHistoryInfo;
 use models_search::channel::{
     ChannelSearchResponseItem, ChannelSearchResponseItemWithMetadata, ChannelSearchResult,
 };
@@ -13,7 +13,7 @@ use sqlx::types::Uuid;
 /// Enriches channel message search results with metadata
 #[tracing::instrument(skip(ctx, results), err)]
 pub(in crate::api::search) async fn enrich_channels(
-    ctx: &ApiContext,
+    ctx: &SearchHandlerState,
     user_id: &str,
     results: Vec<opensearch_client::search::model::SearchHit>,
 ) -> Result<Vec<ChannelSearchResponseItemWithMetadata>, SearchError> {
@@ -29,19 +29,18 @@ pub(in crate::api::search) async fn enrich_channels(
     // Extract channel IDs from results
     let channel_ids: Vec<Uuid> = results.iter().map(|r| r.entity_id).collect();
 
-    // Fetch channel metadata from comms service
-    let channel_histories = ctx
-        .comms_service_client
-        .get_channels_history(GetChannelsHistoryRequest {
-            user_id: user_id.to_string(),
-            channel_ids,
-        })
-        .await
-        .map_err(|e| SearchError::InternalError(e.into()))?;
+    // Fetch channel metadata directly from DB
+    let channel_histories = comms_db_client::activity::get_activity::get_channel_history_info(
+        &ctx.db,
+        user_id,
+        &channel_ids,
+    )
+    .await
+    .map_err(|e| SearchError::InternalError(e.into()))?;
 
     // Construct enriched results
-    let enriched_results = construct_search_result(results, channel_histories.channels_history)
-        .map_err(SearchError::InternalError)?;
+    let enriched_results =
+        construct_search_result(results, channel_histories).map_err(SearchError::InternalError)?;
 
     Ok(enriched_results)
 }
@@ -90,10 +89,10 @@ pub fn construct_search_result(
             if let Some(info) = channel_histories.get(&entity_id) {
                 let info = info.clone();
                 let metadata = models_search::channel::ChannelMetadata {
-                    created_at: info.created_at.timestamp(),
-                    updated_at: info.updated_at.timestamp(),
-                    viewed_at: info.viewed_at.map(|a| a.timestamp()),
-                    interacted_at: info.interacted_at.map(|a| a.timestamp()),
+                    created_at: info.created_at,
+                    updated_at: info.updated_at,
+                    viewed_at: info.viewed_at,
+                    interacted_at: info.interacted_at,
                 };
                 Some(ChannelSearchResponseItemWithMetadata {
                     metadata: Some(metadata),

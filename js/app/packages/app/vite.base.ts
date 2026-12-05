@@ -85,11 +85,19 @@ export const createAppViteConfig = ({
                 entryFileNames: `assets/[name].js`,
                 chunkFileNames: `assets/[name].js`,
                 assetFileNames: `assets/[name].[ext]`,
+                manualChunks: {
+                  katex: ['katex'],
+                  pdfjs: ['pdfjs-dist'],
+                },
               }
             : {
                 format: 'es',
                 chunkFileNames: '[name]-[hash].js',
                 entryFileNames: '[name]-[hash].js',
+                manualChunks: {
+                  katex: ['katex'],
+                  pdfjs: ['pdfjs-dist'],
+                },
               },
         },
         assetsInlineLimit: (filePath) => {

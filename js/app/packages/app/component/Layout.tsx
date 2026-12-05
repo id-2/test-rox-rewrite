@@ -1,42 +1,61 @@
+import { ROUTER_BASE_CONCAT } from '@app/constants/routerBase';
 import { mountGlobalFocusListener } from '@app/signal/focus';
 import { useIsAuthenticated } from '@core/auth';
 import { Resize } from '@core/component/Resize';
-import { useABTest } from '@core/constant/ABTest';
 import { usePaywallState } from '@core/constant/PaywallState';
-import { isMobileWidth } from '@core/mobile/mobileWidth';
+import { virtualKeyboardVisible } from '@core/mobile/virtualKeyboard';
 import {
   LAYOUT_CONTEXT_ID,
   setPersistedLayoutSizes,
 } from '@core/signal/layout';
+import { updateCookie } from '@core/util/cookies';
 import { type RouteSectionProps, useLocation } from '@solidjs/router';
+import { cn } from '@ui/utils/classname';
 import { attachGlobalDOMScope } from 'core/hotkey/hotkeys';
-import { createEffect, onCleanup, onMount, Show, Suspense } from 'solid-js';
-import { updateCookie } from '../util/updateCookie';
+import { createEffect, createSignal, onMount, Show, Suspense } from 'solid-js';
 import Banner from './banner/Banner';
 import { GlobalBulkEditEntityModal } from './bulk-edit-entity/BulkEditEntityModal';
-import { KommandMenu } from './command/Konsole';
+import { GlobalShareModal } from './global-share-modal/GlobalShareModal';
+import { CommandMenu } from './command';
 import GlobalShortcuts from './GlobalHotkeys';
 import { ItemDndProvider } from './ItemDragAndDrop';
 import { createMenuOpen, Launcher, setCreateMenuOpen } from './Launcher';
 import { Paywall } from './paywall/Paywall';
-import { QuickCreateMenu } from './QuickCreateMenu';
-import { RightbarWrapper } from './rightbar/Rightbar';
+import { PropertyEditorModal } from './property-edit-modal/PropertyEditorModal';
 import { SettingsWrapper } from './settings/SettingsWrapper';
-import { ShortcutsHelper } from './settings/ShortcutsHelper';
+import { useAppSquishHandlers } from './useAppSquishHandlers';
+import {
+  AppSidebar,
+  type SidebarState,
+} from '@app/component/app-sidebar/sidebar';
+import { isMobile } from '@core/mobile/isMobile';
+import { MobileDock } from './mobile/MobileDock';
+import { MobileSearchOuter } from './mobile/MobileSearch';
+import { makePersisted } from '@solid-primitives/storage';
 
 const AUTH_URLS = [
-  '/app/login',
-  '/app/login/popup',
-  '/app/login/popup/success',
-  '/app/onboarding',
-  '/app/signup',
-  '/app/email-signup-callback',
+  `${ROUTER_BASE_CONCAT}login`,
+  `${ROUTER_BASE_CONCAT}login/popup`,
+  `${ROUTER_BASE_CONCAT}login/popup/success`,
+  `${ROUTER_BASE_CONCAT}onboarding`,
+  `${ROUTER_BASE_CONCAT}signup`,
+  `${ROUTER_BASE_CONCAT}email-signup-callback`,
+  `${ROUTER_BASE_CONCAT}welcome`,
 ];
+
+export const [sidebarState, setSidebarState] = makePersisted(
+  createSignal<SidebarState>(!isMobile() ? 'expanded' : 'hidden'),
+  {
+    name: 'sidebar-state',
+  }
+);
 
 export function Layout(props: RouteSectionProps) {
   const isAuthenticated = useIsAuthenticated();
   const { paywallOpen, showPaywall } = usePaywallState();
   const location = useLocation();
+
+  useAppSquishHandlers();
 
   // save last_path to cookie
   createEffect(() => {
@@ -54,43 +73,12 @@ export function Layout(props: RouteSectionProps) {
     });
   });
 
-  // We are tracking viewport height, and using that to set a CSS variable and the viewport offset, so that we can properly constrain the viewport-height for mobile in response to changes such as the virtual keyboard appearing
-  const handleResize = () => {
-    if (window.visualViewport) {
-      // Set the CSS variable with the calculated height
-      document.documentElement.style.setProperty(
-        '--viewport-height',
-        `${window.visualViewport.height}px`
-      );
-    }
-  };
-
   onMount(() => {
-    if (window.visualViewport) {
-      window.visualViewport.addEventListener('resize', handleResize);
-      window.visualViewport.addEventListener('scroll', handleResize);
-      handleResize();
-    }
-
     if (sessionStorage.getItem('showUpgradeModal') === 'true') {
       showPaywall();
       sessionStorage.removeItem('showUpgradeModal');
     }
   });
-
-  onCleanup(() => {
-    if (window.visualViewport) {
-      window.visualViewport.removeEventListener('resize', handleResize);
-      window.visualViewport.removeEventListener('scroll', handleResize);
-    }
-  });
-
-  // This effect handles transitioning from desktop to mobile width to ensure sidebar state is properly reset
-  createEffect((_prevMobileWidth: boolean | undefined) => {
-    const currentMobileWidth = isMobileWidth();
-    // Note: No longer need to reset resizable context since we use simple boolean signal
-    return currentMobileWidth;
-  }, isMobileWidth());
 
   // This effect is to handle moving from unauthenticated to authenticated
   createEffect((prevAuth: boolean | undefined) => {
@@ -106,36 +94,36 @@ export function Layout(props: RouteSectionProps) {
 
   mountGlobalFocusListener();
 
-  useABTest();
-
   attachGlobalDOMScope(document.body);
 
   return (
     <div
-      class="relative flex flex-col justify-between w-dvw h-dvh"
-      style={{
-        'padding-top':
-          'max(env(safe-area-inset-top, 0px), var(--tauri-inset-top, 0px))',
-        'padding-bottom':
-          'max(env(safe-area-inset-bottom, 0px), var(--tauri-inset-bottom, 0px))',
-        'padding-left':
-          'max(env(safe-area-inset-left, 0px), var(--tauri-inset-left, 0px))',
-        'padding-right':
-          'max(env(safe-area-inset-right, 0px), var(--tauri-inset-right, 0px))',
-      }}
+      class={cn(
+        'relative flex flex-col justify-between w-dvw h-[calc(var(--dvh,1dvh)*100)] pt-[var(--safe-top)] pl-[var(--safe-left)] pr-[var(--safe-right)]',
+        {
+          'pb-[var(--safe-bottom)]': !virtualKeyboardVisible(),
+        }
+      )}
     >
       <Suspense>
         <Show when={isAuthenticated()}>
           <GlobalShortcuts />
+          <Show when={!isMobile()}>
+            <Suspense>
+              <CommandMenu />
+            </Suspense>
+          </Show>
           <Suspense>
-            <KommandMenu />
+            <PropertyEditorModal />
           </Suspense>
-          <QuickCreateMenu />
           <GlobalBulkEditEntityModal />
-          <ShortcutsHelper />
+          <GlobalShareModal />
         </Show>
         <Show
-          when={!isAuthenticated() && !AUTH_URLS.includes(location.pathname)}
+          when={
+            isAuthenticated() === false &&
+            !AUTH_URLS.includes(location.pathname)
+          }
         >
           <Banner />
         </Show>
@@ -147,9 +135,29 @@ export function Layout(props: RouteSectionProps) {
       <Show when={paywallOpen()}>
         <Paywall />
       </Show>
-      <div class="grow-1">
+      <div class="max-h-full grow-1 flex">
+        <Show
+          when={
+            !isMobile() &&
+            isAuthenticated() &&
+            !AUTH_URLS.includes(location.pathname)
+          }
+        >
+          <AppSidebar
+            sidebarState={sidebarState()}
+            onOpenChange={(open) => {
+              if (!open) {
+                setSidebarState(isMobile() ? 'hidden' : 'slim');
+                return;
+              }
+
+              setSidebarState('expanded');
+            }}
+          />
+        </Show>
+
         <Resize.Zone
-          gutter={4}
+          gutter={2}
           direction="horizontal"
           class="flex-1 w-full min-h-0 font-sans text-ink caret-accent"
           id={'main-layout'}
@@ -158,11 +166,23 @@ export function Layout(props: RouteSectionProps) {
             <Resize.Panel id={LAYOUT_CONTEXT_ID} minSize={250}>
               {props.children}
             </Resize.Panel>
-            <RightbarWrapper />
             <SettingsWrapper />
           </ItemDndProvider>
         </Resize.Zone>
       </div>
+      <Show
+        when={
+          isMobile() &&
+          !virtualKeyboardVisible() &&
+          isAuthenticated() &&
+          !AUTH_URLS.includes(location.pathname)
+        }
+      >
+        <MobileDock />
+      </Show>
+      <Show when={isMobile()}>
+        <MobileSearchOuter />
+      </Show>
       <Suspense>
         <Show
           when={isAuthenticated() && !AUTH_URLS.includes(location.pathname)}

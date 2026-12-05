@@ -1,14 +1,13 @@
 use crate::api::context::ApiContext;
 use anyhow::Context;
 use axum::Router;
-use axum::extract::Request;
 use axum::http::HeaderName;
-use axum::http::Method;
-use axum::middleware::Next;
 use macro_auth::constant::MACRO_REFRESH_TOKEN_HEADER;
+use macro_tower_layers::MacroRequestIdAndTracingLayer;
 use native_app_service::inbound::RouterState;
+use std::net::SocketAddr;
+use std::time::Duration;
 use tower::ServiceBuilder;
-use tower_http::trace::TraceLayer;
 use utoipa::OpenApi;
 use utoipa_swagger_ui::SwaggerUi;
 
@@ -18,7 +17,6 @@ pub(crate) mod context;
 // Routes
 #[allow(unused_imports)]
 mod email;
-#[allow(unused_imports)]
 mod link;
 #[allow(unused_imports)]
 mod merge;
@@ -32,7 +30,6 @@ mod oauth;
 mod oauth2;
 mod permissions;
 mod session;
-mod team;
 mod user;
 mod webhooks;
 
@@ -47,9 +44,10 @@ pub async fn setup_and_serve(state: ApiContext, port: usize) -> anyhow::Result<(
     )]);
 
     let env = state.environment;
+
     let app = api_router(state.clone())
         .with_state(state)
-        .layer(ServiceBuilder::new().layer(TraceLayer::new_for_http()))
+        .layer(MacroRequestIdAndTracingLayer::new(Duration::from_millis(200)).into_inner())
         // The health router is attached here so we don't attach the logging middleware to it
         .merge(health::router())
         .layer(cors)
@@ -63,9 +61,12 @@ pub async fn setup_and_serve(state: ApiContext, port: usize) -> anyhow::Result<(
         &env,
         &port
     );
-    axum::serve(listener, app.into_make_service())
-        .await
-        .context("error starting service")
+    axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .await
+    .context("error starting service")
 }
 
 fn api_router(state: ApiContext) -> Router<ApiContext> {
@@ -83,24 +84,49 @@ fn api_router(state: ApiContext) -> Router<ApiContext> {
         .nest("/oauth2", oauth2::router())
         .nest("/user", user::router(state.clone(), state.jwt_args.clone()))
         .nest(
-            "/team",
-            team::router(state.jwt_args.clone()).layer(ServiceBuilder::new().layer(
-                axum::middleware::from_fn(macro_middleware::tracking::attach_ip_context_handler),
+            "/link",
+            link::router(state.clone()).layer(ServiceBuilder::new().layer(
+                axum::middleware::from_fn_with_state(
+                    state.jwt_args.clone(),
+                    macro_middleware::auth::decode_jwt::handler,
+                ),
             )),
         )
-        .nest("/jwt", jwt::router(state.jwt_args))
+        .nest(
+            "/team",
+            teams::inbound::axum_router::teams_router(
+                teams::inbound::axum_router::TeamRouterState {
+                    service: state.teams_service.clone(),
+                },
+            )
+            .layer(
+                ServiceBuilder::new().layer(axum::middleware::from_fn_with_state(
+                    state.jwt_args.clone(),
+                    macro_middleware::auth::decode_jwt::handler,
+                )),
+            ),
+        )
+        .nest(
+            "/referral",
+            referral::inbound::axum_router::referral_router(
+                referral::inbound::axum_router::ReferralRouterState {
+                    service: state.referral_service.clone(),
+                    rate_limiter: state.rate_limit_service.clone(),
+                },
+            )
+            .layer(
+                ServiceBuilder::new().layer(axum::middleware::from_fn_with_state(
+                    state.jwt_args.clone(),
+                    macro_middleware::auth::decode_jwt::handler,
+                )),
+            ),
+        )
+        .nest("/jwt", jwt::router(state.jwt_args.clone()))
         .nest("/session", session::router())
         .nest(
             "/webhooks",
             webhooks::router().layer(ServiceBuilder::new().layer(axum::middleware::from_fn(
-                |req: Request, next: Next| async move {
-                    match req.method() {
-                        &Method::PUT | &Method::POST | &Method::PATCH | &Method::DELETE => {
-                            tokio::task::spawn(next.run(req)).await.unwrap()
-                        }
-                        _ => next.run(req).await,
-                    }
-                },
+                macro_middleware::connection_drop_prevention_handler,
             ))),
         )
 }

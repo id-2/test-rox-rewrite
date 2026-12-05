@@ -1,15 +1,16 @@
 import { useEmailContext } from '@block-email/component/EmailContext';
 import type {
-  MessageToSendDbId,
-  MessageWithBodyReplyless,
+  ApiDraftOutputDbId,
+  ApiMessage,
 } from '@service-email/generated/schemas';
 import { type Accessor, createMemo, type Setter, Show } from 'solid-js';
 import { decodeBase64Utf8 } from '../util/decodeBase64';
+import { plainTextToHtml } from '../util/plainTextToHtml';
 import { BaseInput } from './BaseInput';
 
 interface EmailInputProps {
-  replyingTo: Accessor<MessageWithBodyReplyless>;
-  draft?: MessageWithBodyReplyless;
+  replyingTo: Accessor<ApiMessage | undefined>;
+  draft?: ApiMessage;
   setShowReply?: Setter<boolean>;
   markdownDomRef?: (ref: HTMLDivElement) => void | HTMLDivElement;
 }
@@ -19,12 +20,16 @@ export function EmailInput(props: EmailInputProps) {
 
   const draftHTML = createMemo(() => {
     const encoded = props.draft?.body_html_sanitized;
-    if (!encoded) return '';
+    if (!encoded) {
+      const plainText = props.draft?.body_text;
+      if (!plainText) return '';
+      return plainTextToHtml(plainText);
+    }
     const decodedHtml = decodeBase64Utf8(encoded);
     return decodedHtml;
   });
 
-  function afterSend(newMessageId: MessageToSendDbId | null) {
+  function afterSend(newMessageId: ApiDraftOutputDbId | null) {
     // Refresh to get the new message
     ctx.query.refetch();
 
@@ -33,7 +38,7 @@ export function EmailInput(props: EmailInputProps) {
   }
 
   return (
-    <Show when={props.replyingTo() && ctx.drafts.initialDraftsSettled()}>
+    <Show when={ctx.drafts.initialDraftsSettled()}>
       <BaseInput
         replyingTo={props.replyingTo}
         draft={props.draft}
@@ -42,6 +47,7 @@ export function EmailInput(props: EmailInputProps) {
         onMarkDone={ctx.archiveThread}
         setShowReply={props.setShowReply}
         markdownDomRef={props.markdownDomRef}
+        isEditingExisting={props.replyingTo() == null && props.draft != null}
       />
     </Show>
   );

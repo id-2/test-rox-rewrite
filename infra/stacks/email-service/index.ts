@@ -42,6 +42,7 @@ const AUDIENCE = aws.secretsmanager
   .apply((secret) => secret.secretString);
 const ISSUER = config.require(`fusionauth_issuer`);
 const NOTIFICATIONS_ENABLED = config.require(`notifications_enabled`);
+const SENT_UNDO_DELAY_SECS = config.require(`sent_undo_delay_secs`);
 const REDIS_RATE_LIMIT_REQS = config.require(`redis_rate_limit_reqs`);
 const REDIS_RATE_LIMIT_REQS_BACKFILL = config.require(
   `redis_rate_limit_reqs_backfill`
@@ -109,7 +110,23 @@ const cloudStorageClusterName: pulumi.Output<string> = cloudStorageStack
   .getOutput('cloudStorageClusterName')
   .apply((arn) => arn as string);
 
-const { notificationQueueName, notificationQueueArn } = getMacroNotify();
+const sfsDeleteLambdaStack = new pulumi.StackReference(
+  'email-sfs-delete-handler-stack',
+  {
+    name: `macro-inc/email-sfs-delete-handler/${stack}`,
+  }
+);
+
+const sfsDeleteQueueArn: pulumi.Output<string> = sfsDeleteLambdaStack
+  .getOutput('sfsDeleteQueueArn')
+  .apply((arn) => arn as string);
+
+const sfsDeleteQueueName: pulumi.Output<string> = sfsDeleteLambdaStack
+  .getOutput('sfsDeleteQueueName')
+  .apply((name) => name as string);
+
+const { notificationIngressQueueName, notificationIngressQueueArn } =
+  getMacroNotify();
 
 const emailServiceRedis = new Redis('email-service-redis', {
   vpc: coparse_api_vpc,
@@ -163,7 +180,6 @@ export const linkManagerQueueName = pulumi.interpolate`${link_manager_queue.queu
 
 const scheduled_queue = new Queue('email-service-scheduled', {
   tags,
-  fifoQueue: true,
 });
 
 export const scheduledQueueArn = pulumi.interpolate`${scheduled_queue.queue.arn}`;
@@ -186,6 +202,8 @@ const sfs_uploader_queue = new Queue('email-service-sfs-mapper', {
 
 export const sfsUploaderQueueArn = pulumi.interpolate`${sfs_uploader_queue.queue.arn}`;
 export const sfsUploaderQueueName = pulumi.interpolate`${sfs_uploader_queue.queue.name}`;
+
+export { sfsDeleteQueueArn, sfsDeleteQueueName };
 
 const { searchEventQueueName, searchEventQueueArn } = getSearchEventQueue();
 
@@ -228,7 +246,7 @@ const secretKeyArns = [
 ];
 
 const queueArns = [
-  notificationQueueArn,
+  notificationIngressQueueArn,
   inboxSyncQueueArn,
   inboxSyncRetryQueueArn,
   linkManagerQueueArn,
@@ -236,6 +254,7 @@ const queueArns = [
   searchEventQueueArn,
   backfillQueueArn,
   sfsUploaderQueueArn,
+  sfsDeleteQueueArn,
   contactsQueueArn,
 ];
 
@@ -326,7 +345,7 @@ emailAttachmentBucket.attachCloudfrontPolicy({
 const containerEnvVars = [
   {
     name: 'RUST_LOG',
-    value: `email=${stack === 'prod' ? 'debug' : 'debug'},email_service=${stack === 'prod' ? 'debug' : 'debug'},pubsub_workers=${stack === 'prod' ? 'debug' : 'debug'},email_db_client=${stack === 'prod' ? 'info' : 'debug'},gmail_client=${stack === 'prod' ? 'info' : 'debug'},tower_http=info`,
+    value: `email=${stack === 'prod' ? 'debug' : 'debug'},email_service=${stack === 'prod' ? 'debug' : 'debug'},entity_access=${stack === 'prod' ? 'debug' : 'debug'},pubsub_workers=${stack === 'prod' ? 'debug' : 'debug'},email_db_client=${stack === 'prod' ? 'info' : 'debug'},gmail_client=${stack === 'prod' ? 'info' : 'debug'},tower_http=info`,
   },
   {
     name: 'ENVIRONMENT',
@@ -365,12 +384,16 @@ const containerEnvVars = [
     value: sfsUploaderQueueName,
   },
   {
+    name: 'SFS_DELETE_QUEUE',
+    value: sfsDeleteQueueName,
+  },
+  {
     name: 'GMAIL_GCP_QUEUE',
     value: pulumi.interpolate`${GMAIL_GCP_QUEUE}`,
   },
   {
     name: 'NOTIFICATION_QUEUE',
-    value: pulumi.interpolate`${notificationQueueName}`,
+    value: pulumi.interpolate`${notificationIngressQueueName}`,
   },
   {
     name: 'JWT_SECRET_KEY',
@@ -415,6 +438,10 @@ const containerEnvVars = [
   {
     name: 'SEARCH_EVENT_QUEUE',
     value: pulumi.interpolate`${searchEventQueueName}`,
+  },
+  {
+    name: 'SENT_UNDO_DELAY_SECS',
+    value: pulumi.interpolate`${SENT_UNDO_DELAY_SECS}`,
   },
   {
     name: 'REDIS_RATE_LIMIT_REQS',
@@ -465,11 +492,11 @@ const containerEnvVars = [
     value: pulumi.interpolate`${MACRO_API_TOKENS.macroApiTokenPublicKey}`,
   },
   {
-    name: 'PRESIGNED_URL_TTL_SECS',
+    name: 'EMAIL_SERVICE_PRESIGNED_URL_TTL_SECS',
     value: pulumi.interpolate`${PRESIGNED_URL_TTL_SECS}`,
   },
   {
-    name: 'CLOUDFRONT_SIGNER_PRIVATE_KEY',
+    name: 'EMAIL_SERVICE_CLOUDFRONT_SIGNER_PRIVATE_KEY',
     value: pulumi.interpolate`${CLOUDFRONT_PRIVATE_KEY}`,
   },
   {
@@ -481,12 +508,21 @@ const containerEnvVars = [
     value: emailAttachmentBucket.bucket.id,
   },
   {
-    name: 'CLOUDFRONT_DISTRIBUTION_URL',
+    name: 'EMAIL_SERVICE_CLOUDFRONT_DISTRIBUTION_URL',
     value: pulumi.interpolate`${cloudfrontDistribution.domain}`,
   },
   {
-    name: 'CLOUDFRONT_SIGNER_PUBLIC_KEY_ID',
+    name: 'EMAIL_SERVICE_CLOUDFRONT_SIGNER_PUBLIC_KEY_ID',
     value: pulumi.interpolate`${cloudfrontDistribution.publicKey.id}`,
+  },
+  // OpenTelemetry / Datadog tracing configuration
+  {
+    name: 'DD_SERVICE',
+    value: 'email-service',
+  },
+  {
+    name: 'DD_ENV',
+    value: stack,
   },
 ];
 

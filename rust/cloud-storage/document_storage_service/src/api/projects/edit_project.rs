@@ -14,6 +14,7 @@ use model::response::{GenericErrorResponse, SuccessResponse};
 use model::{project::BasicProject, response::GenericSuccessResponse};
 use model::{project::request::PatchProjectRequestV2, response::ErrorResponse, user::UserContext};
 use models_permissions::share_permission::access_level::{AccessLevel, EditAccessLevel};
+use unicode_segmentation::UnicodeSegmentation;
 
 #[derive(serde::Deserialize)]
 pub struct Params {
@@ -98,6 +99,12 @@ async fn edit_project_v2(
     id: String,
     req: PatchProjectRequestV2,
 ) -> Result<(), (StatusCode, String)> {
+    if let Some(name) = req.name.as_ref()
+        && name.graphemes(true).count() > 100
+    {
+        return Err((StatusCode::BAD_REQUEST, "name too long".to_string()));
+    }
+
     // Need to ensure we are not nesting the project
     if let Some(project_parent_id) = req.project_parent_id.as_ref() {
         if users_access_level != AccessLevel::Owner {
@@ -168,7 +175,6 @@ async fn edit_project_v2(
     // Update the project you are editting
     macro_project_utils::update_project_modified(
         &ctx.db,
-        &ctx.macro_notify_client,
         macro_project_utils::ProjectModifiedArgs {
             project_id: Some(id.clone()), // The project you edited
             old_project_id: None,
@@ -180,7 +186,6 @@ async fn edit_project_v2(
     // Update the project you moved from and moved to
     macro_project_utils::update_project_modified(
         &ctx.db,
-        &ctx.macro_notify_client,
         macro_project_utils::ProjectModifiedArgs {
             project_id: req.project_parent_id, // The new project you've placed your item in
             old_project_id: project_context.parent_id.clone(), // The old project you've moved your item from
@@ -224,7 +229,6 @@ async fn patch_project_transaction(
     if let Some(share_permission) = share_permission {
         update_user_item_access(
             &mut transaction,
-            &ctx.comms_service_client,
             &user_context.user_id,
             &project_context.id,
             "project",

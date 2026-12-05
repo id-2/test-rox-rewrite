@@ -2,9 +2,9 @@ import { useGlobalBlockOrchestrator } from '@app/component/GlobalAppState';
 import { useSplitLayout } from '@app/component/split-layout/layout';
 import { withAnalytics } from '@coparse/analytics';
 import { TrackingEvents } from '@coparse/analytics/src/types/TrackingEvents';
-import { useChannelsContext } from '@core/component/ChannelsProvider';
+import { invalidateListChannels } from '@queries/channel/channels';
 import { toast } from '@core/component/Toast/Toast';
-import { refetchContacts } from '@core/user/contactService';
+import { invalidateContacts } from '@core/user/contactService';
 import { isErr } from '@core/util/maybeResult';
 import { commsServiceClient, type IdResponse } from '@service-comms/client';
 import type {
@@ -12,6 +12,7 @@ import type {
   SimpleMention,
 } from '@service-comms/generated/models';
 import { createCallback } from '@solid-primitives/rootless';
+import { URL_PARAMS as CHANNEL_PARAMS } from '@block-channel/constants';
 
 type SendContent = {
   content: string;
@@ -36,7 +37,6 @@ export type SendToChannelArgs = SendContent & {
 
 export function useSendMessageToPeople() {
   const { track } = withAnalytics();
-  const channelsContext = useChannelsContext();
   const { replaceSplit } = useSplitLayout();
   const orchestrator = useGlobalBlockOrchestrator();
 
@@ -64,8 +64,8 @@ export function useSendMessageToPeople() {
 
     const messageResponse = message.at(1) as IdResponse;
 
-    channelsContext.refetchChannels();
-    refetchContacts();
+    invalidateListChannels();
+    invalidateContacts();
 
     const navigateToChannel = async () => {
       replaceSplit({
@@ -77,7 +77,7 @@ export function useSendMessageToPeople() {
       });
       const handle = await orchestrator.getBlockHandle(channelId);
       await handle?.goToLocationFromParams({
-        message_id: messageResponse.id,
+        [CHANNEL_PARAMS.message]: messageResponse.id,
       });
     };
 

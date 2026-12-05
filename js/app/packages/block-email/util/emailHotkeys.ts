@@ -1,17 +1,18 @@
 import { TOKENS } from '@core/hotkey/tokens';
-import type { Thread } from '@service-email/generated/schemas';
+import type { ApiThread } from '@service-email/generated/schemas';
 import { registerHotkey } from 'core/hotkey/hotkeys';
 import type { Accessor } from 'solid-js';
 
 export interface EmailHotkeyHandlers {
   archiveThread: () => boolean;
+  blockSender: () => boolean;
   navigateToPreviousMessage: () => boolean;
   navigateToNextMessage: () => boolean;
 }
 
 export function registerEmailHotkeys(
   scopeId: string,
-  threadData: Accessor<Thread | undefined>,
+  threadData: Accessor<ApiThread | undefined>,
   handlers: EmailHotkeyHandlers
 ) {
   registerHotkey({
@@ -58,6 +59,13 @@ export function registerEmailHotkeys(
     },
     hotkeyToken: TOKENS.email.forward,
     displayPriority: 7,
+  });
+  registerHotkey({
+    scopeId: scopeId,
+    description: 'Block sender',
+    keyDownHandler: handlers.blockSender,
+    hotkeyToken: TOKENS.email.blockSender,
+    displayPriority: 5,
   });
   registerHotkey({
     hotkey: 'arrowup',

@@ -1,5 +1,5 @@
-use anyhow::Context;
 pub use macro_env::Environment;
+use macro_env_var::{env_var, maybe_env_var};
 
 use crate::core::constants::DEFAULT_DOCUMENT_BATCH_LIMIT;
 /// The configuration parameters for the application.
@@ -9,7 +9,6 @@ use crate::core::constants::DEFAULT_DOCUMENT_BATCH_LIMIT;
 /// populate the Docker container
 ///
 /// See `.env.sample` in cognitive-workspace root for details.
-#[derive(Debug)]
 pub struct Config {
     /// The connection URL for the Postgres database this application should use.
     pub database_url: String,
@@ -29,95 +28,127 @@ pub struct Config {
     pub chat_delete_queue: String,
     /// The sqs queue to send notifications to
     pub notification_queue: String,
-    /// comms service url
-    pub comms_service_url: String,
     pub search_event_queue: String,
     pub sync_service_url: String,
     pub sync_service_auth_key: String,
-    pub search_service_url: String,
     pub lexical_service_url: String,
     pub email_service_url: String,
     /// document cognition service url for scribe tool to loopback
     pub document_cognition_service_url: String,
     /// static file service url
     pub static_file_service_url: String,
+    /// authentication service url (for soup service)
+    pub authentication_service_url: String,
+    /// authentication service secret key (for soup service)
+    pub authentication_service_secret_key: String,
+    /// Redis host for stream service
+    pub redis_host: RedisHost,
+    /// The S3 bucket for DOCX document uploads
+    pub docx_document_upload_bucket: String,
+    /// CloudFront distribution URL for document storage
+    pub cloudfront_distribution_url: String,
+    /// CloudFront signer public key ID
+    pub cloudfront_signer_public_key_id: String,
+    /// CloudFront signer private key (secret name or value)
+    pub cloudfront_signer_private_key: String,
 }
 
+env_var!(
+    pub struct EnvVars {
+        pub DatabaseUrl,
+        pub DocumentStorageBucket,
+        pub DocumentTextExtractorQueue,
+        pub ChatDeleteQueue,
+        pub NotificationQueue,
+        pub DocumentStorageServiceUrl,
+        pub SearchEventQueue,
+        pub SyncServiceUrl,
+        pub SyncServiceAuthKey,
+        pub LexicalServiceUrl,
+        pub EmailServiceUrl,
+        pub StaticFileServiceUrl,
+        pub AuthenticationServiceUrl,
+        pub AuthenticationServiceSecretKey,
+        pub RedisHost,
+        pub DocxDocumentUploadBucket,
+        pub DocumentStorageServiceCloudfrontDistributionUrl,
+        pub DocumentStorageServiceCloudfrontSignerPublicKeyId,
+        pub DocumentStorageServiceCloudfrontSignerPrivateKeySecretName,
+    }
+);
+
+maybe_env_var!(
+    pub struct MaybeEnvVars {
+        pub Port,
+        pub DocumentBatchLimit,
+    }
+);
+
 impl Config {
-    #[tracing::instrument(err)]
-    pub fn from_env() -> anyhow::Result<Self> {
-        let database_url =
-            std::env::var("DATABASE_URL").context("DATABASE_URL must be provided")?;
-        let port: usize = std::env::var("PORT")
-            .unwrap_or("8080".to_string())
-            .parse::<usize>()
-            .unwrap();
+    #[tracing::instrument(err, skip_all)]
+    pub fn from_env(env_vars: EnvVars) -> anyhow::Result<Self> {
+        let maybe = MaybeEnvVars::new();
+
+        let port: usize = maybe.port.as_deref().unwrap_or("8080").parse().unwrap();
         let environment = Environment::new_or_prod();
 
-        let document_batch_limit = match std::env::var("DOCUMENT_BATCH_LIMIT") {
-            Ok(val) => val.parse::<i64>().unwrap_or(DEFAULT_DOCUMENT_BATCH_LIMIT),
-            Err(_) => DEFAULT_DOCUMENT_BATCH_LIMIT,
-        };
-
-        let document_storage_bucket = std::env::var("DOCUMENT_STORAGE_BUCKET")
-            .context("DOCUMENT_STORAGE_BUCKET environment variable not set")?;
-
-        let document_text_extractor_queue = std::env::var("DOCUMENT_TEXT_EXTRACTOR_QUEUE")
-            .context("DOCUMENT_TEXT_EXTRACTOR_QUEUE environment variable not set")?;
-
-        let chat_delete_queue = std::env::var("CHAT_DELETE_QUEUE")
-            .context("CHAT_DELETE_QUEUE environment variable not set")?;
-
-        let notification_queue =
-            std::env::var("NOTIFICATION_QUEUE").context("NOTIFICATION_QUEUE must be provided")?;
-
-        let document_storage_service_url = std::env::var("DOCUMENT_STORAGE_SERVICE_URL")
-            .context("DOCUMENT_STORAGE_SERVICE_URL must be provided")?;
-
-        let comms_service_url =
-            std::env::var("COMMS_SERVICE_URL").context("COMMS_SERVICE_URL must be provided")?;
-
-        let search_event_queue =
-            std::env::var("SEARCH_EVENT_QUEUE").context("SEARCH_EVENT_QUEUE must be provided")?;
-
-        let sync_service_url =
-            std::env::var("SYNC_SERVICE_URL").context("SYNC_SERVICE_URL must be provided")?;
-        let sync_service_auth_key = std::env::var("SYNC_SERVICE_AUTH_KEY")
-            .context("SYNC_SERVICE_AUTH_KEY must be provided")?;
-
-        let search_service_url =
-            std::env::var("SEARCH_SERVICE_URL").context("SEARCH_SERVICE_URL must be provided")?;
-
-        let lexical_service_url =
-            std::env::var("LEXICAL_SERVICE_URL").context("LEXICAL_SERVICE_URL must be provided")?;
-
-        let email_service_url =
-            std::env::var("EMAIL_SERVICE_URL").context("EMAIL_SERVICE_URL must be provided")?;
+        let document_batch_limit = maybe
+            .document_batch_limit
+            .as_deref()
+            .and_then(|v| v.parse::<i64>().ok())
+            .unwrap_or(DEFAULT_DOCUMENT_BATCH_LIMIT);
 
         let document_cognition_service_url = format!("http://127.0.0.1:{}", port);
 
-        let static_file_service_url = std::env::var("STATIC_FILE_SERVICE_URL")
-            .context("STATIC_FILE_SERVICE_URL must be provided")?;
-
-        Ok(Config {
+        let EnvVars {
             database_url,
-            port,
-            environment,
-            document_batch_limit,
             document_storage_bucket,
-            document_storage_service_url,
             document_text_extractor_queue,
             chat_delete_queue,
             notification_queue,
-            comms_service_url,
+            document_storage_service_url,
             search_event_queue,
-            sync_service_auth_key,
             sync_service_url,
-            search_service_url,
+            sync_service_auth_key,
             lexical_service_url,
             email_service_url,
-            document_cognition_service_url,
             static_file_service_url,
+            authentication_service_url,
+            authentication_service_secret_key,
+            redis_host,
+            docx_document_upload_bucket,
+            document_storage_service_cloudfront_distribution_url,
+            document_storage_service_cloudfront_signer_public_key_id,
+            document_storage_service_cloudfront_signer_private_key_secret_name,
+        } = env_vars;
+
+        Ok(Config {
+            database_url: database_url.to_string(),
+            port,
+            environment,
+            document_batch_limit,
+            document_storage_bucket: document_storage_bucket.to_string(),
+            document_storage_service_url: document_storage_service_url.to_string(),
+            document_text_extractor_queue: document_text_extractor_queue.to_string(),
+            chat_delete_queue: chat_delete_queue.to_string(),
+            notification_queue: notification_queue.to_string(),
+            search_event_queue: search_event_queue.to_string(),
+            sync_service_auth_key: sync_service_auth_key.to_string(),
+            sync_service_url: sync_service_url.to_string(),
+            lexical_service_url: lexical_service_url.to_string(),
+            email_service_url: email_service_url.to_string(),
+            document_cognition_service_url,
+            static_file_service_url: static_file_service_url.to_string(),
+            authentication_service_url: authentication_service_url.to_string(),
+            authentication_service_secret_key: authentication_service_secret_key.to_string(),
+            redis_host,
+            docx_document_upload_bucket: docx_document_upload_bucket.to_string(),
+            cloudfront_distribution_url: document_storage_service_cloudfront_distribution_url
+                .to_string(),
+            cloudfront_signer_public_key_id:
+                document_storage_service_cloudfront_signer_public_key_id.to_string(),
+            cloudfront_signer_private_key:
+                document_storage_service_cloudfront_signer_private_key_secret_name.to_string(),
         })
     }
 
@@ -133,15 +164,20 @@ impl Config {
             document_text_extractor_queue: Default::default(),
             chat_delete_queue: Default::default(),
             notification_queue: Default::default(),
-            comms_service_url: Default::default(),
             search_event_queue: Default::default(),
             sync_service_url: Default::default(),
             sync_service_auth_key: Default::default(),
-            search_service_url: Default::default(),
             lexical_service_url: Default::default(),
             email_service_url: Default::default(),
             document_cognition_service_url: Default::default(),
             static_file_service_url: Default::default(),
+            authentication_service_url: Default::default(),
+            authentication_service_secret_key: Default::default(),
+            redis_host: RedisHost::Comptime("redis://localhost:6379"),
+            docx_document_upload_bucket: Default::default(),
+            cloudfront_distribution_url: Default::default(),
+            cloudfront_signer_public_key_id: Default::default(),
+            cloudfront_signer_private_key: Default::default(),
         }
     }
 }

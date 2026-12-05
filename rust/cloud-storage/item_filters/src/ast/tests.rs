@@ -1,6 +1,7 @@
 use std::str::FromStr;
 
 use super::*;
+use crate::PropertyFilter;
 use cool_asserts::assert_matches;
 use model_file_type::FileType;
 use serde_json::json;
@@ -29,6 +30,8 @@ fn it_expands_filters() {
             document_ids: vec![document_id.to_string()],
             project_ids: vec![project_id.to_string()],
             owners: vec!["macro|hello@test.com".to_string()],
+            importance: Some(true),
+            ..Default::default()
         },
         ..Default::default()
     };
@@ -50,36 +53,45 @@ fn it_expands_filters() {
                     {
                         "&": [
                             {
-                                "|": [
+                                "&": [
                                     {
-                                        "l": {
-                                            "ft": "pdf",
-                                        }
+                                        "|": [
+                                            {
+                                                "l": {
+                                                    "ft": "pdf",
+                                                }
+                                            },
+                                            {
+                                                "l": {
+                                                    "ft": "txt"
+                                                }
+                                            }
+                                        ]
                                     },
                                     {
                                         "l": {
-                                            "ft": "txt"
+                                            "id": document_id
                                         }
                                     }
                                 ]
                             },
                             {
                                 "l": {
-                                    "id": document_id
+                                    "pid": project_id
                                 }
                             }
                         ]
                     },
                     {
                         "l": {
-                            "pid": project_id
+                            "o": "macro|hello@test.com"
                         }
                     }
                 ]
             },
             {
                 "l": {
-                    "o": "macro|hello@test.com"
+                    "imp": true
                 }
             }
         ]
@@ -96,6 +108,7 @@ fn it_expands_file_associations() {
             document_ids: vec![],
             project_ids: vec![],
             owners: vec![],
+            ..Default::default()
         },
         ..Default::default()
     };
@@ -164,6 +177,7 @@ fn it_expands_other_association() {
             document_ids: vec![],
             project_ids: vec![],
             owners: vec![],
+            ..Default::default()
         },
         ..Default::default()
     };
@@ -180,4 +194,532 @@ fn it_expands_other_association() {
     let json = serde_json::to_string(&ast).unwrap();
 
     assert_eq!(json.trim(), include_str!("tests/other.json").trim());
+}
+
+#[test]
+fn it_expands_email_thread_ids() {
+    let thread_id = Uuid::new_v4();
+    let f = EntityFilters {
+        email_filters: crate::EmailFilters {
+            email_thread_ids: vec![thread_id.to_string()],
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+
+    let ast = Arc::into_inner(
+        EntityFilterAst::new_from_filters(f)
+            .unwrap()
+            .unwrap()
+            .email_filter
+            .unwrap(),
+    )
+    .unwrap();
+
+    let json = serde_json::to_value(ast).unwrap();
+    let exp = json!({
+        "l": {
+            "ThreadId": thread_id
+        }
+    });
+
+    assert_eq!(json, exp);
+}
+
+#[test]
+fn it_expands_email_thread_ids_with_sender() {
+    let thread_id = Uuid::new_v4();
+    let f = EntityFilters {
+        email_filters: crate::EmailFilters {
+            senders: vec!["test@example.com".to_string()],
+            email_thread_ids: vec![thread_id.to_string()],
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+
+    let ast = Arc::into_inner(
+        EntityFilterAst::new_from_filters(f)
+            .unwrap()
+            .unwrap()
+            .email_filter
+            .unwrap(),
+    )
+    .unwrap();
+
+    let json = serde_json::to_value(ast).unwrap();
+    // Should be AND of sender and thread_id
+    assert!(json.get("&").is_some());
+}
+
+#[test]
+fn it_expands_channel_types() {
+    let f = EntityFilters {
+        channel_filters: crate::ChannelFilters {
+            channel_types: vec!["public".to_string()],
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+
+    let ast = Arc::into_inner(
+        EntityFilterAst::new_from_filters(f)
+            .unwrap()
+            .unwrap()
+            .channel_filter
+            .unwrap(),
+    )
+    .unwrap();
+
+    let json = serde_json::to_value(ast).unwrap();
+    let exp = json!({
+        "l": {
+            "ChannelType": "public"
+        }
+    });
+
+    assert_eq!(json, exp);
+}
+
+#[test]
+fn it_expands_multiple_channel_types() {
+    let f = EntityFilters {
+        channel_filters: crate::ChannelFilters {
+            channel_types: vec!["public".to_string(), "direct_message".to_string()],
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+
+    let ast = Arc::into_inner(
+        EntityFilterAst::new_from_filters(f)
+            .unwrap()
+            .unwrap()
+            .channel_filter
+            .unwrap(),
+    )
+    .unwrap();
+
+    let json = serde_json::to_value(ast).unwrap();
+    // Should be OR of two channel types
+    assert!(json.get("|").is_some());
+}
+
+#[test]
+fn it_expands_channel_type_with_channel_id() {
+    let channel_id = Uuid::new_v4();
+    let f = EntityFilters {
+        channel_filters: crate::ChannelFilters {
+            channel_ids: vec![channel_id.to_string()],
+            channel_types: vec!["private".to_string()],
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+
+    let ast = Arc::into_inner(
+        EntityFilterAst::new_from_filters(f)
+            .unwrap()
+            .unwrap()
+            .channel_filter
+            .unwrap(),
+    )
+    .unwrap();
+
+    let json = serde_json::to_value(ast).unwrap();
+    // Should be AND of channel_id and channel_type
+    assert!(json.get("&").is_some());
+}
+
+#[test]
+fn it_expands_document_notification_filters() {
+    let f = EntityFilters {
+        document_filters: DocumentFilters {
+            notification_filters: crate::NotificationFilters {
+                done: Some(false),
+                seen: Some(false),
+            },
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+
+    let ast = Arc::into_inner(
+        EntityFilterAst::new_from_filters(f)
+            .unwrap()
+            .unwrap()
+            .document_filter
+            .unwrap(),
+    )
+    .unwrap();
+
+    let json = serde_json::to_string(&ast).unwrap();
+    assert!(json.contains(r#""nd":false"#));
+    assert!(json.contains(r#""ns":false"#));
+}
+
+#[test]
+fn it_expands_document_task_include_cbm_atm_nc_as_or() {
+    let f = EntityFilters {
+        document_filters: DocumentFilters {
+            file_types: vec!["pdf".to_string()],
+            task_filters: crate::TaskFilters {
+                include_cbm_atm_nc: Some(true),
+            },
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+
+    let ast = Arc::into_inner(
+        EntityFilterAst::new_from_filters(f)
+            .unwrap()
+            .unwrap()
+            .document_filter
+            .unwrap(),
+    )
+    .unwrap();
+
+    let json = serde_json::to_value(ast).unwrap();
+    assert!(
+        json.get("|").is_some(),
+        "include flag should OR with base filters"
+    );
+    let as_text = serde_json::to_string(&json).unwrap();
+    assert!(as_text.contains(r#""cbm":true"#));
+}
+
+#[test]
+fn task_include_cbm_atm_nc_false_is_noop() {
+    let f = EntityFilters {
+        document_filters: DocumentFilters {
+            task_filters: crate::TaskFilters {
+                include_cbm_atm_nc: Some(false),
+            },
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+
+    assert!(
+        EntityFilterAst::new_from_filters(f).unwrap().is_none(),
+        "false should be equivalent to not setting the include flag"
+    );
+}
+
+#[test]
+fn it_expands_single_property_select_option() {
+    let prop_def_id = Uuid::new_v4();
+    let option_id = Uuid::new_v4();
+    let f = EntityFilters {
+        property_filters: vec![PropertyFilter {
+            property_definition_id: prop_def_id.to_string(),
+            entity_type: Some("TASK".to_string()),
+            option_ids: vec![option_id.to_string()],
+            entity_ids: vec![],
+        }],
+        ..Default::default()
+    };
+
+    let ast_result = EntityFilterAst::new_from_filters(f).unwrap().unwrap();
+    assert!(ast_result.properties_filter.is_some());
+}
+
+#[test]
+fn it_expands_multiple_option_ids_as_or() {
+    let prop_def_id = Uuid::new_v4();
+    let option_a = Uuid::new_v4();
+    let option_b = Uuid::new_v4();
+    let f = EntityFilters {
+        property_filters: vec![PropertyFilter {
+            property_definition_id: prop_def_id.to_string(),
+            entity_type: Some("TASK".to_string()),
+            option_ids: vec![option_a.to_string(), option_b.to_string()],
+            entity_ids: vec![],
+        }],
+        ..Default::default()
+    };
+
+    let ast_result = EntityFilterAst::new_from_filters(f).unwrap().unwrap();
+    let ast = Arc::into_inner(ast_result.properties_filter.unwrap()).unwrap();
+
+    let json = serde_json::to_value(ast).unwrap();
+    // Two options should be OR'd together
+    assert!(
+        json.get("|").is_some(),
+        "multiple option_ids should OR together"
+    );
+}
+
+#[test]
+fn it_expands_entity_ref_filter() {
+    let prop_def_id = Uuid::new_v4();
+    let entity_id = "macro|user@test.com".to_string();
+    let f = EntityFilters {
+        property_filters: vec![PropertyFilter {
+            property_definition_id: prop_def_id.to_string(),
+            entity_type: Some("TASK".to_string()),
+            option_ids: vec![],
+            entity_ids: vec![entity_id.clone()],
+        }],
+        ..Default::default()
+    };
+
+    let ast_result = EntityFilterAst::new_from_filters(f).unwrap().unwrap();
+    let ast = Arc::into_inner(ast_result.properties_filter.unwrap()).unwrap();
+
+    let json = serde_json::to_value(ast).unwrap();
+    let exp = json!({
+        "l": {
+            "pd": prop_def_id,
+            "et": "TASK",
+            "v": { "er": entity_id }
+        }
+    });
+
+    assert_eq!(json, exp);
+}
+
+#[test]
+fn it_ands_multiple_property_filters() {
+    let status_id = Uuid::new_v4();
+    let priority_id = Uuid::new_v4();
+    let option_a = Uuid::new_v4();
+    let option_b = Uuid::new_v4();
+    let f = EntityFilters {
+        property_filters: vec![
+            PropertyFilter {
+                property_definition_id: status_id.to_string(),
+                entity_type: Some("TASK".to_string()),
+                option_ids: vec![option_a.to_string()],
+                entity_ids: vec![],
+            },
+            PropertyFilter {
+                property_definition_id: priority_id.to_string(),
+                entity_type: Some("TASK".to_string()),
+                option_ids: vec![option_b.to_string()],
+                entity_ids: vec![],
+            },
+        ],
+        ..Default::default()
+    };
+
+    let ast_result = EntityFilterAst::new_from_filters(f).unwrap().unwrap();
+    let ast = Arc::into_inner(ast_result.properties_filter.unwrap()).unwrap();
+
+    let json = serde_json::to_value(ast).unwrap();
+    // Two property filters should be AND'd together
+    assert!(
+        json.get("&").is_some(),
+        "multiple property filters should AND together"
+    );
+}
+
+#[test]
+fn it_ors_mixed_option_and_entity_ref_within_single_filter() {
+    let prop_def_id = Uuid::new_v4();
+    let option_id = Uuid::new_v4();
+    let entity_id = "some-entity-id".to_string();
+    let f = EntityFilters {
+        property_filters: vec![PropertyFilter {
+            property_definition_id: prop_def_id.to_string(),
+            entity_type: Some("TASK".to_string()),
+            option_ids: vec![option_id.to_string()],
+            entity_ids: vec![entity_id],
+        }],
+        ..Default::default()
+    };
+
+    let ast_result = EntityFilterAst::new_from_filters(f).unwrap().unwrap();
+    let ast = Arc::into_inner(ast_result.properties_filter.unwrap()).unwrap();
+
+    let json = serde_json::to_value(ast).unwrap();
+    // option_id and entity_id should be OR'd within the same filter
+    assert!(
+        json.get("|").is_some(),
+        "option_ids and entity_ids within one filter should OR together"
+    );
+}
+
+#[test]
+fn empty_property_filters_produce_no_ast() {
+    let f = EntityFilters {
+        property_filters: vec![],
+        ..Default::default()
+    };
+
+    assert!(
+        EntityFilterAst::new_from_filters(f).unwrap().is_none(),
+        "empty property_filters should produce no AST"
+    );
+}
+
+#[test]
+fn property_filter_with_empty_values_produce_no_ast() {
+    let prop_def_id = Uuid::new_v4();
+    let f = EntityFilters {
+        property_filters: vec![PropertyFilter {
+            property_definition_id: prop_def_id.to_string(),
+            entity_type: Some("TASK".to_string()),
+            option_ids: vec![],
+            entity_ids: vec![],
+        }],
+        ..Default::default()
+    };
+
+    assert!(
+        EntityFilterAst::new_from_filters(f).unwrap().is_none(),
+        "property filter with no values should produce no AST"
+    );
+}
+
+#[test]
+fn it_expands_property_filter_without_entity_type() {
+    let prop_def_id = Uuid::new_v4();
+    let option_id = Uuid::new_v4();
+    let f = EntityFilters {
+        property_filters: vec![PropertyFilter {
+            property_definition_id: prop_def_id.to_string(),
+            entity_type: None,
+            option_ids: vec![option_id.to_string()],
+            entity_ids: vec![],
+        }],
+        ..Default::default()
+    };
+
+    let ast_result = EntityFilterAst::new_from_filters(f).unwrap().unwrap();
+    let ast = Arc::into_inner(ast_result.properties_filter.unwrap()).unwrap();
+
+    let json = serde_json::to_value(ast).unwrap();
+    let exp = json!({
+        "l": {
+            "pd": prop_def_id,
+            "v": { "so": option_id }
+        }
+    });
+
+    // entity_type should be absent in serialization when None
+    assert_eq!(json, exp);
+}
+
+#[test]
+fn it_expands_property_filter_with_entity_type() {
+    let prop_def_id = Uuid::new_v4();
+    let option_id = Uuid::new_v4();
+    let f = EntityFilters {
+        property_filters: vec![PropertyFilter {
+            property_definition_id: prop_def_id.to_string(),
+            entity_type: Some("TASK".to_string()),
+            option_ids: vec![option_id.to_string()],
+            entity_ids: vec![],
+        }],
+        ..Default::default()
+    };
+
+    let ast_result = EntityFilterAst::new_from_filters(f).unwrap().unwrap();
+    let ast = Arc::into_inner(ast_result.properties_filter.unwrap()).unwrap();
+
+    let json = serde_json::to_value(ast).unwrap();
+    let exp = json!({
+        "l": {
+            "pd": prop_def_id,
+            "et": "TASK",
+            "v": { "so": option_id }
+        }
+    });
+
+    // entity_type should be present when Some
+    assert_eq!(json, exp);
+}
+
+#[test]
+fn it_expands_single_document_sub_type() {
+    let f = EntityFilters {
+        document_filters: DocumentFilters {
+            sub_types: vec!["task".to_string()],
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+
+    let ast = Arc::into_inner(
+        EntityFilterAst::new_from_filters(f)
+            .unwrap()
+            .unwrap()
+            .document_filter
+            .unwrap(),
+    )
+    .unwrap();
+
+    let json = serde_json::to_value(ast).unwrap();
+    let exp = json!({
+        "l": {
+            "dst": "task"
+        }
+    });
+
+    assert_eq!(json, exp);
+}
+
+#[test]
+fn it_expands_sub_type_with_file_type() {
+    let f = EntityFilters {
+        document_filters: DocumentFilters {
+            file_types: vec!["pdf".to_string()],
+            sub_types: vec!["task".to_string()],
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+
+    let ast = Arc::into_inner(
+        EntityFilterAst::new_from_filters(f)
+            .unwrap()
+            .unwrap()
+            .document_filter
+            .unwrap(),
+    )
+    .unwrap();
+
+    let json = serde_json::to_value(ast).unwrap();
+    // Should be AND of file_type and sub_type
+    assert!(
+        json.get("&").is_some(),
+        "file_type and sub_type should AND together"
+    );
+    let as_text = serde_json::to_string(&json).unwrap();
+    assert!(as_text.contains(r#""dst":"task""#));
+    assert!(as_text.contains(r#""ft":"pdf""#));
+}
+
+#[test]
+fn invalid_sub_type_returns_error() {
+    let f = EntityFilters {
+        document_filters: DocumentFilters {
+            sub_types: vec!["nonexistent".to_string()],
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+
+    assert!(
+        EntityFilterAst::new_from_filters(f).is_err(),
+        "invalid sub type should return an error"
+    );
+}
+
+#[test]
+fn empty_sub_types_produce_no_ast() {
+    let f = EntityFilters {
+        document_filters: DocumentFilters {
+            sub_types: vec![],
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+
+    assert!(
+        EntityFilterAst::new_from_filters(f).unwrap().is_none(),
+        "empty sub_types should produce no AST"
+    );
 }

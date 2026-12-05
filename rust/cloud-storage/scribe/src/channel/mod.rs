@@ -1,16 +1,16 @@
 mod client;
 pub use client::ChannelClient;
-use comms_service_client::CommsServiceClient;
+use sqlx::{Pool, Postgres};
 
 use crate::client::ScribeClient;
-use std::sync::Arc;
 
 impl<D, C, A, E, S> ScribeClient<D, C, A, E, S> {
-    pub fn with_channel_client<T: Into<Arc<CommsServiceClient>>>(
+    /// Configure the channel client with a database pool for direct DB operations
+    pub fn with_channel_client(
         self,
-        channel_client: T,
+        db: Pool<Postgres>,
     ) -> ScribeClient<D, ChannelClient, A, E, S> {
-        let client = ChannelClient::new(channel_client.into());
+        let client = ChannelClient::new(db);
         ScribeClient {
             document: self.document,
             channel: client,

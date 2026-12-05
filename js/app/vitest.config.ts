@@ -32,13 +32,6 @@ export default defineConfig({
         },
       },
       {
-        // @ui package Storybook component tests
-        extends: './packages/ui/.storybook/vitest.config.ts',
-        test: {
-          name: 'storybook',
-        },
-      },
-      {
         test: {
           include: ['scripts/**/*.{test,spec}.{ts,tsx}'],
           name: 'scripts',
@@ -52,6 +45,13 @@ export default defineConfig({
         },
       },
       {
+        extends: './packages/lexical-core/vitest.config.ts',
+        test: {
+          include: ['packages/block-theme/**/*.{test,spec}.{ts,tsx}'],
+          name: 'block-theme',
+        },
+      },
+      {
         extends: './packages/core/vitest.config.ts',
         test: {
           include: ['packages/block-channel/**/*.{test,spec}.{ts,tsx}'],
@@ -59,10 +59,23 @@ export default defineConfig({
         },
       },
       {
+        extends: './packages/core/vitest.config.ts',
+        test: {
+          include: ['packages/channel/**/*.{test,spec}.{ts,tsx}'],
+          name: 'channel',
+        },
+      },
+      {
         extends: './packages/notifications/vitest.config.ts',
         test: {
           include: ['packages/notifications/**/*.{test,spec}.{ts,tsx}'],
           name: 'notifications',
+        },
+      },
+      {
+        test: {
+          include: ['packages/block-email/**/*.{test,spec}.{ts,tsx}'],
+          name: 'block-email',
         },
       },
     ],

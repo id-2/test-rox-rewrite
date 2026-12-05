@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use crate::{
     api::{
-        annotations::{NotifLocationType, build_mention_notif},
+        annotations::{CommentNotifContext, compute_notification_recipients},
         context::ApiContext,
     },
     service::conn_gateway::update_live_comment_state,
@@ -15,6 +15,7 @@ use axum::{
 };
 use connection_gateway_client::ConnectionGatewayClient;
 use macro_db_client::annotations::create_comment::create_document_comment;
+use macro_user_id::user_id::MacroUserIdStr;
 use model::{
     annotations::{
         AnnotationIncrementalUpdate, Mentions,
@@ -24,6 +25,7 @@ use model::{
     response::ErrorResponse,
     user::UserContext,
 };
+use notification::domain::service::NotificationIngress;
 use sqlx::PgPool;
 
 use super::comment_error_response;
@@ -37,7 +39,7 @@ pub struct Params {
 /// Optionally creates a new thread/anchor if one does not exist
 #[utoipa::path(
         post,
-        path = "/annotations/comments/document/:document_id",
+        path = "/annotations/comments/document/{document_id}",
         params(
             ("document_id" = String, Path, description = "The document id")
         ),
@@ -51,7 +53,7 @@ pub struct Params {
     )]
 #[axum::debug_handler(state = ApiContext)]
 pub async fn create_comment_handler(
-    State(macro_notify_client): State<Arc<macro_notify::MacroNotify>>,
+    State(notification_ingress_service): State<Arc<crate::api::context::NotificationIngressType>>,
     State(db): State<PgPool>,
     State(conn_gateway_client): State<Arc<ConnectionGatewayClient>>,
     Extension(UserContext { user_id, .. }): Extension<UserContext>,
@@ -70,24 +72,94 @@ pub async fn create_comment_handler(
     }
     match create_document_comment(&db, &document_id, &user_id, &req).await {
         Ok(res) => {
-            if let Some(Mentions { users, mention_id }) = &req.mentions {
-                let notif = build_mention_notif(
-                    NotifLocationType::CreateComment,
-                    req.text,
-                    res.comment_thread.comments.first(),
-                    res.comment_thread.thread.thread_id,
-                    users,
-                    document_context.document_name.clone(),
-                    document_context.owner.clone(),
-                    document_context.file_type.clone(),
-                    user_id.clone().try_into().ok(),
-                    document_id.to_string(),
-                    mention_id,
-                );
-                _ = macro_notify_client
-                    .send_notification(notif)
+            if let Some(comment) = res.comment_thread.comments.last() {
+                let sender_id: Option<MacroUserIdStr<'static>> = user_id.clone().try_into().ok();
+                let sender_profile_picture_url =
+                    macro_db_client::user::update_profile_picture::get_profile_pictures(
+                        &db,
+                        &vec![user_id.clone()],
+                    )
                     .await
-                    .inspect_err(|e| tracing::error!(error =? e, "coundn't send document mention notification"));
+                    .ok()
+                    .and_then(|pics| pics.pictures.into_iter().next().map(|p| p.url));
+
+                let thread_id = res.comment_thread.thread.thread_id;
+                let is_reply = res.comment_thread.comments.len() > 1;
+                let mentioned_user_ids = req
+                    .mentions
+                    .as_ref()
+                    .map(|m| m.users.as_slice())
+                    .unwrap_or_default();
+                let thread_comment_owners: Vec<String> = res
+                    .comment_thread
+                    .comments
+                    .iter()
+                    .map(|c| c.owner.clone())
+                    .collect();
+
+                let recipients = compute_notification_recipients(
+                    sender_id.as_ref(),
+                    mentioned_user_ids,
+                    &thread_comment_owners,
+                    &document_context.owner,
+                    is_reply,
+                );
+
+                let notif_ctx = CommentNotifContext {
+                    text: req.text.clone(),
+                    comment_id: comment.comment_id,
+                    thread_id,
+                    document_name: document_context.document_name.clone(),
+                    document_id: document_id.to_string(),
+                    owner: document_context.owner.clone(),
+                    file_type: document_context.file_type.clone(),
+                    sender_id: sender_id.clone(),
+                    sender_profile_picture_url,
+                };
+
+                // 1. Mention notifications (highest priority)
+                if let Some(Mentions { mention_id, .. }) = &req.mentions
+                    && !recipients.mention_recipients.is_empty()
+                {
+                    let request = notif_ctx
+                        .build_mention_notif(recipients.mention_recipients, mention_id)
+                        .into_request()
+                        .with_apns()
+                        .with_conn_gateway();
+
+                    _ = notification_ingress_service
+                        .send_notification(request)
+                        .await
+                        .inspect_err(|e| tracing::error!(error =? e, "couldn't send document mention notification"));
+                }
+
+                // 2. Thread reply notifications
+                if !recipients.thread_reply_recipients.is_empty() {
+                    let request = notif_ctx
+                        .build_thread_reply_notif(recipients.thread_reply_recipients)
+                        .into_request()
+                        .with_apns()
+                        .with_conn_gateway();
+
+                    _ = notification_ingress_service
+                        .send_notification(request)
+                        .await
+                        .inspect_err(|e| tracing::error!(error =? e, "couldn't send thread reply notification"));
+                }
+
+                // 3. Document owner notification (lowest priority)
+                if recipients.doc_owner_recipient.is_some() {
+                    let request = notif_ctx
+                        .build_document_comment_notif()
+                        .into_request()
+                        .with_apns()
+                        .with_conn_gateway();
+
+                    _ = notification_ingress_service
+                        .send_notification(request)
+                        .await
+                        .inspect_err(|e| tracing::error!(error =? e, "couldn't send document comment notification"));
+                }
             }
             update_live_comment_state(
                 &conn_gateway_client,

@@ -8,15 +8,16 @@ import {
   processEmailColors,
   type ThemeColorParams,
 } from '@core/email';
-import DotsThree from '@icon/regular/dots-three.svg';
-import type { MessageWithBodyReplyless } from '@service-email/generated/schemas';
-import { useEmail } from '@service-gql/client';
+import DotsThree from '@icon/light/dots-three-light.svg';
+import type { ApiMessage } from '@service-email/generated/schemas';
+import { useEmail } from '@core/context/user';
 import {
   type Accessor,
   createEffect,
   createMemo,
   createSignal,
   Match,
+  onCleanup,
   Show,
   Switch,
   untrack,
@@ -25,11 +26,12 @@ import { themeReactive } from '../../block-theme/signals/themeReactive';
 import { themeUpdate } from '../../block-theme/signals/themeSignals';
 
 interface EmailMessageBodyProps {
-  message: MessageWithBodyReplyless;
+  message: ApiMessage;
   isBodyExpanded: Accessor<boolean>;
   setExpandedMessageBody: (id: string) => void;
   setFocusedMessageId: (messageID: string | undefined) => void;
   isFirstMessageInThread: boolean;
+  isFocused: boolean;
 }
 
 export function EmailMessageBody(props: EmailMessageBodyProps) {
@@ -105,9 +107,8 @@ export function EmailMessageBody(props: EmailMessageBodyProps) {
   // TODO it might be nice to do some additional checks here, e.g. check if this message was sent from a user that the user has sent a message to before.
   const isPersonal = createMemo(() => {
     return (
-      (props.message.from?.email === userEmail() ||
-        props.message.labels.some((l) => l.name === 'CATEGORY_PERSONAL')) &&
-      !parsedBodyHtml()?.hasTable
+      props.message.from?.email === userEmail() ||
+      props.message.labels.some((l) => l.name === 'CATEGORY_PERSONAL')
     );
   });
 
@@ -117,13 +118,21 @@ export function EmailMessageBody(props: EmailMessageBodyProps) {
     const shadow = hostContainer.attachShadow({ mode: 'open' });
     // Style that uses a CSS variable to control image visibility
     const styleEl = document.createElement('style');
-    styleEl.textContent = `img{display: var(--macro-email-img-display, initial);}`;
+    // Normalize font in email
+    const fontOverride = isPersonal()
+      ? `*:not(code):not(pre):not(code *):not(pre *){font-family: system-ui, sans-serif !important; font-size: inherit !important; line-height: 1.5 !important;}`
+      : '';
+    styleEl.textContent = `img{display: var(--macro-email-img-display, initial); max-width: 100% !important; height: auto !important;}${fontOverride}`;
     shadow.appendChild(styleEl);
     const messageDiv = document.createElement('div');
     messageDiv.innerHTML = source()?.mainContent ?? '';
+    // Open links in a new tab instead of navigating the current one
+    for (const a of messageDiv.querySelectorAll('a[href]')) {
+      a.setAttribute('target', '_blank');
+      a.setAttribute('rel', 'noopener noreferrer');
+    }
     messageDiv.style.userSelect = 'text';
     messageDiv.style.cursor = 'var(--cursor-auto)';
-    messageDiv.style.overflow = 'auto';
     shadow.appendChild(messageDiv);
     return hostContainer;
   });
@@ -166,7 +175,7 @@ export function EmailMessageBody(props: EmailMessageBodyProps) {
     showFullHTML();
     const root = host().shadowRoot;
     if (root) {
-      if (isPersonal()) {
+      if (isPersonal() || !source()?.hasTable) {
         queueMicrotask(() => {
           untrack(() => {
             const theme: ThemeColorParams = {
@@ -181,7 +190,7 @@ export function EmailMessageBody(props: EmailMessageBodyProps) {
             processEmailColors(root, theme);
           });
         });
-      } else if (source()?.hasTable) {
+      } else {
         const contentWrapper = root.querySelector('div');
         if (contentWrapper instanceof HTMLElement) {
           contentWrapper.style.setProperty(
@@ -206,6 +215,75 @@ export function EmailMessageBody(props: EmailMessageBodyProps) {
     );
   });
 
+  // Scale down wide HTML emails to fit the container width (like Gmail on mobile)
+  createEffect(() => {
+    const container = host();
+    // Re-run when source changes
+    source();
+
+    const clearScale = () => {
+      const root = container.shadowRoot;
+      if (!root) return;
+      const messageDiv = root.querySelector('div');
+      if (messageDiv instanceof HTMLElement) {
+        messageDiv.style.zoom = '';
+        messageDiv.style.overflow = '';
+      }
+    };
+
+    if (!props.isBodyExpanded()) {
+      clearScale();
+      return;
+    }
+
+    const applyScale = () => {
+      const root = container.shadowRoot;
+      if (!root) return;
+      const messageDiv = root.querySelector('div');
+      if (!messageDiv || !(messageDiv instanceof HTMLElement)) return;
+
+      // Reset any previous scaling before measuring
+      messageDiv.style.zoom = '';
+      messageDiv.style.overflow = '';
+
+      const containerWidth = container.clientWidth;
+      const contentWidth = messageDiv.scrollWidth;
+
+      if (containerWidth > 0 && contentWidth > containerWidth) {
+        const scale = containerWidth / contentWidth;
+        // Use zoom instead of transform: scale() so that backgrounds,
+        // borders, and layout all shrink together without clipping.
+        messageDiv.style.zoom = `${scale}`;
+      } else {
+        messageDiv.style.overflow = 'auto';
+      }
+    };
+
+    // Re-run on container resize (e.g. orientation change, split resize)
+    const resizeObserver = new ResizeObserver(() => applyScale());
+    resizeObserver.observe(container);
+
+    // Re-run when images inside the shadow DOM finish loading
+    const root = container.shadowRoot;
+    const images = root ? Array.from(root.querySelectorAll('img')) : [];
+    const onImageLoad = () => applyScale();
+    for (const img of images) {
+      if (!img.complete) {
+        img.addEventListener('load', onImageLoad);
+      }
+    }
+
+    // Initial measurement after layout
+    requestAnimationFrame(() => applyScale());
+
+    onCleanup(() => {
+      resizeObserver.disconnect();
+      for (const img of images) {
+        img.removeEventListener('load', onImageLoad);
+      }
+    });
+  });
+
   return (
     <div
       class="flex flex-col pt-2"
@@ -219,7 +297,7 @@ export function EmailMessageBody(props: EmailMessageBodyProps) {
       }}
     >
       <div
-        class="text-sm relative"
+        class="relative"
         classList={{
           isPersonal: isPersonal(),
           'line-clamp-3': !props.isBodyExpanded(),
@@ -248,12 +326,14 @@ export function EmailMessageBody(props: EmailMessageBodyProps) {
           <Match when={true}>{host()}</Match>
         </Switch>
         <Show when={!showFullHTML() && hasHiddenReplyStructure()}>
-          <div class="flex items-center gap-2">
+          <div class="flex items-center gap-2 mt-2">
             <DeprecatedIconButton
               theme="clear"
               icon={DotsThree}
               onclick={() => setShowFullHTML(true)}
-              iconSize={12}
+              iconSize={15}
+              size="xxs"
+              class={`${props.isFocused ? 'hover:bg-panel' : 'hover:bg-active'}`}
             />
           </div>
         </Show>

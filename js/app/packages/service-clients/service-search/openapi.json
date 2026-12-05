@@ -10,25 +10,6 @@
     "version": "0.1.0"
   },
   "paths": {
-    "/health": {
-      "get": {
-        "tags": ["health"],
-        "summary": "Health check",
-        "operationId": "health_handler",
-        "responses": {
-          "200": {
-            "description": "health",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/EmptyResponse"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/search": {
       "post": {
         "tags": ["search::unified"],
@@ -203,12 +184,27 @@
             },
             "description": "Channel IDs to search within. Examples: ['general']. Empty to search all accessible channels."
           },
+          "channel_types": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Channel types to filter by. Examples: ['public'], ['direct_message', 'private']. Empty to search all channel types."
+          },
+          "importance": {
+            "type": ["boolean", "null"],
+            "description": "Filter by channel importance. None to ignore, true to pass through (no clause), false to short-circuit and return nothing."
+          },
           "mentions": {
             "type": "array",
             "items": {
               "type": "string"
             },
             "description": "Channel user mentions to search for. Examples: ['@username']. Empty if not filtering by mentions."
+          },
+          "notification_filters": {
+            "$ref": "#/components/schemas/NotificationFilters",
+            "description": "Filter by channel notification state."
           },
           "org_id": {
             "type": ["integer", "null"],
@@ -221,6 +217,10 @@
               "type": "string"
             },
             "description": "Sender IDs to search within. Examples: ['user1']. Empty to search all accessible senders."
+          },
+          "team_id": {
+            "type": ["string", "null"],
+            "description": "Channel team ID to search within. Empty to ignore team filtering."
           },
           "thread_ids": {
             "type": "array",
@@ -237,20 +237,20 @@
         "required": ["created_at", "updated_at"],
         "properties": {
           "created_at": {
-            "type": "integer",
-            "format": "int64"
+            "type": "string",
+            "format": "date-time"
           },
           "interacted_at": {
-            "type": ["integer", "null"],
-            "format": "int64"
+            "type": ["string", "null"],
+            "format": "date-time"
           },
           "updated_at": {
-            "type": "integer",
-            "format": "int64"
+            "type": "string",
+            "format": "date-time"
           },
           "viewed_at": {
-            "type": ["integer", "null"],
-            "format": "int64"
+            "type": ["string", "null"],
+            "format": "date-time"
           }
         }
       },
@@ -274,10 +274,6 @@
               "collapse": {
                 "type": ["boolean", "null"],
                 "description": "If true, returns only 1 result per entity. False by default."
-              },
-              "disable_recency": {
-                "type": "boolean",
-                "description": "If search_on is set to NameContent, you can disable the recency filter\nby setting to true."
               },
               "match_type": {
                 "$ref": "#/components/schemas/MatchType",
@@ -383,8 +379,8 @@
         "required": ["highlight"],
         "properties": {
           "created_at": {
-            "type": ["integer", "null"],
-            "format": "int64",
+            "type": ["string", "null"],
+            "format": "date-time",
             "description": "When the channel message was created\nThis is only prsent if the search result is on the message content"
           },
           "highlight": {
@@ -411,8 +407,8 @@
             "description": "The channel message thread id"
           },
           "updated_at": {
-            "type": ["integer", "null"],
-            "format": "int64",
+            "type": ["string", "null"],
+            "format": "date-time",
             "description": "When the channel message was last updated\nThis is only prsent if the search result is on the message content"
           }
         }
@@ -427,6 +423,14 @@
               "type": "string"
             },
             "description": "Chat ids to search over. Examples: ['chat1'], ['chat1', 'chat2']. When provided, chat search will only match results on these chats. Empty to search all accessible chats."
+          },
+          "importance": {
+            "type": ["boolean", "null"],
+            "description": "Filter by chat importance. None to ignore, true to pass through (no clause), false to short-circuit and return nothing."
+          },
+          "notification_filters": {
+            "$ref": "#/components/schemas/NotificationFilters",
+            "description": "Filter by chat notification state."
           },
           "owners": {
             "type": "array",
@@ -482,23 +486,23 @@
         "required": ["created_at", "updated_at"],
         "properties": {
           "created_at": {
-            "type": "integer",
-            "format": "int64"
+            "type": "string",
+            "format": "date-time"
           },
           "deleted_at": {
-            "type": ["integer", "null"],
-            "format": "int64"
+            "type": ["string", "null"],
+            "format": "date-time"
           },
           "project_id": {
             "type": ["string", "null"]
           },
           "updated_at": {
-            "type": "integer",
-            "format": "int64"
+            "type": "string",
+            "format": "date-time"
           },
           "viewed_at": {
-            "type": ["integer", "null"],
-            "format": "int64"
+            "type": ["string", "null"],
+            "format": "date-time"
           }
         }
       },
@@ -522,10 +526,6 @@
               "collapse": {
                 "type": ["boolean", "null"],
                 "description": "If true, returns only 1 result per entity. False by default."
-              },
-              "disable_recency": {
-                "type": "boolean",
-                "description": "If search_on is set to NameContent, you can disable the recency filter\nby setting to true."
               },
               "match_type": {
                 "$ref": "#/components/schemas/MatchType",
@@ -647,6 +647,18 @@
             },
             "description": "Document file types to search. Examples: ['pdf'], ['md', 'txt']. Empty to search all file types."
           },
+          "importance": {
+            "type": ["boolean", "null"],
+            "description": "Filter by document importance. None to ignore, true to pass through (no clause), false to short-circuit and return nothing."
+          },
+          "is_email_attachment": {
+            "type": ["boolean", "null"],
+            "description": "Filter by email attachment status. true = only email attachments, false = only non-email attachments, None = both."
+          },
+          "notification_filters": {
+            "$ref": "#/components/schemas/NotificationFilters",
+            "description": "Filter by document notification state."
+          },
           "owners": {
             "type": "array",
             "items": {
@@ -660,6 +672,17 @@
               "type": "string"
             },
             "description": "A list of project ids to search within. Examples: ['project1'].\nfiltering. Empty to ignore project filtering."
+          },
+          "sub_types": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Filter by document sub type. Examples: ['task']. Empty to search all sub types."
+          },
+          "task_filters": {
+            "$ref": "#/components/schemas/TaskFilters",
+            "description": "Task-specific filters that only apply to task subtype documents."
           }
         }
       },
@@ -669,23 +692,23 @@
         "required": ["created_at", "updated_at"],
         "properties": {
           "created_at": {
-            "type": "integer",
-            "format": "int64"
+            "type": "string",
+            "format": "date-time"
           },
           "deleted_at": {
-            "type": ["integer", "null"],
-            "format": "int64"
+            "type": ["string", "null"],
+            "format": "date-time"
           },
           "project_id": {
             "type": ["string", "null"]
           },
           "updated_at": {
-            "type": "integer",
-            "format": "int64"
+            "type": "string",
+            "format": "date-time"
           },
           "viewed_at": {
-            "type": ["integer", "null"],
-            "format": "int64"
+            "type": ["string", "null"],
+            "format": "date-time"
           }
         }
       },
@@ -709,10 +732,6 @@
               "collapse": {
                 "type": ["boolean", "null"],
                 "description": "If true, returns only 1 result per entity. False by default."
-              },
-              "disable_recency": {
-                "type": "boolean",
-                "description": "If search_on is set to NameContent, you can disable the recency filter\nby setting to true."
               },
               "match_type": {
                 "$ref": "#/components/schemas/MatchType",
@@ -878,6 +897,42 @@
             },
             "description": "Email CC addresses to filter by. Examples: ['user@example.com']. Empty if not filtering by CC."
           },
+          "email_thread_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Email thread IDs to filter by. Examples: ['thread-uuid-1']. Empty to search all threads."
+          },
+          "exclude_labels": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Exclude emails that have any of these labels. Supports both Gmail system labels (e.g. \"CATEGORY_PROMOTIONS\") and user-created labels. Empty to not exclude any labels.\nNote: SPAM and TRASH emails are not indexed in OpenSearch, so they are already excluded by default."
+          },
+          "importance": {
+            "type": ["boolean", "null"],
+            "description": "Filter by email importance. None to not filter. True to show only important emails\n(drafts, personal, sent, or uncategorized). False to show only unimportant emails\n(those categorized as promotions, social, updates, or forums)."
+          },
+          "include_labels": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Only include emails that have at least one of these labels. Supports both Gmail system labels (e.g. \"INBOX\", \"CATEGORY_PROMOTIONS\") and user-created labels (e.g. \"github\"). Empty to not filter by included labels.\nNote: SPAM and TRASH emails are not indexed in OpenSearch, so they will never appear in results regardless of this filter."
+          },
+          "notification_filters": {
+            "$ref": "#/components/schemas/NotificationFilters",
+            "description": "Filter by email notification state."
+          },
+          "project_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "A list of project ids to search within. Empty to ignore project filtering."
+          },
           "recipients": {
             "type": "array",
             "items": {
@@ -891,6 +946,23 @@
               "type": "string"
             },
             "description": "Email sender addresses to filter by. Examples: ['user@example.com']. Empty to search all senders."
+          },
+          "shared": {
+            "$ref": "#/components/schemas/SharedEmailFilter",
+            "description": "Controls whether shared email threads are included in results.\nDefaults to \"exclude\" (only the user's own threads)."
+          }
+        }
+      },
+      "EmailSearchParticipant": {
+        "type": "object",
+        "description": "A participant (sender) in an email thread",
+        "required": ["email"],
+        "properties": {
+          "email": {
+            "type": "string"
+          },
+          "name": {
+            "type": ["string", "null"]
           }
         }
       },
@@ -914,10 +986,6 @@
               "collapse": {
                 "type": ["boolean", "null"],
                 "description": "If true, returns only 1 result per entity. False by default."
-              },
-              "disable_recency": {
-                "type": "boolean",
-                "description": "If search_on is set to NameContent, you can disable the recency filter\nby setting to true."
               },
               "match_type": {
                 "$ref": "#/components/schemas/MatchType",
@@ -964,7 +1032,8 @@
           "owner_id",
           "thread_id",
           "user_id",
-          "email_message_search_results"
+          "email_message_search_results",
+          "participants"
         ],
         "properties": {
           "email_message_search_results": {
@@ -985,6 +1054,13 @@
           },
           "owner_id": {
             "type": "string"
+          },
+          "participants": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EmailSearchParticipant"
+            },
+            "description": "The participants (senders) in this email thread"
           },
           "subject": {
             "type": ["string", "null"],
@@ -1008,22 +1084,41 @@
           },
           {
             "type": "object",
-            "required": ["created_at", "updated_at"],
+            "required": [
+              "created_at",
+              "updated_at",
+              "is_read",
+              "inbox_visible",
+              "is_draft",
+              "is_important"
+            ],
             "properties": {
               "created_at": {
-                "type": "integer",
-                "format": "int64"
+                "type": "string",
+                "format": "date-time"
+              },
+              "inbox_visible": {
+                "type": "boolean"
+              },
+              "is_draft": {
+                "type": "boolean"
+              },
+              "is_important": {
+                "type": "boolean"
+              },
+              "is_read": {
+                "type": "boolean"
               },
               "snippet": {
                 "type": ["string", "null"]
               },
               "updated_at": {
-                "type": "integer",
-                "format": "int64"
+                "type": "string",
+                "format": "date-time"
               },
               "viewed_at": {
-                "type": ["integer", "null"],
-                "format": "int64"
+                "type": ["string", "null"],
+                "format": "date-time"
               }
             }
           }
@@ -1094,8 +1189,8 @@
             "description": "The sender.\nIf the match is on the subject, the sender is the latest sender on the thread."
           },
           "sent_at": {
-            "type": ["integer", "null"],
-            "format": "int64",
+            "type": ["string", "null"],
+            "format": "date-time",
             "description": "When the email message was sent\nThis is only present if the search result is on the message content"
           }
         }
@@ -1547,10 +1642,32 @@
         "type": "string",
         "enum": ["exact", "partial", "regexp", "query"]
       },
+      "NotificationFilters": {
+        "type": "object",
+        "description": "Notification-level filters that apply to an entity type.",
+        "properties": {
+          "done": {
+            "type": ["boolean", "null"],
+            "description": "Filter by notification done state.\nNone to ignore, true to include only done notifications, false to include only not-done notifications."
+          },
+          "seen": {
+            "type": ["boolean", "null"],
+            "description": "Filter by notification seen state.\nNone to ignore, true to include only seen notifications, false to include only unseen notifications."
+          }
+        }
+      },
       "ProjectFilters": {
         "type": "object",
         "description": "The project filters used to filter down what projects you search over.",
         "properties": {
+          "importance": {
+            "type": ["boolean", "null"],
+            "description": "Filter by project importance. None to ignore, true to pass through (no clause), false to short-circuit and return nothing."
+          },
+          "notification_filters": {
+            "$ref": "#/components/schemas/NotificationFilters",
+            "description": "Filter by project notification state."
+          },
           "owners": {
             "type": "array",
             "items": {
@@ -1573,23 +1690,23 @@
         "required": ["created_at", "updated_at"],
         "properties": {
           "created_at": {
-            "type": "integer",
-            "format": "int64"
+            "type": "string",
+            "format": "date-time"
           },
           "deleted_at": {
-            "type": ["integer", "null"],
-            "format": "int64"
+            "type": ["string", "null"],
+            "format": "date-time"
           },
           "parent_project_id": {
             "type": ["string", "null"]
           },
           "updated_at": {
-            "type": "integer",
-            "format": "int64"
+            "type": "string",
+            "format": "date-time"
           },
           "viewed_at": {
-            "type": ["integer", "null"],
-            "format": "int64"
+            "type": ["string", "null"],
+            "format": "date-time"
           }
         }
       },
@@ -1605,8 +1722,8 @@
         ],
         "properties": {
           "created_at": {
-            "type": "integer",
-            "format": "int64"
+            "type": "string",
+            "format": "date-time"
           },
           "owner_id": {
             "type": "string"
@@ -1619,8 +1736,8 @@
             "type": "string"
           },
           "updated_at": {
-            "type": "integer",
-            "format": "int64"
+            "type": "string",
+            "format": "date-time"
           }
         }
       },
@@ -1644,10 +1761,6 @@
               "collapse": {
                 "type": ["boolean", "null"],
                 "description": "If true, returns only 1 result per entity. False by default."
-              },
-              "disable_recency": {
-                "type": "boolean",
-                "description": "If search_on is set to NameContent, you can disable the recency filter\nby setting to true."
               },
               "match_type": {
                 "$ref": "#/components/schemas/MatchType",
@@ -1685,8 +1798,8 @@
         ],
         "properties": {
           "created_at": {
-            "type": "integer",
-            "format": "int64"
+            "type": "string",
+            "format": "date-time"
           },
           "id": {
             "type": "string",
@@ -1706,8 +1819,8 @@
             }
           },
           "updated_at": {
-            "type": "integer",
-            "format": "int64"
+            "type": "string",
+            "format": "date-time"
           }
         }
       },
@@ -1811,6 +1924,11 @@
           }
         }
       },
+      "SharedEmailFilter": {
+        "type": "string",
+        "description": "Controls whether shared email threads are included in results.",
+        "enum": ["exclude", "include", "only"]
+      },
       "SimpleChannelSearchReponseBaseItem": {
         "type": "object",
         "required": [
@@ -1835,8 +1953,9 @@
           "created_at": {
             "oneOf": [
               {
-                "type": "integer",
-                "format": "int64"
+                "type": "string",
+                "format": "date-time",
+                "description": "DateTime<Utc> ts_seconds deserialization + RFC3339 serialization"
               }
             ],
             "description": "The time the channel message was created"
@@ -1872,15 +1991,16 @@
           "updated_at": {
             "oneOf": [
               {
-                "type": "integer",
-                "format": "int64"
+                "type": "string",
+                "format": "date-time",
+                "description": "DateTime<Utc> ts_seconds deserialization + RFC3339 serialization"
               }
             ],
             "description": "The time the channel message was last updated"
           }
         }
       },
-      "SimpleChannelSearchReponseBaseItem_TimestampSeconds": {
+      "SimpleChannelSearchReponseBaseItem_HumanReadableTimestamp": {
         "type": "object",
         "required": [
           "channel_id",
@@ -1904,8 +2024,9 @@
           "created_at": {
             "oneOf": [
               {
-                "type": "integer",
-                "format": "int64"
+                "type": "string",
+                "format": "date-time",
+                "description": "DateTime<Utc> ts_seconds deserialization + RFC3339 serialization"
               }
             ],
             "description": "The time the channel message was created"
@@ -1941,8 +2062,9 @@
           "updated_at": {
             "oneOf": [
               {
-                "type": "integer",
-                "format": "int64"
+                "type": "string",
+                "format": "date-time",
+                "description": "DateTime<Utc> ts_seconds deserialization + RFC3339 serialization"
               }
             ],
             "description": "The time the channel message was last updated"
@@ -2010,8 +2132,9 @@
           "updated_at": {
             "oneOf": [
               {
-                "type": "integer",
-                "format": "int64"
+                "type": "string",
+                "format": "date-time",
+                "description": "DateTime<Utc> ts_seconds deserialization + RFC3339 serialization"
               }
             ],
             "description": "The time the chat was last updated"
@@ -2022,7 +2145,7 @@
           }
         }
       },
-      "SimpleChatSearchResponseBaseItem_TimestampSeconds": {
+      "SimpleChatSearchResponseBaseItem_HumanReadableTimestamp": {
         "type": "object",
         "required": [
           "chat_id",
@@ -2057,8 +2180,9 @@
           "updated_at": {
             "oneOf": [
               {
-                "type": "integer",
-                "format": "int64"
+                "type": "string",
+                "format": "date-time",
+                "description": "DateTime<Utc> ts_seconds deserialization + RFC3339 serialization"
               }
             ],
             "description": "The time the chat was last updated"
@@ -2125,15 +2249,16 @@
           "updated_at": {
             "oneOf": [
               {
-                "type": "integer",
-                "format": "int64"
+                "type": "string",
+                "format": "date-time",
+                "description": "DateTime<Utc> ts_seconds deserialization + RFC3339 serialization"
               }
             ],
             "description": "The time the document was last updated"
           }
         }
       },
-      "SimpleDocumentSearchResponseBaseItem_TimestampSeconds": {
+      "SimpleDocumentSearchResponseBaseItem_HumanReadableTimestamp": {
         "type": "object",
         "required": [
           "document_id",
@@ -2176,8 +2301,9 @@
           "updated_at": {
             "oneOf": [
               {
-                "type": "integer",
-                "format": "int64"
+                "type": "string",
+                "format": "date-time",
+                "description": "DateTime<Utc> ts_seconds deserialization + RFC3339 serialization"
               }
             ],
             "description": "The time the document was last updated"
@@ -2263,8 +2389,9 @@
                 "type": "null"
               },
               {
-                "type": "integer",
-                "format": "int64"
+                "type": "string",
+                "format": "date-time",
+                "description": "DateTime<Utc> ts_seconds deserialization + RFC3339 serialization"
               }
             ],
             "description": "The time the email was sent"
@@ -2280,8 +2407,9 @@
           "updated_at": {
             "oneOf": [
               {
-                "type": "integer",
-                "format": "int64"
+                "type": "string",
+                "format": "date-time",
+                "description": "DateTime<Utc> ts_seconds deserialization + RFC3339 serialization"
               }
             ],
             "description": "The time the email was last updated"
@@ -2292,7 +2420,7 @@
           }
         }
       },
-      "SimpleEmailSearchResponseBaseItem_TimestampSeconds": {
+      "SimpleEmailSearchResponseBaseItem_HumanReadableTimestamp": {
         "type": "object",
         "required": [
           "thread_id",
@@ -2358,8 +2486,9 @@
                 "type": "null"
               },
               {
-                "type": "integer",
-                "format": "int64"
+                "type": "string",
+                "format": "date-time",
+                "description": "DateTime<Utc> ts_seconds deserialization + RFC3339 serialization"
               }
             ],
             "description": "The time the email was sent"
@@ -2375,8 +2504,9 @@
           "updated_at": {
             "oneOf": [
               {
-                "type": "integer",
-                "format": "int64"
+                "type": "string",
+                "format": "date-time",
+                "description": "DateTime<Utc> ts_seconds deserialization + RFC3339 serialization"
               }
             ],
             "description": "The time the email was last updated"
@@ -2414,8 +2544,9 @@
           "created_at": {
             "oneOf": [
               {
-                "type": "integer",
-                "format": "int64"
+                "type": "string",
+                "format": "date-time",
+                "description": "DateTime<Utc> ts_seconds deserialization + RFC3339 serialization"
               }
             ],
             "description": "The time the project was created"
@@ -2435,8 +2566,9 @@
           "updated_at": {
             "oneOf": [
               {
-                "type": "integer",
-                "format": "int64"
+                "type": "string",
+                "format": "date-time",
+                "description": "DateTime<Utc> ts_seconds deserialization + RFC3339 serialization"
               }
             ],
             "description": "The time the project was last updated"
@@ -2447,7 +2579,7 @@
           }
         }
       },
-      "SimpleProjectSearchResponseBaseItem_TimestampSeconds": {
+      "SimpleProjectSearchResponseBaseItem_HumanReadableTimestamp": {
         "type": "object",
         "required": [
           "project_id",
@@ -2461,8 +2593,9 @@
           "created_at": {
             "oneOf": [
               {
-                "type": "integer",
-                "format": "int64"
+                "type": "string",
+                "format": "date-time",
+                "description": "DateTime<Utc> ts_seconds deserialization + RFC3339 serialization"
               }
             ],
             "description": "The time the project was created"
@@ -2482,8 +2615,9 @@
           "updated_at": {
             "oneOf": [
               {
-                "type": "integer",
-                "format": "int64"
+                "type": "string",
+                "format": "date-time",
+                "description": "DateTime<Utc> ts_seconds deserialization + RFC3339 serialization"
               }
             ],
             "description": "The time the project was last updated"
@@ -2501,7 +2635,7 @@
           "results": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/SimpleUnifiedSearchResponseBaseItem_TimestampSeconds"
+              "$ref": "#/components/schemas/SimpleUnifiedSearchResponseBaseItem_HumanReadableTimestamp"
             }
           }
         }
@@ -2511,7 +2645,7 @@
           {
             "allOf": [
               {
-                "$ref": "#/components/schemas/SimpleDocumentSearchResponseBaseItem_TimestampSeconds"
+                "$ref": "#/components/schemas/SimpleDocumentSearchResponseBaseItem_HumanReadableTimestamp"
               },
               {
                 "type": "object",
@@ -2528,7 +2662,7 @@
           {
             "allOf": [
               {
-                "$ref": "#/components/schemas/SimpleChatSearchResponseBaseItem_TimestampSeconds"
+                "$ref": "#/components/schemas/SimpleChatSearchResponseBaseItem_HumanReadableTimestamp"
               },
               {
                 "type": "object",
@@ -2545,7 +2679,7 @@
           {
             "allOf": [
               {
-                "$ref": "#/components/schemas/SimpleEmailSearchResponseBaseItem_TimestampSeconds"
+                "$ref": "#/components/schemas/SimpleEmailSearchResponseBaseItem_HumanReadableTimestamp"
               },
               {
                 "type": "object",
@@ -2562,7 +2696,7 @@
           {
             "allOf": [
               {
-                "$ref": "#/components/schemas/SimpleChannelSearchReponseBaseItem_TimestampSeconds"
+                "$ref": "#/components/schemas/SimpleChannelSearchReponseBaseItem_HumanReadableTimestamp"
               },
               {
                 "type": "object",
@@ -2579,7 +2713,7 @@
           {
             "allOf": [
               {
-                "$ref": "#/components/schemas/SimpleProjectSearchResponseBaseItem_TimestampSeconds"
+                "$ref": "#/components/schemas/SimpleProjectSearchResponseBaseItem_HumanReadableTimestamp"
               },
               {
                 "type": "object",
@@ -2595,12 +2729,12 @@
           }
         ]
       },
-      "SimpleUnifiedSearchResponseBaseItem_TimestampSeconds": {
+      "SimpleUnifiedSearchResponseBaseItem_HumanReadableTimestamp": {
         "oneOf": [
           {
             "allOf": [
               {
-                "$ref": "#/components/schemas/SimpleDocumentSearchResponseBaseItem_TimestampSeconds"
+                "$ref": "#/components/schemas/SimpleDocumentSearchResponseBaseItem_HumanReadableTimestamp"
               },
               {
                 "type": "object",
@@ -2617,7 +2751,7 @@
           {
             "allOf": [
               {
-                "$ref": "#/components/schemas/SimpleChatSearchResponseBaseItem_TimestampSeconds"
+                "$ref": "#/components/schemas/SimpleChatSearchResponseBaseItem_HumanReadableTimestamp"
               },
               {
                 "type": "object",
@@ -2634,7 +2768,7 @@
           {
             "allOf": [
               {
-                "$ref": "#/components/schemas/SimpleEmailSearchResponseBaseItem_TimestampSeconds"
+                "$ref": "#/components/schemas/SimpleEmailSearchResponseBaseItem_HumanReadableTimestamp"
               },
               {
                 "type": "object",
@@ -2651,7 +2785,7 @@
           {
             "allOf": [
               {
-                "$ref": "#/components/schemas/SimpleChannelSearchReponseBaseItem_TimestampSeconds"
+                "$ref": "#/components/schemas/SimpleChannelSearchReponseBaseItem_HumanReadableTimestamp"
               },
               {
                 "type": "object",
@@ -2668,7 +2802,7 @@
           {
             "allOf": [
               {
-                "$ref": "#/components/schemas/SimpleProjectSearchResponseBaseItem_TimestampSeconds"
+                "$ref": "#/components/schemas/SimpleProjectSearchResponseBaseItem_HumanReadableTimestamp"
               },
               {
                 "type": "object",
@@ -2683,6 +2817,16 @@
             ]
           }
         ]
+      },
+      "TaskFilters": {
+        "type": "object",
+        "description": "Task-only filters nested under document filters.",
+        "properties": {
+          "include_cbm_atm_nc": {
+            "type": ["boolean", "null"],
+            "description": "Include tasks that are created by me, assigned to me, and not completed,\neven when they do not match other document filters."
+          }
+        }
       },
       "UnifiedSearchFilters": {
         "type": "object",
@@ -2750,14 +2894,10 @@
       },
       "UnifiedSearchRequest": {
         "type": "object",
-        "required": ["match_type"],
+        "required": ["query", "match_type"],
         "properties": {
           "collapse": {
             "type": ["boolean", "null"]
-          },
-          "disable_recency": {
-            "type": "boolean",
-            "description": "If search_on is set to NameContent, you can disable the recency filter\nby setting to true."
           },
           "filters": {
             "oneOf": [
@@ -2782,18 +2922,12 @@
             "description": "How to match the search terms. 'exact' for precise case-sensitive phrase matches, 'partial' for prefix/partial matches. REQUIRED field."
           },
           "query": {
-            "type": ["string", "null"]
+            "type": "string",
+            "description": "The search query string. Must be at least 3 characters."
           },
           "search_on": {
             "$ref": "#/components/schemas/SearchOn",
             "description": "Fields to search on (Name, Content, NameContent). Defaults to Content"
-          },
-          "terms": {
-            "type": ["array", "null"],
-            "items": {
-              "type": "string"
-            },
-            "description": "Multiple distinct search terms as separate strings. Use this for keyword-based searches where you want to find content containing any of these terms. Each term must be at least 3 characters (shorter terms are automatically filtered out). Examples: ['machine', 'learning', 'algorithms'], ['project', 'status', 'update']. `null` this field if searching without text terms to search all. This field matches query string against both name and content."
           }
         }
       },

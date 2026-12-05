@@ -1,5 +1,7 @@
-import { useInstructionsMdTextQuery } from '@service-storage/instructionsMd';
-import { createMemo } from 'solid-js';
+import { useUserContext } from '@core/context/user';
+import { useInstructionsMdTextQuery } from '@queries/storage/instructions-md';
+import { authServiceClient } from '@service-auth/client';
+import { createResource } from 'solid-js';
 
 const ABOUT_MACRO = `
 Macro is an AI workspace with all the latest models and built-in editors for pdfs, docs, notes, images, diagrams, chats and more. Macro is like ChatGPT but you can do all your work inside it+
@@ -26,16 +28,33 @@ Internal terminology and knowledge
 
 export function useAdditionalInstructions() {
   const userInstructionsQuery = useInstructionsMdTextQuery();
-  return createMemo(() => {
+  const { email } = useUserContext();
+  const [userName] = createResource(async () => {
+    const [, response] = await authServiceClient.getUserName();
+    return response ?? null;
+  });
+  return () => {
     let prompt = ABOUT_MACRO;
-    const userInstructions = userInstructionsQuery.data;
+    const name = userName();
+    const parts = [name?.first_name, name?.last_name].filter(Boolean);
+    if (parts.length > 0 || email()) {
+      prompt += '\nAbout the user you are talking to:';
+      if (parts.length > 0) {
+        prompt += `\nName: ${parts.join(' ')}`;
+      }
+      if (email()) {
+        prompt += `\nEmail: ${email()}`;
+      }
+    }
+    const userInstructions =
+      userInstructionsQuery.isSuccess && userInstructionsQuery.data;
     if (userInstructions) {
       prompt +=
         '\nThese are system instructions provided by the user. Follow them\n';
       prompt += userInstructions;
     }
     return appendDate(prompt);
-  });
+  };
 }
 
 function appendDate(prompt: string) {

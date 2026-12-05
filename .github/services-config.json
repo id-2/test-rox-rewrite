@@ -2,7 +2,9 @@
   "services": {
     "authentication-service": {
       "source_paths": [
-        "rust/cloud-storage/authentication_service/**"
+        "rust/cloud-storage/authentication_service/**",
+        "rust/cloud-storage/referral/**",
+        "rust/cloud-storage/teams/**"
       ],
       "stack_path": "infra/stacks/authentication-service/**"
     },
@@ -12,12 +14,6 @@
         "rust/cloud-storage/upload_extractor_lambda_trigger/**"
       ],
       "stack_path": "infra/stacks/bulk-upload/**"
-    },
-    "comms-service": {
-      "source_paths": [
-        "rust/cloud-storage/comms_service/**"
-      ],
-      "stack_path": "infra/stacks/comms-service/**"
     },
     "connection-gateway": {
       "source_paths": [
@@ -37,12 +33,6 @@
       ],
       "stack_path": "infra/stacks/convert-service/**"
     },
-    "delete-document-worker": {
-      "source_paths": [
-        "rust/cloud-storage/delete_document_worker/**"
-      ],
-      "stack_path": "infra/stacks/delete-document-worker/**"
-    },
     "deleted-item-poller": {
       "source_paths": [
         "rust/cloud-storage/deleted_item_poller/**"
@@ -57,7 +47,8 @@
     },
     "document-storage-service": {
       "source_paths": [
-        "rust/cloud-storage/document_storage_service/**"
+        "rust/cloud-storage/document_storage_service/**",
+        "rust/cloud-storage/github/**"
       ],
       "stack_path": "infra/stacks/cloud-storage-service/**"
     },
@@ -79,23 +70,11 @@
       ],
       "stack_path": "infra/stacks/email-service/**"
     },
-    "experiment-service": {
-      "source_paths": [
-        "rust/cloud-storage/experiment_service/**"
-      ],
-      "stack_path": "infra/stacks/experiment-service/**"
-    },
     "notification-service": {
       "source_paths": [
         "rust/cloud-storage/notification_service/**"
       ],
       "stack_path": "infra/stacks/notification-service/**"
-    },
-    "organization-service": {
-      "source_paths": [
-        "rust/cloud-storage/organization_service/**"
-      ],
-      "stack_path": "infra/stacks/organization-service/**"
     },
     "organization-retention": {
       "source_paths": [
@@ -103,29 +82,23 @@
       ],
       "stack_path": "infra/stacks/organization-retention/**"
     },
-    "properties-service": {
-      "source_paths": [
-        "rust/cloud-storage/properties_service/**"
-      ],
-      "stack_path": "infra/stacks/properties-service/**"
-    },
     "search-processing-service": {
       "source_paths": [
         "rust/cloud-storage/search_processing_service/**"
       ],
       "stack_path": "infra/stacks/search-processing-service/**"
     },
-    "search-service": {
-      "source_paths": [
-        "rust/cloud-storage/search_service/**"
-      ],
-      "stack_path": "infra/stacks/search-service/**"
-    },
     "search-upload": {
       "source_paths": [
         "rust/cloud-storage/search_upload/**"
       ],
       "stack_path": "infra/stacks/search-upload/**"
+    },
+    "email-sfs-delete-handler": {
+      "source_paths": [
+        "rust/cloud-storage/email_sfs_delete_handler/**"
+      ],
+      "stack_path": "infra/stacks/email-sfs-delete-handler/**"
     },
     "static-file-service": {
       "source_paths": [
@@ -165,6 +138,19 @@
         "rust/cloud-storage/dlp_handler/**"
       ],
       "stack_path": "infra/stacks/dlp-handler/**"
+    },
+    "image-proxy-service": {
+      "source_paths": [
+        "rust/cloud-storage/image_proxy_service/**"
+      ],
+      "stack_path": "infra/stacks/image-proxy-service/**"
+    },
+    "mcp-server": {
+      "source_paths": [
+        "rust/cloud-storage/document_cognition_service/src/bin/mcp_server.rs",
+        "rust/cloud-storage/document_cognition_service/src/mcp_oauth/**"
+      ],
+      "stack_path": "infra/stacks/mcp-server/**"
     }
   }
 }

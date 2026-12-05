@@ -1,9 +1,8 @@
+import { ROUTER_BASE } from '@app/constants/routerBase';
 import { SERVER_HOSTS } from '@core/constant/servers';
 
 const GOOGLE_GMAIL_IDP = 'google_gmail';
 type IDPName = 'google_gmail';
-
-const DEFAULT_RETURN_PATH = '/app';
 
 type EmailAuthParams = {
   idpName?: IDPName;
@@ -12,9 +11,16 @@ type EmailAuthParams = {
 
 function emailAuthUrl(params: EmailAuthParams) {
   const idpName = params.idpName ?? GOOGLE_GMAIL_IDP;
-  const returnUrl = `${window.location.origin}${params.returnPath ?? DEFAULT_RETURN_PATH}`;
+  const returnUrl = `${window.location.origin}${params.returnPath ?? ROUTER_BASE}`;
 
-  return `${SERVER_HOSTS['auth-service']}/login/sso?idp_name=${idpName}&original_url=${returnUrl}`;
+  const url = new URL(`${SERVER_HOSTS['auth-service']}/login/sso`);
+  url.searchParams.set('idp_name', idpName);
+  url.searchParams.set('original_url', returnUrl);
+  const referral_code = new URL(window.location.href).searchParams.get(
+    'referral_code'
+  );
+  if (referral_code) url.searchParams.set('referral_code', referral_code);
+  return url.toString();
 }
 
 export function redirectToEmailAuth(params: EmailAuthParams) {

@@ -1,56 +1,47 @@
-import { withAnalytics } from '@coparse/analytics';
-import { useAuthUserInfo } from '@core/auth';
-import { useOrganization } from '@core/user';
 import { authServiceClient } from '@service-auth/client';
-import { useUserInfo } from '@service-gql/client';
+import { authKeys } from '@queries/auth/user-info';
+import { queryClient } from '@queries/client';
+import { SERVER_HOSTS } from '@core/constant/servers';
 import { createCallback } from '@solid-primitives/rootless';
-
-const { track, TrackingEvents } = withAnalytics();
+import { useAnalytics } from '@app/component/analytics-context';
+import { isNativeMobilePlatform } from '@core/mobile/isNativeMobilePlatform';
+import { useNavigate } from '@solidjs/router';
 
 export function useLogout() {
-  const [, { mutate: mutateAuthUserInfo }] = useAuthUserInfo();
-  const [, { mutate: mutateUserInfo }] = useUserInfo();
-  const [, { mutate: mutateOrganization }] = useOrganization();
+  const analytics = useAnalytics();
+  const navigate = useNavigate();
 
-  return createCallback(async (redirectUrl?: string) => {
+  return createCallback(async () => {
     document.cookie =
       'login=false; expires=Thu, 01 Jan 1970 00:00:00 UTC; max-age=0; path=/; SameSite=Lax';
-    // Reset authenticated user permissions
-    mutateAuthUserInfo(() => [
-      null,
-      {
-        userId: undefined,
-        authenticated: false,
-        permissions: [],
-        organizationId: undefined,
-      },
-    ]);
 
-    // GQL reset
-    mutateUserInfo(() => [
-      null,
-      {
-        id: '',
-        permissions: [],
-        email: '',
-        name: null,
-        licenseStatus: 'inactive',
-        tutorialComplete: false,
-        group: null,
-        hasChromeExt: false,
-        authenticated: false,
-        userId: '',
-        hasTrialed: false,
-      },
-    ]);
-    mutateOrganization(() => ({
-      organizationId: undefined,
-      organizationName: undefined,
-    }));
+    queryClient.setQueryData(authKeys.userInfo.queryKey, {
+      id: '',
+      permissions: [],
+      email: '',
+      name: null,
+      licenseStatus: 'inactive',
+      tutorialComplete: false,
+      group: null,
+      hasChromeExt: false,
+      authenticated: false,
+      userId: '',
+      hasTrialed: false,
+    });
 
     await authServiceClient.logout();
+    analytics.track('sign_out');
+    analytics.reset();
 
-    track(TrackingEvents.AUTH.LOGOUT);
-    if (redirectUrl) window.location.href = redirectUrl;
+    if (isNativeMobilePlatform()) {
+      await fetch(SERVER_HOSTS['auth-logout'], {
+        credentials: 'include',
+        mode: 'no-cors',
+        redirect: 'manual',
+      }).catch(() => {});
+      navigate('/login');
+    } else {
+      window.location.href = SERVER_HOSTS['auth-logout'];
+    }
   });
 }

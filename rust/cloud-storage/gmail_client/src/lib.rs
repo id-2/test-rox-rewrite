@@ -1,12 +1,11 @@
 pub(crate) mod attachments;
 pub(crate) mod auth;
 pub(crate) mod contacts;
+pub(crate) mod filters;
 pub(crate) mod history;
 pub(crate) mod labels;
 pub(crate) mod messages;
-pub(crate) mod parse;
 pub(crate) mod profile;
-pub(crate) mod sanitizer;
 mod settings;
 pub(crate) mod threads;
 pub(crate) mod watch;
@@ -21,13 +20,15 @@ use crate::threads::{DEFAULT_BATCH_SIZE, get_threads_with_retry};
 use mockall::automock;
 use models_email::email::service;
 use models_email::email::service::address::ContactInfo;
-use models_email::email::service::{message, thread};
+use models_email::email::service::message;
+use models_email::email::service::thread::ThreadList as ServiceThreadList;
+use models_email::gmail::contacts::PersonResource;
 pub use models_email::gmail::error::GmailError;
-use models_email::gmail::history::InboxChanges;
+pub use models_email::gmail::filters::Filter;
 use models_email::gmail::inbox_sync::{
     GoogleJwtClaims, GooglePublicKeys, JwtVerificationError, KeyMap,
 };
-use models_email::service::contact::{Contact, ContactList};
+use models_email::gmail::{HistoryListResponse, MessageResource, ThreadResource};
 use uuid::Uuid;
 
 #[derive(Clone, Debug)]
@@ -62,18 +63,18 @@ impl GmailClient {
     }
 
     /// Lists the num_threads most recent threads for the user
-    #[tracing::instrument(skip(self, access_token))]
+    #[tracing::instrument(skip(self, access_token), err)]
     pub async fn list_threads(
         &self,
         access_token: &str,
         num_threads: u32,
         next_page_token: Option<&str>,
-    ) -> anyhow::Result<thread::ThreadList> {
+    ) -> anyhow::Result<ServiceThreadList> {
         threads::list_threads(self, access_token, num_threads, next_page_token).await
     }
 
     // Returns a list containing the message ids belonging to the thread.
-    #[tracing::instrument(skip(self, access_token))]
+    #[tracing::instrument(skip(self, access_token), err)]
     pub async fn get_message_ids_for_thread(
         &self,
         access_token: &str,
@@ -82,42 +83,43 @@ impl GmailClient {
         threads::get_message_ids_for_thread(self, access_token, thread_id).await
     }
 
-    /// Fetches the threads and messages for the given thread_ids
-    #[tracing::instrument(skip(self, access_token))]
+    /// Fetches the threads and messages for the given thread_ids.
+    /// Returns raw Gmail ThreadResource objects - callers should map to service layer structs.
+    #[tracing::instrument(skip(self, access_token), err)]
     pub async fn get_threads(
         &self,
-        link_id: Uuid,
         access_token: &str,
         thread_ids: &Vec<String>,
-    ) -> anyhow::Result<Vec<thread::Thread>> {
-        get_threads_with_retry(self, link_id, access_token, thread_ids, DEFAULT_BATCH_SIZE).await
+    ) -> anyhow::Result<Vec<ThreadResource>> {
+        get_threads_with_retry(self, access_token, thread_ids, DEFAULT_BATCH_SIZE).await
     }
 
-    /// Gets the changes to a user's inbox that have occurred since start_history_id
-    #[tracing::instrument(skip(self, access_token))]
+    /// Gets the changes to a user's inbox that have occurred since start_history_id.
+    /// Returns raw HistoryListResponse - callers should map to InboxChanges using convert module.
+    #[tracing::instrument(skip(self, access_token), err)]
     pub async fn get_history(
         &self,
         access_token: &str,
         start_history_id: &str,
-    ) -> anyhow::Result<InboxChanges> {
+    ) -> anyhow::Result<HistoryListResponse> {
         history::get_history(self, access_token, start_history_id).await
     }
 
     /// Returns the current history id for the user's inbox
-    #[tracing::instrument(skip(self, access_token))]
+    #[tracing::instrument(skip(self, access_token), err)]
     pub async fn get_current_history_id(&self, access_token: &str) -> anyhow::Result<String> {
         history::get_current_history_id(self, access_token).await
     }
 
     /// Fetches Google's public JWKS keys used for verifying OAuth 2.0 tokens
-    #[tracing::instrument(skip(self))]
+    #[tracing::instrument(skip(self), err)]
     pub async fn get_google_public_keys(&self) -> anyhow::Result<GooglePublicKeys> {
         fetch_google_public_keys(self).await
     }
 
     /// Verifies a Google JWT token against the provided public keys
     /// Validates the token's signature, issuer, audience, and expiration time
-    #[tracing::instrument(skip(self, token, public_keys))]
+    #[tracing::instrument(skip(self, token, public_keys), err)]
     pub fn verify_google_token(
         &self,
         token: &str,
@@ -128,7 +130,7 @@ impl GmailClient {
 
     /// Registers a push notification watch on the user's inbox
     /// This will cause notifications to be sent to the subscription_topic
-    #[tracing::instrument(skip(self, access_token))]
+    #[tracing::instrument(skip(self, access_token), err)]
     pub async fn register_watch(
         &self,
         access_token: &str,
@@ -137,7 +139,7 @@ impl GmailClient {
     }
 
     /// Stops push notifications by revoking the notification watch
-    #[tracing::instrument(skip(self, access_token))]
+    #[tracing::instrument(skip(self, access_token), err)]
     pub async fn stop_watch(&self, access_token: &str) -> anyhow::Result<()> {
         watch::stop_watch(self, access_token).await
     }
@@ -146,7 +148,7 @@ impl GmailClient {
     #[tracing::instrument(
         skip(self, access_token),
         fields(provider_message_id = %provider_message_id),
-        level = "debug"
+        err
     )]
     pub async fn modify_message_labels(
         &self,
@@ -169,8 +171,7 @@ impl GmailClient {
     /// Returns a tuple of (successful_message_ids, failed_message_ids)
     #[tracing::instrument(
         skip(self, gmail_access_token),
-        fields(message_count = %db_provider_id_tuples.len()),
-        level = "debug"
+        fields(message_count = %db_provider_id_tuples.len())
     )]
     pub async fn batch_modify_labels(
         &self,
@@ -189,40 +190,38 @@ impl GmailClient {
         .await
     }
 
-    /// Fetches a specific message from Gmail by its provider ID
-    #[tracing::instrument(skip(self, access_token))]
+    /// Fetches a specific message from Gmail by its provider ID.
+    /// Returns raw Gmail MessageResource - callers should map to service layer structs.
+    #[tracing::instrument(skip(self, access_token), err)]
     pub async fn get_message(
         &self,
         access_token: &str,
         message_provider_id: &str,
-        link_id: Uuid,
-    ) -> anyhow::Result<Option<message::Message>> {
-        get_message(self, access_token, message_provider_id, link_id).await
+    ) -> anyhow::Result<Option<MessageResource>> {
+        get_message(self, access_token, message_provider_id).await
     }
 
     /// Fetches a specific message's thread ID from Gmail by its provider ID
-    #[tracing::instrument(skip(self, access_token))]
+    #[tracing::instrument(skip(self, access_token), err)]
     pub async fn get_message_thread_id(
         &self,
         access_token: &str,
         message_provider_id: &str,
-        link_id: Uuid,
     ) -> anyhow::Result<Option<String>> {
-        get_message_thread_id(self, access_token, message_provider_id, link_id).await
+        get_message_thread_id(self, access_token, message_provider_id).await
     }
 
-    #[tracing::instrument(skip(self, access_token))]
+    #[tracing::instrument(skip(self, access_token), err)]
     pub async fn get_message_label_ids(
         &self,
         access_token: &str,
         message_provider_id: &str,
-        link_id: Uuid,
     ) -> anyhow::Result<Option<Vec<String>>> {
-        get_message_label_ids(self, access_token, message_provider_id, link_id).await
+        get_message_label_ids(self, access_token, message_provider_id).await
     }
 
     /// Sends a new email message
-    #[tracing::instrument(skip(self, access_token, message))]
+    #[tracing::instrument(skip(self, access_token, message), err)]
     pub async fn send_message(
         &self,
         access_token: &str,
@@ -242,13 +241,13 @@ impl GmailClient {
         .await
     }
 
-    #[tracing::instrument(skip(self, access_token))]
+    #[tracing::instrument(skip(self, access_token), err)]
     pub async fn get_profile_threads_total(&self, access_token: &str) -> anyhow::Result<i32> {
         profile::get_profile_threads_total(self, access_token).await
     }
 
     /// Fetches an attachment from Gmail by its provider ID
-    #[tracing::instrument(skip(self, access_token))]
+    #[tracing::instrument(skip(self, access_token), err)]
     pub async fn get_attachment_data(
         &self,
         access_token: &str,
@@ -259,7 +258,7 @@ impl GmailClient {
     }
 
     /// Fetches user's Gmail labels
-    #[tracing::instrument(skip(self, access_token))]
+    #[tracing::instrument(skip(self, access_token), err)]
     pub async fn fetch_user_labels(
         &self,
         access_token: &str,
@@ -269,7 +268,7 @@ impl GmailClient {
     }
 
     /// Creates a new Gmail label for the user
-    #[tracing::instrument(skip(self, access_token))]
+    #[tracing::instrument(skip(self, access_token), err)]
     pub async fn create_label(
         &self,
         access_token: &str,
@@ -280,52 +279,129 @@ impl GmailClient {
     }
 
     /// Deletes a Gmail label by its ID
-    #[tracing::instrument(skip(self, access_token))]
+    #[tracing::instrument(skip(self, access_token), err)]
     pub async fn delete_label(&self, access_token: &str, label_id: &str) -> Result<(), GmailError> {
         delete_gmail_label(self, access_token, label_id).await
     }
 
-    /// Fetches the user's own contact information
-    #[tracing::instrument(skip(self, access_token))]
-    pub async fn get_self_contact(
-        &self,
-        access_token: &str,
-        link_id: Uuid,
-    ) -> anyhow::Result<Contact> {
-        get_self_connection(self, access_token, link_id).await
+    /// Fetches the user's own contact information.
+    /// Returns raw Gmail PersonResource - callers should map to service layer Contact.
+    #[tracing::instrument(skip(self, access_token), err)]
+    pub async fn get_self_contact(&self, access_token: &str) -> anyhow::Result<PersonResource> {
+        get_self_connection(self, access_token).await
     }
 
     /// Fetches all of the user's main contacts, handling pagination.
-    /// Returns a list of contacts and a sync token for future incremental updates.
-    #[tracing::instrument(skip(self, access_token, sync_token))]
+    /// Returns raw Gmail PersonResource objects and a sync token for future incremental updates.
+    /// Callers should map PersonResource to service layer Contact.
+    #[tracing::instrument(skip(self, access_token, sync_token), err)]
     pub async fn get_contacts(
         &self,
         access_token: &str,
-        link_id: Uuid,
         sync_token: Option<&str>,
-    ) -> anyhow::Result<ContactList> {
-        contacts::list_connections(self, access_token, link_id, sync_token).await
+    ) -> anyhow::Result<(Vec<PersonResource>, String)> {
+        contacts::list_connections(self, access_token, sync_token).await
     }
 
     /// Fetches all of the user's "Other Contacts", handling pagination.
     /// These are typically contacts auto-created from interactions.
-    #[tracing::instrument(skip(self, access_token, sync_token))]
+    /// Returns raw Gmail PersonResource objects and a sync token.
+    /// Callers should map PersonResource to service layer Contact.
+    #[tracing::instrument(skip(self, access_token, sync_token), err)]
     pub async fn get_other_contacts(
         &self,
         access_token: &str,
-        link_id: Uuid,
         sync_token: Option<&str>,
-    ) -> anyhow::Result<ContactList> {
-        contacts::list_other_contacts(self, access_token, link_id, sync_token).await
+    ) -> anyhow::Result<(Vec<PersonResource>, String)> {
+        contacts::list_other_contacts(self, access_token, sync_token).await
     }
 
     /// Gets the email signature for a specific email address
-    #[tracing::instrument(skip(self, access_token))]
+    #[tracing::instrument(skip(self, access_token), err)]
     pub async fn get_email_signature(
         &self,
         access_token: &str,
         email_address: &str,
     ) -> Result<Option<String>, GmailError> {
         settings::get_email_signature(self, access_token, email_address).await
+    }
+
+    /// Blocks a sender by creating a filter that sends their emails to SPAM.
+    /// This replicates the "Block Sender" functionality in the Gmail UI.
+    #[tracing::instrument(skip(self, access_token), err)]
+    pub async fn block_sender(
+        &self,
+        access_token: &str,
+        email_to_block: &str,
+    ) -> Result<Filter, GmailError> {
+        filters::block_sender(self, access_token, email_to_block).await
+    }
+
+    /// Creates a new Gmail filter.
+    #[tracing::instrument(skip(self, access_token), err)]
+    pub async fn create_filter(
+        &self,
+        access_token: &str,
+        filter: Filter,
+    ) -> Result<Filter, GmailError> {
+        filters::create_filter(self, access_token, filter).await
+    }
+
+    /// Lists all filters for the user.
+    #[tracing::instrument(skip(self, access_token), err)]
+    pub async fn list_filters(&self, access_token: &str) -> Result<Vec<Filter>, GmailError> {
+        filters::list_filters(self, access_token).await
+    }
+
+    /// Gets a specific filter by ID.
+    #[tracing::instrument(skip(self, access_token), err)]
+    pub async fn get_filter(
+        &self,
+        access_token: &str,
+        filter_id: &str,
+    ) -> Result<Filter, GmailError> {
+        filters::get_filter(self, access_token, filter_id).await
+    }
+
+    /// Deletes a filter by ID.
+    #[tracing::instrument(skip(self, access_token), err)]
+    pub async fn delete_filter(
+        &self,
+        access_token: &str,
+        filter_id: &str,
+    ) -> Result<(), GmailError> {
+        filters::delete_filter(self, access_token, filter_id).await
+    }
+
+    /// Finds and returns any existing "block" filters for a specific email address.
+    /// This can be used to check if a user is already blocked.
+    #[tracing::instrument(skip(self, access_token), err)]
+    pub async fn find_block_filter_for_sender(
+        &self,
+        access_token: &str,
+        email_address: &str,
+    ) -> Result<Option<Filter>, GmailError> {
+        filters::find_block_filter_for_sender(self, access_token, email_address).await
+    }
+
+    /// Unblocks a sender by finding and deleting their block filter.
+    /// Returns true if a filter was found and deleted, false if no filter existed.
+    #[tracing::instrument(skip(self, access_token), err)]
+    pub async fn unblock_sender(
+        &self,
+        access_token: &str,
+        email_address: &str,
+    ) -> Result<bool, GmailError> {
+        filters::unblock_sender(self, access_token, email_address).await
+    }
+
+    /// Lists all blocked senders by finding filters that send emails to TRASH.
+    /// Returns a list of email addresses that are currently blocked.
+    #[tracing::instrument(skip(self, access_token), err)]
+    pub async fn list_blocked_senders(
+        &self,
+        access_token: &str,
+    ) -> Result<Vec<String>, GmailError> {
+        filters::list_blocked_senders(self, access_token).await
     }
 }

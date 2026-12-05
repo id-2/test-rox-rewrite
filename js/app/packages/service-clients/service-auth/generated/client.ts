@@ -7,7 +7,9 @@
 import type {
   AppleLoginRequest,
   CreateAccountMergeRequest,
+  CreateCheckoutSessionRequest,
   CreateInProgressLinkResponse,
+  CreatePortalSessionRequest,
   CreateTeamRequest,
   CreateUserRequest,
   EmptyResponse,
@@ -19,6 +21,7 @@ import type {
   GetProfilePicturesRequestBody,
   GetUserInfo,
   GetUserLinkExistsParams,
+  InitGithubLinkResponse,
   InviteToTeamRequest,
   MacroApiTokenParams,
   MacroApiTokenResponse,
@@ -35,11 +38,13 @@ import type {
   PutProfilePictureParams,
   PutUserNameParams,
   ResendFusionauthVerifyUserEmailRequest,
+  SendInviteBody,
   SsoLoginParams,
   SsoRequiredResponse,
+  StripeSessionResponse,
   Team,
   TeamInvitesResponse,
-  TeamWithUsers,
+  TeamWithMembers,
   UserLinkResponse,
   UserName,
   UserNames,
@@ -495,6 +500,72 @@ export const createInProgressLink = async (
     status: res.status,
     headers: res.headers,
   } as createInProgressLinkResponse;
+};
+
+/**
+ * @summary Initiates a link for a user
+ */
+export type initGithubLinkResponse200 = {
+  data: InitGithubLinkResponse;
+  status: 200;
+};
+
+export type initGithubLinkResponse400 = {
+  data: ErrorResponse;
+  status: 400;
+};
+
+export type initGithubLinkResponse401 = {
+  data: ErrorResponse;
+  status: 401;
+};
+
+export type initGithubLinkResponse429 = {
+  data: ErrorResponse;
+  status: 429;
+};
+
+export type initGithubLinkResponse500 = {
+  data: ErrorResponse;
+  status: 500;
+};
+
+export type initGithubLinkResponseSuccess = initGithubLinkResponse200 & {
+  headers: Headers;
+};
+export type initGithubLinkResponseError = (
+  | initGithubLinkResponse400
+  | initGithubLinkResponse401
+  | initGithubLinkResponse429
+  | initGithubLinkResponse500
+) & {
+  headers: Headers;
+};
+
+export type initGithubLinkResponse =
+  | initGithubLinkResponseSuccess
+  | initGithubLinkResponseError;
+
+export const getInitGithubLinkUrl = () => {
+  return `/link/github`;
+};
+
+export const initGithubLink = async (
+  options?: RequestInit
+): Promise<initGithubLinkResponse> => {
+  const res = await fetch(getInitGithubLinkUrl(), {
+    ...options,
+    method: 'POST',
+  });
+
+  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
+
+  const data: initGithubLinkResponse['data'] = body ? JSON.parse(body) : {};
+  return {
+    data,
+    status: res.status,
+    headers: res.headers,
+  } as initGithubLinkResponse;
 };
 
 /**
@@ -1005,17 +1076,17 @@ export type oauthRedirectResponse200 = {
 };
 
 export type oauthRedirectResponse400 = {
-  data: string;
+  data: ErrorResponse;
   status: 400;
 };
 
 export type oauthRedirectResponse401 = {
-  data: string;
+  data: ErrorResponse;
   status: 401;
 };
 
 export type oauthRedirectResponse500 = {
-  data: string;
+  data: ErrorResponse;
   status: 500;
 };
 
@@ -1239,6 +1310,119 @@ export const getUserPermissions = async (
 };
 
 /**
+ * Returns the authenticated user's referral code.
+ * @summary Handler for `GET /referral-code`.
+ */
+export type getReferralCodeResponse200 = {
+  data: string;
+  status: 200;
+};
+
+export type getReferralCodeResponse401 = {
+  data: ErrorResponse;
+  status: 401;
+};
+
+export type getReferralCodeResponse500 = {
+  data: ErrorResponse;
+  status: 500;
+};
+
+export type getReferralCodeResponseSuccess = getReferralCodeResponse200 & {
+  headers: Headers;
+};
+export type getReferralCodeResponseError = (
+  | getReferralCodeResponse401
+  | getReferralCodeResponse500
+) & {
+  headers: Headers;
+};
+
+export type getReferralCodeResponse =
+  | getReferralCodeResponseSuccess
+  | getReferralCodeResponseError;
+
+export const getGetReferralCodeUrl = () => {
+  return `/referral/code`;
+};
+
+export const getReferralCode = async (
+  options?: RequestInit
+): Promise<getReferralCodeResponse> => {
+  const res = await fetch(getGetReferralCodeUrl(), {
+    ...options,
+    method: 'GET',
+  });
+
+  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
+
+  const data: getReferralCodeResponse['data'] = body ? JSON.parse(body) : {};
+  return {
+    data,
+    status: res.status,
+    headers: res.headers,
+  } as getReferralCodeResponse;
+};
+
+/**
+ * Sends a referral code via email to a user
+ * @summary Handler for `POST /referral/send`.
+ */
+export type sendReferralCodeResponse204 = {
+  data: void;
+  status: 204;
+};
+
+export type sendReferralCodeResponse401 = {
+  data: ErrorResponse;
+  status: 401;
+};
+
+export type sendReferralCodeResponse500 = {
+  data: ErrorResponse;
+  status: 500;
+};
+
+export type sendReferralCodeResponseSuccess = sendReferralCodeResponse204 & {
+  headers: Headers;
+};
+export type sendReferralCodeResponseError = (
+  | sendReferralCodeResponse401
+  | sendReferralCodeResponse500
+) & {
+  headers: Headers;
+};
+
+export type sendReferralCodeResponse =
+  | sendReferralCodeResponseSuccess
+  | sendReferralCodeResponseError;
+
+export const getSendReferralCodeUrl = () => {
+  return `/referral/send`;
+};
+
+export const sendReferralCode = async (
+  sendInviteBody: SendInviteBody,
+  options?: RequestInit
+): Promise<sendReferralCodeResponse> => {
+  const res = await fetch(getSendReferralCodeUrl(), {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(sendInviteBody),
+  });
+
+  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
+
+  const data: sendReferralCodeResponse['data'] = body ? JSON.parse(body) : {};
+  return {
+    data,
+    status: res.status,
+    headers: res.headers,
+  } as sendReferralCodeResponse;
+};
+
+/**
  * @summary Refreshes a JWT token
  */
 export type sessionCreationResponse200 = {
@@ -1414,7 +1598,7 @@ export const createTeam = async (
  * @summary Joins a team by accepting an invite.
  */
 export type joinTeamResponse200 = {
-  data: EmptyResponse;
+  data: void;
   status: 200;
 };
 
@@ -1469,7 +1653,7 @@ export const joinTeam = async (
  * @summary Rejects an invitation to join a team.
  */
 export type rejectInvitationResponse200 = {
-  data: EmptyResponse;
+  data: void;
   status: 200;
 };
 
@@ -1650,7 +1834,7 @@ export const getUserInvites = async (
  * @summary Gets a team by ID.
  */
 export type getTeamResponse200 = {
-  data: TeamWithUsers;
+  data: TeamWithMembers;
   status: 200;
 };
 
@@ -1713,7 +1897,7 @@ This will update all team members roles and cancel your subscription for the tea
 This action is **irreversible** and you will not be able to recover the team afterwards.
  */
 export type deleteTeamResponse200 = {
-  data: EmptyResponse;
+  data: void;
   status: 200;
 };
 
@@ -1774,7 +1958,7 @@ export const deleteTeam = async (
  * @summary Updates a team.
  */
 export type patchTeamResponse200 = {
-  data: EmptyResponse;
+  data: void;
   status: 200;
 };
 
@@ -1917,6 +2101,80 @@ export const inviteToTeam = async (
 };
 
 /**
+ * @summary Deletes a team invite from a team.
+ */
+export type deleteTeamInviteHandlerResponse200 = {
+  data: void;
+  status: 200;
+};
+
+export type deleteTeamInviteHandlerResponse400 = {
+  data: ErrorResponse;
+  status: 400;
+};
+
+export type deleteTeamInviteHandlerResponse401 = {
+  data: ErrorResponse;
+  status: 401;
+};
+
+export type deleteTeamInviteHandlerResponse404 = {
+  data: ErrorResponse;
+  status: 404;
+};
+
+export type deleteTeamInviteHandlerResponse500 = {
+  data: ErrorResponse;
+  status: 500;
+};
+
+export type deleteTeamInviteHandlerResponseSuccess =
+  deleteTeamInviteHandlerResponse200 & {
+    headers: Headers;
+  };
+export type deleteTeamInviteHandlerResponseError = (
+  | deleteTeamInviteHandlerResponse400
+  | deleteTeamInviteHandlerResponse401
+  | deleteTeamInviteHandlerResponse404
+  | deleteTeamInviteHandlerResponse500
+) & {
+  headers: Headers;
+};
+
+export type deleteTeamInviteHandlerResponse =
+  | deleteTeamInviteHandlerResponseSuccess
+  | deleteTeamInviteHandlerResponseError;
+
+export const getDeleteTeamInviteHandlerUrl = (
+  teamId: string,
+  teamInviteId: string
+) => {
+  return `/team/${teamId}/invite/${teamInviteId}`;
+};
+
+export const deleteTeamInviteHandler = async (
+  teamId: string,
+  teamInviteId: string,
+  options?: RequestInit
+): Promise<deleteTeamInviteHandlerResponse> => {
+  const res = await fetch(getDeleteTeamInviteHandlerUrl(teamId, teamInviteId), {
+    ...options,
+    method: 'DELETE',
+  });
+
+  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
+
+  const data: deleteTeamInviteHandlerResponse['data'] = body
+    ? JSON.parse(body)
+    : {};
+  return {
+    data,
+    status: res.status,
+    headers: res.headers,
+  } as deleteTeamInviteHandlerResponse;
+};
+
+/**
  * @summary Gets all invites for a team.
  */
 export type getTeamInvitesResponse200 = {
@@ -1981,7 +2239,7 @@ export const getTeamInvites = async (
  * @summary Regenerates a team invite notifying the user again.
  */
 export type reinviteToTeamResponse200 = {
-  data: EmptyResponse;
+  data: void;
   status: 200;
 };
 
@@ -2049,7 +2307,7 @@ export const reinviteToTeam = async (
  * @summary Removes a user from a team.
  */
 export type removeUserFromTeamResponse200 = {
-  data: EmptyResponse;
+  data: void;
   status: 200;
 };
 
@@ -2061,11 +2319,6 @@ export type removeUserFromTeamResponse400 = {
 export type removeUserFromTeamResponse401 = {
   data: ErrorResponse;
   status: 401;
-};
-
-export type removeUserFromTeamResponse429 = {
-  data: ErrorResponse;
-  status: 429;
 };
 
 export type removeUserFromTeamResponse500 = {
@@ -2080,7 +2333,6 @@ export type removeUserFromTeamResponseSuccess =
 export type removeUserFromTeamResponseError = (
   | removeUserFromTeamResponse400
   | removeUserFromTeamResponse401
-  | removeUserFromTeamResponse429
   | removeUserFromTeamResponse500
 ) & {
   headers: Headers;
@@ -3041,6 +3293,138 @@ export const getUserQuota = async (
     status: res.status,
     headers: res.headers,
   } as getUserQuotaResponse;
+};
+
+/**
+ * @summary Creates a Stripe checkout session for the user to subscribe.
+ */
+export type createCheckoutSessionResponse200 = {
+  data: StripeSessionResponse;
+  status: 200;
+};
+
+export type createCheckoutSessionResponse400 = {
+  data: string;
+  status: 400;
+};
+
+export type createCheckoutSessionResponse404 = {
+  data: string;
+  status: 404;
+};
+
+export type createCheckoutSessionResponse409 = {
+  data: string;
+  status: 409;
+};
+
+export type createCheckoutSessionResponse500 = {
+  data: string;
+  status: 500;
+};
+
+export type createCheckoutSessionResponseSuccess =
+  createCheckoutSessionResponse200 & {
+    headers: Headers;
+  };
+export type createCheckoutSessionResponseError = (
+  | createCheckoutSessionResponse400
+  | createCheckoutSessionResponse404
+  | createCheckoutSessionResponse409
+  | createCheckoutSessionResponse500
+) & {
+  headers: Headers;
+};
+
+export type createCheckoutSessionResponse =
+  | createCheckoutSessionResponseSuccess
+  | createCheckoutSessionResponseError;
+
+export const getCreateCheckoutSessionUrl = () => {
+  return `/user/stripe/checkout`;
+};
+
+export const createCheckoutSession = async (
+  createCheckoutSessionRequest: CreateCheckoutSessionRequest,
+  options?: RequestInit
+): Promise<createCheckoutSessionResponse> => {
+  const res = await fetch(getCreateCheckoutSessionUrl(), {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(createCheckoutSessionRequest),
+  });
+
+  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
+
+  const data: createCheckoutSessionResponse['data'] = body
+    ? JSON.parse(body)
+    : {};
+  return {
+    data,
+    status: res.status,
+    headers: res.headers,
+  } as createCheckoutSessionResponse;
+};
+
+/**
+ * @summary Creates a Stripe billing portal session.
+ */
+export type createPortalSessionResponse200 = {
+  data: StripeSessionResponse;
+  status: 200;
+};
+
+export type createPortalSessionResponse400 = {
+  data: string;
+  status: 400;
+};
+
+export type createPortalSessionResponse500 = {
+  data: string;
+  status: 500;
+};
+
+export type createPortalSessionResponseSuccess =
+  createPortalSessionResponse200 & {
+    headers: Headers;
+  };
+export type createPortalSessionResponseError = (
+  | createPortalSessionResponse400
+  | createPortalSessionResponse500
+) & {
+  headers: Headers;
+};
+
+export type createPortalSessionResponse =
+  | createPortalSessionResponseSuccess
+  | createPortalSessionResponseError;
+
+export const getCreatePortalSessionUrl = () => {
+  return `/user/stripe/portal`;
+};
+
+export const createPortalSession = async (
+  createPortalSessionRequest: CreatePortalSessionRequest,
+  options?: RequestInit
+): Promise<createPortalSessionResponse> => {
+  const res = await fetch(getCreatePortalSessionUrl(), {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(createPortalSessionRequest),
+  });
+
+  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
+
+  const data: createPortalSessionResponse['data'] = body
+    ? JSON.parse(body)
+    : {};
+  return {
+    data,
+    status: res.status,
+    headers: res.headers,
+  } as createPortalSessionResponse;
 };
 
 /**

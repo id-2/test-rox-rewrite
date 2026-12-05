@@ -6,6 +6,9 @@ import { DeprecatedTextButton } from '@core/component/DeprecatedTextButton';
 import { useHasPaidAccess } from '@core/auth/license';
 import { UserIcon } from '@core/component/UserIcon';
 import { useLogout } from '@core/auth/logout';
+import { isNativeMobilePlatform } from '@core/mobile/isNativeMobilePlatform';
+import { Modal, Overlay, Content, Header, Message, ButtonBar } from '@core/component/Modal';
+import { Button } from '@ui/components/Button';
 import {
   blockNameToFileExtensions,
   blockNameToMimeTypes,
@@ -21,12 +24,12 @@ import {
   type ProfilePictureItem,
   useProfilePictureUrl,
 } from '@core/signal/profilePicture';
-import { useOrganizationName } from '@core/user';
 import Logout from '@icon/regular/sign-out.svg';
+import QuestionCircle from '@icon/regular/question.svg';
 import { Popover } from '@kobalte/core';
 import IconUpload from '@macro-icons/macro-upload.svg';
 import { authServiceClient } from '@service-auth/client';
-import { useEmail, useLicenseStatus, useUserId } from '@service-gql/client';
+import { useEmail, useLicenseStatus, useUserId } from '@core/context/user';
 import { createMemo, createResource, createSignal, Show } from 'solid-js';
 import {
     useEmailLinks,
@@ -37,6 +40,7 @@ import {
   type SupportedNotificationSettings,
   useNotificationSettings,
 } from '@notifications';
+import { useAnalytics } from '@app/component/analytics-context';
 
 // NOTE: solid directives
 false && fileSelector;
@@ -65,14 +69,15 @@ function useUserName() {
 export function Account() {
   const email = useEmail();
   const userId = useUserId();
-  const organizationName = useOrganizationName();
   const licenseStatus = useLicenseStatus();
   const logout = useLogout();
   const { showPaywall } = usePaywallState();
   const hasPaidAccess = useHasPaidAccess();
   const [showEmailModal, setShowEmailModal] = createSignal<boolean>(false);
+  const [showDeleteModal, setShowDeleteModal] = createSignal<boolean>(false);
+  const [showDeleteConfirmModal, setShowDeleteConfirmModal] = createSignal<boolean>(false);
 
-  const { connect: connectEmail, disconnect: disconnectEmail } = useEmailLinks();
+  const { disconnect: disconnectEmail } = useEmailLinks();
 
   const userName = useUserName();
   const [updatedFirstName, setUpdatedFirstName] = createSignal<
@@ -106,8 +111,12 @@ export function Account() {
   };
 
   const logoutHandler = () => {
-    let redirectUrl = window.location.origin;
-    logout(redirectUrl);
+    logout();
+  };
+
+  const deleteAccountHandler = async () => {
+    await authServiceClient.deleteUser();
+    logout();
   };
 
   return (
@@ -177,9 +186,6 @@ export function Account() {
           text="Email"
           subtext={email() ?? ''}
         />
-        <Show when={organizationName()}>
-          {(name) => <TabContentRow text="Organization" subtext={name()} />}
-        </Show>
 
         <div class="flex gap-4 items-center">
           <TabContentRow
@@ -197,13 +203,13 @@ export function Account() {
           </Show>
         </div>
         <Show when={ENABLE_EMAIL && (!emailActive() || DEV_MODE_ENV)}>
-          <div
-            class={`flex items-center justify-between ${!showEmailModal() && 'mb-[18px]'}`}
-          >
-            <div class="text-sm">Email</div>
-            <Show
-              when={!emailActive() && DEV_MODE_ENV}
-              fallback={
+          <Show
+            when={!emailActive()}
+            fallback={
+              <div
+                class={`flex items-center justify-between ${!showEmailModal() && 'mb-[18px]'}`}
+              >
+                <div class="text-sm">Email</div>
                 <DeprecatedTextButton
                   theme="base"
                   text="Disable"
@@ -211,38 +217,37 @@ export function Account() {
                     setShowEmailModal(true);
                   }}
                 />
-              }
-            >
-              <Popover.Root open={showTooltip()} gutter={10} placement={'left'}>
-                <Popover.Anchor>
-                  <div
-                    class="flex flex-col items-center"
-                    onPointerEnter={() => {
-                      setShowTooltip(true);
-                    }}
-                    onPointerLeave={() => {
-                      setShowTooltip(false);
-                    }}
-                  >
-                    <DeprecatedTextButton
-                      theme="base"
-                      text="Enable"
-                      onClick={connectEmail}
-                    />
-                  </div>
-                </Popover.Anchor>
-                <Popover.Portal>
-                  <Popover.Content class="z-modal">
-                    <BetaTooltip
-                      text={
-                        "Enabling an email address different from the current Macro user's will result in session termination"
-                      }
-                    />
-                  </Popover.Content>
-                </Popover.Portal>
-              </Popover.Root>
-            </Show>
-          </div>
+              </div>
+            }
+          >
+            <TabContentRow text="Email" subtext={
+              <div class="flex items-center gap-1">
+                <span>Disabled</span>
+                <Popover.Root open={showTooltip()} gutter={10} placement={'top'}>
+                  <Popover.Anchor>
+                    <button
+                      type="button"
+                      aria-label="Why email is disabled"
+                      class="inline-flex items-center cursor-help"
+                      onPointerEnter={() => setShowTooltip(true)}
+                      onPointerLeave={() => setShowTooltip(false)}
+                      onFocus={() => setShowTooltip(true)}
+                      onBlur={() => setShowTooltip(false)}
+                    >
+                      <QuestionCircle class="size-5 text-ink-muted" />
+                    </button>
+                  </Popover.Anchor>
+                  <Popover.Portal>
+                    <Popover.Content class="z-modal">
+                      <BetaTooltip
+                        text="Email requires additional Google permissions. Select the permissions on sign-in to enable."
+                      />
+                    </Popover.Content>
+                  </Popover.Portal>
+                </Popover.Root>
+              </div>
+            } />
+          </Show>
         </Show>
         <Show when={showEmailModal()}>
           <div class="flex flex-row items-center">
@@ -269,15 +274,61 @@ export function Account() {
           </div>
         </Show>
         <NotificationToggle />
-        <div class="flex flex-row justify-between items-center border-t border-edge pt-2">
+        <div class="flex flex-row justify-between items-center border-t border-edge pt-4">
           <div
-            class="mb-4.5 flex flex-row justify-start items-center gap-1"
+            class="mb-4 flex flex-row justify-start items-center gap-1"
             onClick={logoutHandler}
           >
             <Logout class="w-4 h-4" />
             <div class="text-sm select-none">Logout</div>
           </div>
           </div>
+        <Show when={isNativeMobilePlatform()}>
+          <div class="border-t border-edge pt-4">
+            <Button variant="destructive" onClick={() => setShowDeleteModal(true)}>
+              Delete Account
+            </Button>
+            <Modal open={showDeleteModal()} onOpenChange={setShowDeleteModal}>
+              <Overlay />
+              <Content>
+                <Header>Delete Account</Header>
+                <Message>
+                  Are you sure you want to delete your account? This action is
+                  permanent and cannot be undone.
+                </Message>
+                <ButtonBar>
+                  <Button variant="secondary" onClick={() => setShowDeleteModal(false)}>
+                    Cancel
+                  </Button>
+                  <Button variant="destructive" onClick={() => {
+                    setShowDeleteModal(false);
+                    setShowDeleteConfirmModal(true);
+                  }}>
+                    Delete
+                  </Button>
+                </ButtonBar>
+              </Content>
+            </Modal>
+            <Modal open={showDeleteConfirmModal()} onOpenChange={setShowDeleteConfirmModal}>
+              <Overlay />
+              <Content>
+                <Header>Are you absolutely sure?</Header>
+                <Message>
+                  This will permanently delete your account and all associated
+                  data. This cannot be undone.
+                </Message>
+                <ButtonBar>
+                  <Button variant="secondary" onClick={() => setShowDeleteConfirmModal(false)}>
+                    Cancel
+                  </Button>
+                  <Button variant="destructive" onClick={deleteAccountHandler}>
+                    Delete My Account
+                  </Button>
+                </ButtonBar>
+              </Content>
+            </Modal>
+          </div>
+        </Show>
         </div>
       </div>
     </div>
@@ -300,13 +351,21 @@ function NotificationToggle() {
 function NotificationSettings(props: {
   settings: SupportedNotificationSettings;
 }) {
+  const analytics = useAnalytics()
+
+  const handleToggle = () =>  {
+    analytics.track('notifications_toggled')
+    props.settings.toggle(!props.settings.isEnabled())
+  }
+
+
   return (
     <div class="flex items-center justify-between mb-[18px]">
       <div class="text-sm">Notifications</div>
       <DeprecatedTextButton
         theme="base"
         text={props.settings.isEnabled() ? "Disable" : "Enable"}
-        onClick={() => props.settings.toggle(!props.settings.isEnabled())}
+        onClick={handleToggle}
       />
     </div>
   );

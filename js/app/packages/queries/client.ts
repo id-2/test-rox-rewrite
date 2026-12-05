@@ -1,10 +1,7 @@
 import { QueryClient } from '@tanstack/solid-query';
-import { createIDBPersister } from './storage/idb';
-import {
-  createPersistenceKey,
-  queryKeyHasPrefix,
-  setupQueryPersistence,
-} from './persistence';
+import { createPersistenceKey, setupQueryPersistence } from './persistence';
+import { createQueryPersistenceScopes } from './persistence-scopes';
+import { initSoupNormalizer } from './soup/cache';
 
 export const queryClient = new QueryClient({
   defaultOptions: {
@@ -17,20 +14,21 @@ export const queryClient = new QueryClient({
   },
 });
 
+const buster = import.meta.env.__APP_VERSION__ ?? 'dev';
+
+// Clean up orphaned v0 databases from the old whole-cache persistence format
+try {
+  indexedDB.deleteDatabase(createPersistenceKey('channels', 0));
+  indexedDB.deleteDatabase(createPersistenceKey('email-threads', 0));
+} catch {}
+
 setupQueryPersistence({
   queryClient,
-  buster: import.meta.env.__APP_VERSION__ ?? 'dev',
-  scopes: [
-    {
-      persister: createIDBPersister({
-        key: createPersistenceKey('email-threads', 0),
-      }),
-      maxAgeMs: 1000 * 60 * 60 * 24 * 7,
-      shouldDehydrateQuery: (q) =>
-        queryKeyHasPrefix(q.queryKey, ['email', 'threadMessages']),
-    },
-  ],
+  scopes: createQueryPersistenceScopes(buster),
 });
+
+// Subscribe to query cache events for automatic normalization of soup entities
+initSoupNormalizer(queryClient);
 
 export function useQueryClient() {
   return queryClient;

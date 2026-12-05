@@ -14,8 +14,9 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       should_run: ${{ steps.filter.outputs.should_run }}
+      api_changed: ${{ steps.filter.outputs.api_changed }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - uses: dorny/paths-filter@v3
         id: filter
         with:
@@ -27,15 +28,18 @@ jobs:
               - 'js/app/src/**'
               - '.github/actions/setup-reqs-web/**'
               - '.github/workflows/web-app-check-main.yml'
+            api_changed:
+              - 'rust/cloud-storage/**/*.rs'
 
   typescript:
     needs: path-check
-    if: needs.path-check.outputs.should_run == 'true'
+    # Run the type check if rust code or frontend code has changed.
+    if: needs.path-check.outputs.should_run == 'true' || needs.path-check.outputs.api_changed == 'true'
     name: Typecheck
     runs-on: linux-latest-beefy
     steps:
       - name: Checkout Repo
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
       - name: Setup Prereqs
         uses: ./.github/actions/setup-reqs-web
         with:
@@ -45,6 +49,7 @@ jobs:
         with:
           version: 2.2.6
       - name: Generate API Types
+        if: needs.path-check.outputs.api_changed == 'true'
         working-directory: js/app
         run: bun run gen-api -- --check
       - name: Check Types
@@ -59,7 +64,7 @@ jobs:
     runs-on: linux-latest-middy
     steps:
       - name: Checkout Repo
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
         with:
           fetch-depth: 0
       - name: Setup Biome
@@ -77,7 +82,7 @@ jobs:
     runs-on: linux-latest-middy
     steps:
       - name: Checkout Repo
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
         with:
           fetch-depth: 0
       - name: Setup Prereqs
@@ -95,7 +100,7 @@ jobs:
     runs-on: linux-latest-middy
     steps:
       - name: Checkout Repo
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
       - name: Setup
         uses: ./.github/actions/setup-reqs-web
         with:
@@ -112,7 +117,7 @@ jobs:
     runs-on: linux-latest-middy
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
       - name: Setup Biome
         uses: biomejs/setup-biome@v2
         with:
@@ -128,7 +133,7 @@ jobs:
     runs-on: linux-latest-middy
     steps:
       - name: Checkout Repo
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
       - name: Setup
         uses: ./.github/actions/setup-reqs-web
         with:

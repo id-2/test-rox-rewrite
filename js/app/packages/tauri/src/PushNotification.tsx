@@ -1,4 +1,5 @@
 import { isOk } from '@core/util/maybeResult';
+import { whenSettled } from '@core/util/whenSettled';
 import {
   checkPermissions,
   type NotificationEvent,
@@ -11,6 +12,7 @@ import {
   type PlatformNotificationInterface,
   PlatformNotificationProvider,
 } from '@notifications';
+import { invalidateUserNotifications } from '@queries/notification/user-notifications';
 import { notificationServiceClient } from '@service-notification/client';
 import { makePersisted } from '@solid-primitives/storage';
 import {
@@ -91,6 +93,33 @@ function usePushNotifications(
     setRegistrationResult(undefined);
   }
 
+  // On launch, once permission status resolves, check if the APNS token has rotated.
+  // iOS returns the same token if valid, or a new one if it has rotated.
+  whenSettled(
+    systemPermission,
+    (perm) => {
+      if (perm.status !== 'granted') return;
+      const storedToken = registrationResult()?.token;
+      if (!storedToken) return;
+
+      registerForRemoteNotifications()
+        .then((freshResult) => {
+          if (freshResult.token && freshResult.token !== storedToken) {
+            // Best-effort unregister the old token
+            notificationServiceClient.unregisterDevice({
+              deviceType,
+              token: storedToken,
+            });
+            setRegistrationResult(freshResult);
+            // tokenToSend() emits the new value, triggering the createResource fetcher
+            // to register the new token with the backend.
+          }
+        })
+        .catch(console.error);
+    },
+    console.error
+  );
+
   createEffect(() => {
     if (!registrationResult()?.success || !onPushNotification) return;
     watchNotifications(onPushNotification).then(console.info);
@@ -137,6 +166,7 @@ export function MaybePushNotificationRegistration(props: {
     if (!tapped) return;
     if (!notificationId) return;
 
+    invalidateUserNotifications();
     triggerNavigation(
       `/component/notification?notificationId=${notificationId}`
     );

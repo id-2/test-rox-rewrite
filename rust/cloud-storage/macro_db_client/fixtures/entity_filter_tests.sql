@@ -10,10 +10,12 @@ INSERT INTO public."Organization" ("id", "name", "status")
 VALUES (1, 'Test Organization', 'PILOT')
 ON CONFLICT DO NOTHING;
 
--- Insert user
-INSERT INTO public."User" ("id", "email", "stripeCustomerId", "organizationId")
-VALUES ('macro|user-1@test.com', 'user@test.com', 'stripe_id_1', 1)
+-- Insert macro_user
+INSERT INTO public.macro_user (id, username, email, stripe_customer_id)
+VALUES ('00000000-0000-0000-0000-000000000001', 'testuser1', 'user@test.com', 'stripe_mu_1')
 ON CONFLICT DO NOTHING;
+INSERT INTO public."User" ("id", "email", "stripeCustomerId", "organizationId", "macro_user_id")
+VALUES ('macro|user-1@test.com', 'user@test.com', 'stripe_id_1', 1, '00000000-0000-0000-0000-000000000001');
 
 ---------------------------------
 --  PROJECT HIERARCHY SETUP with UUIDs
@@ -96,6 +98,58 @@ VALUES
     ('macro|user-1@test.com', 'd4d4d4d4-d4d4-d4d4-d4d4-d4d4d4d4d4d4', 'chat', '2024-01-01 00:00:00', '2024-01-09 10:00:00'),
     ('macro|user-1@test.com', 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', 'document', '2024-01-01 00:00:00', '2024-01-08 10:00:00'),
     ('macro|user-1@test.com', 'a1a1a1a1-a1a1-a1a1-a1a1-a1a1a1a1a1a1', 'chat', '2024-01-01 00:00:00', '2024-01-07 10:00:00');
+
+---------------------------------------------------
+--  DOCUMENT SUB TYPES & ASSIGNEES (for importance testing)
+---------------------------------------------------
+
+-- Make some documents tasks
+INSERT INTO public.document_sub_type ("document_id", "sub_type")
+VALUES
+    ('aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', 'task'),  -- doc-in-A is a task
+    ('bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb', 'task'),  -- doc-in-B is a task
+    ('cccccccc-cccc-cccc-cccc-cccccccccccc', 'task');   -- doc-in-C is a task
+-- doc-in-D and standalone doc are NOT tasks
+
+-- Assignee properties for tasks
+INSERT INTO entity_properties (id, entity_id, entity_type, property_definition_id, values)
+VALUES
+    -- doc-in-A: assigned to user-1 (important to user-1)
+    (
+        'a0000001-0000-0000-0000-000000000001',
+        'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa',
+        'TASK',
+        '00000001-0000-0000-0000-000000000001',
+        '{"type": "EntityReference", "value": [{"entity_type": "USER", "entity_id": "macro|user-1@test.com"}]}'
+    ),
+    -- doc-in-B: assigned to a different user (NOT important to user-1)
+    (
+        'a0000001-0000-0000-0000-000000000002',
+        'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb',
+        'TASK',
+        '00000001-0000-0000-0000-000000000001',
+        '{"type": "EntityReference", "value": [{"entity_type": "USER", "entity_id": "macro|other-user@test.com"}]}'
+    ),
+    -- doc-in-C: assigned to user-1 (important to user-1)
+    (
+        'a0000001-0000-0000-0000-000000000003',
+        'cccccccc-cccc-cccc-cccc-cccccccccccc',
+        'TASK',
+        '00000001-0000-0000-0000-000000000001',
+        '{"type": "EntityReference", "value": [{"entity_type": "USER", "entity_id": "macro|user-1@test.com"}]}'
+    );
+
+-- Email attachments linked to some documents via document_email
+-- doc-in-A and doc-in-B are email attachments; doc-in-C, doc-in-D, standalone, isolated are NOT
+INSERT INTO public.email_attachments (id, message_id, filename, mime_type, size_bytes)
+VALUES
+    ('ea000001-0000-0000-0000-000000000001', 'ea000001-0000-0000-0000-000000000099', 'attachment1.pdf', 'application/pdf', 1024),
+    ('ea000001-0000-0000-0000-000000000002', 'ea000001-0000-0000-0000-000000000099', 'attachment2.pdf', 'application/pdf', 2048);
+
+INSERT INTO public.document_email (document_id, email_attachment_id)
+VALUES
+    ('aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', 'ea000001-0000-0000-0000-000000000001'),
+    ('bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb', 'ea000001-0000-0000-0000-000000000002');
 
 -- Re-enable foreign key constraints
 SET session_replication_role = 'origin';

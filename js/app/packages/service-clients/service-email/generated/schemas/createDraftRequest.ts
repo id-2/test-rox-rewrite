@@ -4,11 +4,15 @@
  * email_service
  * OpenAPI spec version: 0.1.0
  */
-import type { MessageToSend } from './messageToSend';
+import type { ApiDraftInput } from './apiDraftInput';
+import type { CreateDraftRequestSendTime } from './createDraftRequestSendTime';
 
 /**
- * The request passed to send a message
+ * Request body for creating a draft.
  */
 export interface CreateDraftRequest {
-  draft: MessageToSend;
+  /** The draft content. */
+  draft: ApiDraftInput;
+  /** Scheduled send time. */
+  send_time?: CreateDraftRequestSendTime;
 }

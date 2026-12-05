@@ -1,24 +1,19 @@
+import { useAnalytics } from '@app/component/analytics-context';
 import { DEFAULT_ROUTE } from '@app/constants/defaultRoute';
-import { withAnalytics } from '@coparse/analytics';
 import { updateUserAuth, useIsAuthenticated } from '@core/auth';
 import { useHasPaidAccess } from '@core/auth/license';
 import { ActionSequence } from '@core/component/FormControls/ActionSequence';
 import MacroLogo from '@core/component/MacroLogo';
 import { useEmailLinks, useEmailLinksStatus } from '@core/email-link';
 import { licenseChannel } from '@core/util/licenseUpdateBroadcastChannel';
-import { updateUserInfo } from '@service-gql/client';
+import { updateUserInfo } from '@queries/auth/user-info';
 import { stripeServiceClient } from '@service-stripe/client';
 import { useNavigate, useSearchParams } from '@solidjs/router';
-import {
-  BrightJoins,
-  BrightJoinsProgressMeter,
-} from '@ui/components/BrightJoins';
-import { createEffect, createSignal, onCleanup, Show } from 'solid-js';
+import { createEffect, onCleanup, Show } from 'solid-js';
 
 export default function Onboarding() {
-  const { track, TrackingEvents } = withAnalytics();
+  const analytics = useAnalytics();
 
-  const [progress, setProgress] = createSignal(0);
   const authenticated = useIsAuthenticated();
   const connected = useEmailLinksStatus();
   const subscribed = useHasPaidAccess();
@@ -36,8 +31,6 @@ export default function Onboarding() {
       .map((b) => +!!b) // unary + converts bool to int
       .reduce((a, b) => a + b);
 
-    setProgress((p / steps.length) * 100);
-
     if (p === steps.length) {
       complete();
     }
@@ -46,7 +39,6 @@ export default function Onboarding() {
   function complete() {
     // Redirect on completion
     if (localStorage.getItem('new_user_onboarding')) {
-      track(TrackingEvents.ONBOARDING.COMPLETE);
       localStorage.removeItem('new_user_onboarding');
     }
     return navigate(DEFAULT_ROUTE);
@@ -67,7 +59,7 @@ export default function Onboarding() {
   createEffect(() => {
     const subscriptionSuccess = searchParams.subscriptionSuccess;
     if (subscriptionSuccess === 'true') {
-      track(TrackingEvents.ONBOARDING.SUBSCRIBE.CHECKOUT_SUCCESS);
+      analytics.track('subscription_success');
       updateUserInfo();
     }
   });
@@ -105,36 +97,32 @@ export default function Onboarding() {
 
   // ALSO AUTHS!
   const connectInbox = async () => {
-    track(TrackingEvents.ONBOARDING.GMAIL.CONNECT_START);
     try {
       await connectEmail();
     } catch (error) {
-      track(TrackingEvents.ONBOARDING.GMAIL.CONNECT_FAILURE, { ...error });
       console.error(error);
     }
 
-    if (connected()) track(TrackingEvents.ONBOARDING.GMAIL.CONNECT_SUCCESS);
     await updateUserAuth();
     if (subscribed()) complete();
   };
 
   const handlePayment = async () => {
     try {
-      track(TrackingEvents.ONBOARDING.SUBSCRIBE.CHECKOUT_START);
+      analytics.track('subscription_start', {
+        type: 'new_subscription',
+        customType: 'New subscription',
+      });
       const url =
         await stripeServiceClient.createCheckoutSession('New subscription');
       window.location.href = url;
     } catch (error) {
-      track(TrackingEvents.ONBOARDING.SUBSCRIBE.CHECKOUT_FAILURE, { ...error });
       console.error(error);
     }
   };
 
   return (
     <div class="relative flex flex-col gap-4 justify-between items-center p-4 md:p-8 m-1 md:m-8 border border-edge max-w-screen overflow-x-hidden">
-      <BrightJoins />
-      <BrightJoinsProgressMeter progress={progress()} />
-
       <header
         class="flex max-md:flex-col w-full items-center gap-8"
         classList={{

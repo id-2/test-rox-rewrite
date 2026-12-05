@@ -2,7 +2,7 @@ use crate::api::search::simple::filter::FilterVariantToSearchArgs;
 
 use crate::api::search::simple::{simple_chat, simple_document, simple_email, simple_project};
 use crate::api::{
-    ApiContext,
+    context::SearchHandlerState,
     search::{SearchPaginationParams, simple::SearchError},
 };
 use axum::{
@@ -82,11 +82,40 @@ fn compute_next_cursor(
     }
 }
 
+/// Splits search terms by whitespace, preserving double-quoted phrases.
+/// e.g. `["hello world"]` → `["hello", "world"]`
+/// e.g. `[r#""hello world" test"#]` → `["hello world", "test"]`
+fn split_search_terms(terms: &[String]) -> Vec<String> {
+    let joined = terms.join(" ");
+    let mut result = Vec::new();
+    // Regex-free parser: iterate chars, track quoted state
+    let mut current = String::new();
+    let mut in_quotes = false;
+    for c in joined.chars() {
+        match c {
+            '"' => in_quotes = !in_quotes,
+            c if c.is_whitespace() && !in_quotes => {
+                let trimmed = current.trim().to_string();
+                if !trimmed.is_empty() {
+                    result.push(trimmed);
+                }
+                current.clear();
+            }
+            _ => current.push(c),
+        }
+    }
+    let trimmed = current.trim().to_string();
+    if !trimmed.is_empty() {
+        result.push(trimmed);
+    }
+    result
+}
+
 /// Creates a unified search request and performs the search
 /// by calling individual simple search endpoints for each entity type
-#[tracing::instrument(skip(ctx, user_context, query_params, req), err)]
+#[tracing::instrument(skip(ctx, user_context, query_params), fields(user_id = %user_context.user_id), err)]
 pub(in crate::api::search) async fn perform_unified_search(
-    ctx: &ApiContext,
+    ctx: &SearchHandlerState,
     user_context: &UserContext,
     query_params: SearchPaginationParams,
     req: UnifiedSearchRequest,
@@ -127,21 +156,13 @@ pub(in crate::api::search) async fn perform_unified_search(
         return Err(SearchError::InvalidPageSize);
     }
 
-    let terms: Vec<String> = match (req.terms.clone(), req.query.clone()) {
-        (Some(terms), _) => terms.into_iter().filter(|t| t.len() >= 3).collect(),
-        (None, Some(query)) if query.len() >= 3 => vec![query],
-        (None, Some(_)) => {
-            return Err(SearchError::InvalidQuerySize);
-        }
-        _ => vec![],
-    };
-
-    if terms.is_empty() {
-        return Err(SearchError::NoQueryOrTermsProvided);
+    let query = req.query.trim().to_string();
+    if query.len() < 3 {
+        return Err(SearchError::InvalidQuerySize);
     }
+    let terms: Vec<String> = vec![query];
 
     let match_type = req.match_type;
-    let disable_recency = req.disable_recency;
     let include = req.include;
 
     let filters = req.filters.unwrap_or_default();
@@ -159,13 +180,15 @@ pub(in crate::api::search) async fn perform_unified_search(
     let should_include_projects =
         include.is_empty() || include.contains(&UnifiedSearchIndex::Projects);
     let should_include_emails = include.is_empty() || include.contains(&UnifiedSearchIndex::Emails);
+    let email_terms = split_search_terms(&terms);
+    let is_email_multi_term = email_terms.len() > 1;
 
     // Await all tasks in parallel
     let (
-        filter_document_response,
-        filter_channel_response,
-        filter_chat_response,
-        filter_email_response,
+        mut filter_document_response,
+        mut filter_channel_response,
+        mut filter_chat_response,
+        mut filter_email_response,
         filter_project_response,
     ) = tokio::try_join!(
         doc_filters.filter_to_search_args(
@@ -200,6 +223,13 @@ pub(in crate::api::search) async fn perform_unified_search(
         )
     )
     .map_err(|e| SearchError::InternalError(anyhow::anyhow!("tokio error: {:?}", e)))?;
+
+    // Set terms on each index's search args
+    // Email gets split terms for multi-field search; other indices get the original query
+    filter_document_response.terms = terms.clone();
+    filter_channel_response.terms = terms.clone();
+    filter_chat_response.terms = terms.clone();
+    filter_email_response.terms = email_terms.clone();
 
     // Clone terms for use in name searches
     let name_search_term = terms[0].clone();
@@ -241,15 +271,12 @@ pub(in crate::api::search) async fn perform_unified_search(
     let content_cursor_for_search = content_cursor.clone();
 
     let unified_search_args = UnifiedSearchArgs {
-        terms,
         user_id: user_id.as_ref().to_string(),
         page: 0, // With cursor-based pagination, we always start from "page 0" relative to cursor
         page_size,
         cursor: content_cursor_for_search,
         match_type: match_type.to_string(),
-        search_on: search_on.into(),
         collapse,
-        disable_recency,
         search_indices: generate_unified_search_indices(include),
         document_search_args: filter_document_response.clone(),
         email_search_args: filter_email_response.clone(),
@@ -314,7 +341,9 @@ pub(in crate::api::search) async fn perform_unified_search(
             }
         },
         async {
-            if should_include_emails {
+            // Skip PG email name/subject search for multi-term queries — OpenSearch
+            // simple_query_string already covers subject and contact fields.
+            if should_include_emails && !is_email_multi_term {
                 match search_on {
                     SearchOn::Name | SearchOn::NameContent => {
                         simple_email::search_names(
@@ -337,7 +366,9 @@ pub(in crate::api::search) async fn perform_unified_search(
             }
         },
         async {
-            if should_include_emails {
+            // Skip PG email contact search for multi-term queries — OpenSearch
+            // simple_query_string already covers contact fields.
+            if should_include_emails && !is_email_multi_term {
                 match search_on {
                     SearchOn::NameContent => {
                         simple_email::search_contacts(
@@ -403,8 +434,6 @@ pub(in crate::api::search) async fn perform_unified_search(
     let (project_hits, project_next_cursor) = project_results?;
     let (content_hits, content_next_cursor) = content_results?;
 
-    println!("{:?} {:?}", content_next_cursor, content_hits.len());
-
     // Track original counts before combining
     let doc_name_count = doc_hits.len();
     let chat_name_count = chat_hits.len();
@@ -413,143 +442,169 @@ pub(in crate::api::search) async fn perform_unified_search(
     let project_name_count = project_hits.len();
     let content_count = content_hits.len();
 
-    // Wrap results with source tags
-    let mut combined: Vec<TaggedSearchHit> = Vec::new();
-    combined.extend(doc_hits.into_iter().map(|hit| TaggedSearchHit {
-        hit,
-        source: SearchSource::DocumentName,
-    }));
-    combined.extend(chat_hits.into_iter().map(|hit| TaggedSearchHit {
-        hit,
-        source: SearchSource::ChatName,
-    }));
-    combined.extend(email_hits.into_iter().map(|hit| TaggedSearchHit {
-        hit,
-        source: SearchSource::EmailSubject,
-    }));
-    combined.extend(email_contact_hits.into_iter().map(|hit| TaggedSearchHit {
-        hit,
-        source: SearchSource::EmailContact,
-    }));
-    combined.extend(project_hits.into_iter().map(|hit| TaggedSearchHit {
-        hit,
-        source: SearchSource::ProjectName,
-    }));
-    combined.extend(content_hits.into_iter().map(|hit| TaggedSearchHit {
-        hit,
-        source: SearchSource::Content,
-    }));
+    let final_tagged = {
+        let _span = tracing::info_span!(
+            "combine_and_sort_results",
+            doc_name_count,
+            chat_name_count,
+            email_subject_count,
+            email_contact_count,
+            project_name_count,
+            content_count
+        )
+        .entered();
 
-    // Sort: updated_at DESC (None to bottom), entity_id DESC as tiebreaker
-    combined.sort_by(|a, b| match (&b.hit.updated_at, &a.hit.updated_at) {
-        (Some(b_ts), Some(a_ts)) => b_ts
-            .cmp(a_ts)
-            .then_with(|| b.hit.entity_id.cmp(&a.hit.entity_id)),
-        (Some(_), None) => std::cmp::Ordering::Less,
-        (None, Some(_)) => std::cmp::Ordering::Greater,
-        (None, None) => b.hit.entity_id.cmp(&a.hit.entity_id),
-    });
+        // Wrap results with source tags
+        let mut combined: Vec<TaggedSearchHit> = Vec::new();
+        combined.extend(doc_hits.into_iter().map(|hit| TaggedSearchHit {
+            hit,
+            source: SearchSource::DocumentName,
+        }));
+        combined.extend(chat_hits.into_iter().map(|hit| TaggedSearchHit {
+            hit,
+            source: SearchSource::ChatName,
+        }));
+        combined.extend(email_hits.into_iter().map(|hit| TaggedSearchHit {
+            hit,
+            source: SearchSource::EmailSubject,
+        }));
+        combined.extend(email_contact_hits.into_iter().map(|hit| TaggedSearchHit {
+            hit,
+            source: SearchSource::EmailContact,
+        }));
+        combined.extend(project_hits.into_iter().map(|hit| TaggedSearchHit {
+            hit,
+            source: SearchSource::ProjectName,
+        }));
+        combined.extend(content_hits.into_iter().map(|hit| TaggedSearchHit {
+            hit,
+            source: SearchSource::Content,
+        }));
 
-    // Take only page_size results
-    let page_size_usize = page_size as usize;
-    let final_tagged: Vec<TaggedSearchHit> = combined.into_iter().take(page_size_usize).collect();
+        tracing::debug!(total_combined = combined.len(), "combined all results");
 
-    // Count included results by source
-    let included_doc_names = final_tagged
-        .iter()
-        .filter(|h| h.source == SearchSource::DocumentName)
-        .count();
-    let included_chat_names = final_tagged
-        .iter()
-        .filter(|h| h.source == SearchSource::ChatName)
-        .count();
-    let included_email_subjects = final_tagged
-        .iter()
-        .filter(|h| h.source == SearchSource::EmailSubject)
-        .count();
-    let included_email_contacts = final_tagged
-        .iter()
-        .filter(|h| h.source == SearchSource::EmailContact)
-        .count();
-    let included_project_names = final_tagged
-        .iter()
-        .filter(|h| h.source == SearchSource::ProjectName)
-        .count();
-    let included_content = final_tagged
-        .iter()
-        .filter(|h| h.source == SearchSource::Content)
-        .count();
-    // Content cursor deferred - always None for now
+        // Sort: updated_at DESC (None to bottom), entity_id DESC as tiebreaker
+        combined.sort_by(|a, b| match (&b.hit.updated_at, &a.hit.updated_at) {
+            (Some(b_ts), Some(a_ts)) => b_ts
+                .cmp(a_ts)
+                .then_with(|| b.hit.entity_id.cmp(&a.hit.entity_id)),
+            (Some(_), None) => std::cmp::Ordering::Less,
+            (None, Some(_)) => std::cmp::Ordering::Greater,
+            (None, None) => b.hit.entity_id.cmp(&a.hit.entity_id),
+        });
 
-    // Generate new cursors using helper function
-    let new_doc_cursor = compute_next_cursor(
-        &doc_next_cursor,
-        included_doc_names,
-        doc_name_count,
-        find_last_of_source(&final_tagged, SearchSource::DocumentName),
-        &document_cursor,
-    );
+        // Take only page_size results
+        let page_size_usize = page_size as usize;
+        let final_tagged: Vec<TaggedSearchHit> =
+            combined.into_iter().take(page_size_usize).collect();
 
-    let new_chat_cursor = compute_next_cursor(
-        &chat_next_cursor,
-        included_chat_names,
-        chat_name_count,
-        find_last_of_source(&final_tagged, SearchSource::ChatName),
-        &chat_cursor,
-    );
+        tracing::debug!(
+            final_count = final_tagged.len(),
+            "final results after pagination"
+        );
 
-    let new_email_cursor = compute_next_cursor(
-        &email_next_cursor,
-        included_email_subjects,
-        email_subject_count,
-        find_last_of_source(&final_tagged, SearchSource::EmailSubject),
-        &email_cursor,
-    );
+        final_tagged
+    };
 
-    let new_email_contact_cursor = compute_next_cursor(
-        &email_contact_next_cursor,
-        included_email_contacts,
-        email_contact_count,
-        find_last_of_source(&final_tagged, SearchSource::EmailContact),
-        &email_contact_cursor,
-    );
+    let next_cursor = {
+        let _span = tracing::info_span!("compute_pagination_cursors").entered();
 
-    let new_project_cursor = compute_next_cursor(
-        &project_next_cursor,
-        included_project_names,
-        project_name_count,
-        find_last_of_source(&final_tagged, SearchSource::ProjectName),
-        &project_cursor,
-    );
+        // Count included results by source
+        let included_doc_names = final_tagged
+            .iter()
+            .filter(|h| h.source == SearchSource::DocumentName)
+            .count();
+        let included_chat_names = final_tagged
+            .iter()
+            .filter(|h| h.source == SearchSource::ChatName)
+            .count();
+        let included_email_subjects = final_tagged
+            .iter()
+            .filter(|h| h.source == SearchSource::EmailSubject)
+            .count();
+        let included_email_contacts = final_tagged
+            .iter()
+            .filter(|h| h.source == SearchSource::EmailContact)
+            .count();
+        let included_project_names = final_tagged
+            .iter()
+            .filter(|h| h.source == SearchSource::ProjectName)
+            .count();
+        let included_content = final_tagged
+            .iter()
+            .filter(|h| h.source == SearchSource::Content)
+            .count();
 
-    let new_content_cursor = compute_next_cursor(
-        &content_next_cursor,
-        included_content,
-        content_count,
-        find_last_of_source(&final_tagged, SearchSource::Content),
-        &content_cursor,
-    );
+        // Generate new cursors using helper function
+        let new_doc_cursor = compute_next_cursor(
+            &doc_next_cursor,
+            included_doc_names,
+            doc_name_count,
+            find_last_of_source(&final_tagged, SearchSource::DocumentName),
+            &document_cursor,
+        );
 
-    // Build next cursor if any source has more results
-    let has_more = new_doc_cursor.has_more()
-        || new_chat_cursor.has_more()
-        || new_email_cursor.has_more()
-        || new_email_contact_cursor.has_more()
-        || new_project_cursor.has_more()
-        || new_content_cursor.has_more();
+        let new_chat_cursor = compute_next_cursor(
+            &chat_next_cursor,
+            included_chat_names,
+            chat_name_count,
+            find_last_of_source(&final_tagged, SearchSource::ChatName),
+            &chat_cursor,
+        );
 
-    let next_cursor = if has_more {
-        let cursor = SearchCursor {
-            document_name_cursor: new_doc_cursor,
-            chat_name_cursor: new_chat_cursor,
-            content_cursor: new_content_cursor,
-            email_subject_cursor: new_email_cursor,
-            email_contact_cursor: new_email_contact_cursor,
-            project_name_cursor: new_project_cursor,
-        };
-        cursor.encode()
-    } else {
-        None
+        let new_email_cursor = compute_next_cursor(
+            &email_next_cursor,
+            included_email_subjects,
+            email_subject_count,
+            find_last_of_source(&final_tagged, SearchSource::EmailSubject),
+            &email_cursor,
+        );
+
+        let new_email_contact_cursor = compute_next_cursor(
+            &email_contact_next_cursor,
+            included_email_contacts,
+            email_contact_count,
+            find_last_of_source(&final_tagged, SearchSource::EmailContact),
+            &email_contact_cursor,
+        );
+
+        let new_project_cursor = compute_next_cursor(
+            &project_next_cursor,
+            included_project_names,
+            project_name_count,
+            find_last_of_source(&final_tagged, SearchSource::ProjectName),
+            &project_cursor,
+        );
+
+        let new_content_cursor = compute_next_cursor(
+            &content_next_cursor,
+            included_content,
+            content_count,
+            find_last_of_source(&final_tagged, SearchSource::Content),
+            &content_cursor,
+        );
+
+        // Build next cursor if any source has more results
+        let has_more = new_doc_cursor.has_more()
+            || new_chat_cursor.has_more()
+            || new_email_cursor.has_more()
+            || new_email_contact_cursor.has_more()
+            || new_project_cursor.has_more()
+            || new_content_cursor.has_more();
+
+        if has_more {
+            let cursor = SearchCursor {
+                document_name_cursor: new_doc_cursor,
+                chat_name_cursor: new_chat_cursor,
+                content_cursor: new_content_cursor,
+                email_subject_cursor: new_email_cursor,
+                email_contact_cursor: new_email_contact_cursor,
+                project_name_cursor: new_project_cursor,
+            };
+            cursor.encode()
+        } else {
+            None
+        }
     };
 
     // Extract final SearchHits from tagged results
@@ -575,14 +630,18 @@ pub(in crate::api::search) async fn perform_unified_search(
             (status = 500, body=ErrorResponse),
     )
 )]
-#[tracing::instrument(skip(ctx, user_context), fields(user_id=user_context.user_id), err)]
 pub async fn handler(
-    State(ctx): State<ApiContext>,
+    State(ctx): State<SearchHandlerState>,
     user_context: Extension<UserContext>,
     extract::Query(query_params): extract::Query<SearchPaginationParams>,
     extract::Json(req): extract::Json<UnifiedSearchRequest>,
 ) -> Result<Json<SimpleSearchResponse>, SearchError> {
-    tracing::info!("simple_unified_search");
+    tracing::info!(
+        user_id = user_context.user_id,
+        query = ?req.query,
+        search_on = ?req.search_on,
+        "simple_unified_search"
+    );
 
     let (results, _next_cursor) =
         perform_unified_search(&ctx, &user_context, query_params, req).await?;

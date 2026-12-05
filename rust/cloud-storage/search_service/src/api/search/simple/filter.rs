@@ -7,7 +7,7 @@ use opensearch_client::search::unified::{
 };
 
 use crate::api::{
-    context::ApiContext,
+    context::SearchHandlerState,
     search::simple::{
         SearchError, simple_channel::filter_channels, simple_chat::filter_chats,
         simple_document::filter_documents, simple_project::filter_projects,
@@ -26,7 +26,7 @@ pub(super) trait FilterVariantToSearchArgs {
 
     fn filter_to_search_args(
         &self,
-        ctx: &ApiContext,
+        ctx: &SearchHandlerState,
         user_id: &str,
         user_organization_id: Option<i32>,
         should_include: bool,
@@ -38,7 +38,7 @@ impl FilterVariantToSearchArgs for item_filters::DocumentFilters {
 
     async fn filter_to_search_args(
         &self,
-        ctx: &ApiContext,
+        ctx: &SearchHandlerState,
         user_id: &str,
         _user_organization_id: Option<i32>,
         should_include: bool,
@@ -51,6 +51,7 @@ impl FilterVariantToSearchArgs for item_filters::DocumentFilters {
             Ok(UnifiedDocumentSearchArgs {
                 document_ids: filter_document_response.document_ids,
                 ids_only: filter_document_response.ids_only,
+                ..Default::default()
             })
         }
     }
@@ -61,7 +62,7 @@ impl FilterVariantToSearchArgs for item_filters::ChannelFilters {
 
     async fn filter_to_search_args(
         &self,
-        ctx: &ApiContext,
+        ctx: &SearchHandlerState,
         user_id: &str,
         user_organization_id: Option<i32>,
         should_include: bool,
@@ -81,6 +82,7 @@ impl FilterVariantToSearchArgs for item_filters::ChannelFilters {
                 thread_ids: self.thread_ids.clone(),
                 mentions: self.mentions.clone(),
                 sender_ids: self.sender_ids.clone(),
+                ..Default::default()
             })
         }
     }
@@ -91,7 +93,7 @@ impl FilterVariantToSearchArgs for item_filters::ChatFilters {
 
     async fn filter_to_search_args(
         &self,
-        ctx: &ApiContext,
+        ctx: &SearchHandlerState,
         user_id: &str,
         _user_organization_id: Option<i32>,
         should_include: bool,
@@ -105,6 +107,7 @@ impl FilterVariantToSearchArgs for item_filters::ChatFilters {
                 chat_ids: filter_chat_response.chat_ids,
                 ids_only: filter_chat_response.ids_only,
                 role: self.role.clone(),
+                ..Default::default()
             })
         }
     }
@@ -115,7 +118,7 @@ impl FilterVariantToSearchArgs for item_filters::ProjectFilters {
 
     async fn filter_to_search_args(
         &self,
-        ctx: &ApiContext,
+        ctx: &SearchHandlerState,
         user_id: &str,
         _user_organization_id: Option<i32>,
         should_include: bool,
@@ -138,7 +141,7 @@ impl FilterVariantToSearchArgs for item_filters::EmailFilters {
 
     async fn filter_to_search_args(
         &self,
-        _ctx: &ApiContext,
+        _ctx: &SearchHandlerState,
         _user_id: &str,
         _user_organization_id: Option<i32>,
         should_include: bool,
@@ -147,12 +150,14 @@ impl FilterVariantToSearchArgs for item_filters::EmailFilters {
             Ok(UnifiedEmailSearchArgs::default())
         } else {
             Ok(UnifiedEmailSearchArgs {
-                thread_ids: vec![],
-                link_ids: vec![],
                 sender: self.senders.clone(),
                 cc: self.cc.clone(),
                 bcc: self.bcc.clone(),
                 recipients: self.recipients.clone(),
+                include_labels: self.include_labels.clone(),
+                exclude_labels: self.exclude_labels.clone(),
+                importance: self.importance,
+                ..Default::default()
             })
         }
     }

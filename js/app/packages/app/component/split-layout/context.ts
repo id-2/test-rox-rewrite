@@ -5,8 +5,27 @@ import {
   type Setter,
   type Signal,
 } from 'solid-js';
-import type { SoupContext } from '../SoupContext';
 import type { SplitHandle, SplitManager } from './layoutManager';
+
+export type CollapsibleRegistration = {
+  id: string;
+  priority: number; // lower = higher priority to collapse first
+  collapsed: Accessor<boolean>;
+  setCollapsed: Setter<boolean>;
+  ref: Accessor<HTMLElement | null | undefined>; // uncollapsed element — measured before collapse
+  collapsedRef?: Accessor<HTMLElement | null | undefined>; // collapsed element — measured while collapsed
+};
+
+export type CollapsibleItemInput = Omit<
+  CollapsibleRegistration,
+  'collapsed' | 'setCollapsed'
+> & {
+  onCollapsedChange?: (isCollapsed: boolean) => void;
+};
+
+export type HeaderCollapser = {
+  register: (reg: CollapsibleRegistration) => () => void; // returns cleanup
+};
 
 export const SplitLayoutContext = createContext<{
   manager: SplitManager;
@@ -20,7 +39,6 @@ export type HalfSplitState = {
 export type SplitPanelContextType = {
   handle: SplitHandle;
   splitHotkeyScope: string;
-  soupContext: SoupContext;
   isPanelActive: Accessor<boolean>;
   panelRef: Accessor<HTMLElement | null>;
   panelSize: NullableSize;
@@ -34,6 +52,7 @@ export type SplitPanelContextType = {
     toolbarLeft?: HTMLDivElement;
     toolbarRight?: HTMLDivElement;
   };
+  headerCollapser: HeaderCollapser;
 };
 
 export const SplitPanelContext = createContext<SplitPanelContextType>();

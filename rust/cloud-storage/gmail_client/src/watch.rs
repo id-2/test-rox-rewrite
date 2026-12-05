@@ -1,12 +1,11 @@
 use crate::GmailClient;
-use crate::parse::map_watch_response_to_service;
 use anyhow::Context;
 use models_email::gmail::WatchRequest;
 use models_email::gmail::error::GmailError;
 use models_email::gmail::history::WatchResponse;
 
 /// Registers a user for Gmail push notifications to the specified Pub/Sub topic
-#[tracing::instrument(skip(client, access_token))]
+#[tracing::instrument(skip(client, access_token), err)]
 pub(crate) async fn register_watch(
     client: &GmailClient,
     access_token: &str,
@@ -52,11 +51,11 @@ pub(crate) async fn register_watch(
         .await
         .map_err(|e| GmailError::BodyReadError(e.to_string()))?;
 
-    Ok(map_watch_response_to_service(watch_response))
+    Ok(watch_response)
 }
 
 /// Stops push notifications for a user's Gmail inbox
-#[tracing::instrument(skip(client, access_token))]
+#[tracing::instrument(skip(client, access_token), err)]
 pub(crate) async fn stop_watch(client: &GmailClient, access_token: &str) -> anyhow::Result<()> {
     let url = format!("{}/users/me/stop", client.base_url);
 

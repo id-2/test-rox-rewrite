@@ -1,3 +1,4 @@
+use chrono::{DateTime, Utc};
 use std::collections::HashSet;
 use uuid::Uuid;
 
@@ -26,23 +27,14 @@ pub enum UnifiedSearchIndex {
     Projects,
 }
 
-// TODO: query, terms, match_type are common to all requests. consolidate.
+// TODO: query, match_type are common to all requests. consolidate.
 #[derive(Debug, Serialize, Deserialize, ToSchema, Clone, JsonSchema)]
 pub struct UnifiedSearchRequest {
-    #[schemars(skip)]
-    pub query: Option<String>,
-
-    /// Multiple distinct search terms as separate strings. Use this for keyword-based searches where you want to find content containing any of these terms. Each term must be at least 3 characters (shorter terms are automatically filtered out). Examples: ['machine', 'learning', 'algorithms'], ['project', 'status', 'update']. `null` this field if searching without text terms to search all. This field matches query string against both name and content.
-    pub terms: Option<Vec<String>>,
+    /// The search query string. Must be at least 3 characters.
+    pub query: String,
 
     /// How to match the search terms. 'exact' for precise case-sensitive phrase matches, 'partial' for prefix/partial matches. REQUIRED field.
     pub match_type: MatchType,
-
-    /// If search_on is set to NameContent, you can disable the recency filter
-    /// by setting to true.
-    #[serde(default)]
-    #[schemars(skip)]
-    pub disable_recency: bool,
 
     /// Search filters for various kinds of items. Set the entire filters property as `null` if you do not have specific filters for a given type, e.g. bcc for email filters.
     pub filters: Option<UnifiedSearchFilters>,
@@ -142,29 +134,24 @@ impl UnifiedSearchResponseItem {
         }
     }
     /// Get the updated_at timestamp for each item
-    pub fn updated_at(&self) -> i64 {
+    pub fn updated_at(&self) -> Option<DateTime<Utc>> {
         match self {
-            Self::Document(item) => item
-                .metadata
-                .as_ref()
-                .map(|m| m.updated_at)
-                .unwrap_or_default(),
-            Self::Chat(item) => item
-                .metadata
-                .as_ref()
-                .map(|m| m.updated_at)
-                .unwrap_or_default(),
-            Self::Email(item) => item.updated_at,
-            Self::Channel(item) => item
-                .metadata
-                .as_ref()
-                .map(|m| m.updated_at)
-                .unwrap_or_default(),
-            Self::Project(item) => item
-                .metadata
-                .as_ref()
-                .map(|m| m.updated_at)
-                .unwrap_or_default(),
+            Self::Document(item) => item.metadata.as_ref().map(|m| m.updated_at),
+            Self::Chat(item) => item.metadata.as_ref().map(|m| m.updated_at),
+            Self::Email(item) => Some(item.updated_at),
+            Self::Channel(item) => {
+                // Get the max updated_at from channel_message_search_results
+                let max_result_updated_at = item
+                    .extra
+                    .channel_message_search_results
+                    .iter()
+                    .filter_map(|r| r.updated_at)
+                    .max();
+
+                // Use max from results, or fall back to metadata.updated_at
+                max_result_updated_at.or_else(|| item.metadata.as_ref().map(|m| m.updated_at))
+            }
+            Self::Project(item) => item.metadata.as_ref().map(|m| m.updated_at),
         }
     }
 }
@@ -188,11 +175,12 @@ pub enum SimpleUnifiedSearchResponseBaseItem<T> {
 }
 
 pub type SimpleUnifiedSearchResponseItem =
-    SimpleUnifiedSearchResponseBaseItem<crate::TimestampSeconds>;
+    SimpleUnifiedSearchResponseBaseItem<crate::HumanReadableTimestamp>;
 
 #[derive(Debug, Serialize, Deserialize, ToSchema, Default)]
 pub struct SimpleUnifiedSearchBaseResponse<T> {
     pub results: Vec<SimpleUnifiedSearchResponseBaseItem<T>>,
 }
 
-pub type SimpleUnifiedSearchResponse = SimpleUnifiedSearchBaseResponse<crate::TimestampSeconds>;
+pub type SimpleUnifiedSearchResponse =
+    SimpleUnifiedSearchBaseResponse<crate::HumanReadableTimestamp>;
