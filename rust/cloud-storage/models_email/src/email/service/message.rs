@@ -2,7 +2,7 @@ use crate::db;
 use crate::email::service::address::ContactInfo;
 use crate::email::service::attachment::Attachment;
 use crate::email::service::label::{LabelInfo, system_labels};
-use crate::service::attachment::{AttachmentDraft, AttachmentMacro, AttachmentToSend};
+use crate::service::attachment::{AttachmentDraft, AttachmentForwarded, AttachmentToSend};
 use crate::service::body_parsing::body_parsed::{
     get_body_parsed_for_message, get_body_parsed_linkless_for_message,
 };
@@ -51,11 +51,11 @@ pub struct ParsedSearchMessage {
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct Message {
     // the uuid we generated for the message in our database
-    pub db_id: Option<Uuid>,
+    pub db_id: Uuid,
     // the id the user's provider (i.e. gmail) uses to identify the message
     pub provider_id: Option<String>,
     // the uuid we generated for the message's thread in the database
-    pub thread_db_id: Option<Uuid>,
+    pub thread_db_id: Uuid,
     // the id the user's provider (i.e. gmail) uses to identify the thread
     pub provider_thread_id: Option<String>,
     // the db id of the specific message this message is replying to (if any)
@@ -86,9 +86,10 @@ pub struct Message {
     pub body_html_sanitized: Option<String>,
     pub body_macro: Option<String>,
     pub attachments: Vec<Attachment>,
-    pub attachments_macro: Vec<AttachmentMacro>,
     /// Uploaded file attachments for the message, if it is a draft
     pub attachments_draft: Vec<AttachmentDraft>,
+    /// Forwarded attachments from original messages, if it is a draft
+    pub attachments_forwarded: Vec<AttachmentForwarded>,
     pub headers_json: Option<JsonValue>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
@@ -115,9 +116,9 @@ impl From<MessageWithBodyReplyless> for ParsedMessage {
     fn from(msg: MessageWithBodyReplyless) -> Self {
         Self {
             body_parsed: get_body_parsed_for_message(&msg),
-            db_id: msg.inner.db_id.unwrap_or_default(),
+            db_id: msg.inner.db_id,
             link_id: msg.inner.link_id,
-            thread_db_id: msg.inner.thread_db_id.unwrap_or_default(),
+            thread_db_id: msg.inner.thread_db_id,
             subject: msg.inner.subject,
             from: msg.inner.from,
             to: msg.inner.to,
@@ -141,9 +142,9 @@ impl From<MessageWithBodyReplyless> for ParsedSearchMessage {
     fn from(msg: MessageWithBodyReplyless) -> Self {
         Self {
             body_parsed_linkless: get_body_parsed_linkless_for_message(&msg),
-            db_id: msg.inner.db_id.unwrap_or_default(),
+            db_id: msg.inner.db_id,
             link_id: msg.inner.link_id,
-            thread_db_id: msg.inner.thread_db_id.unwrap_or_default(),
+            thread_db_id: msg.inner.thread_db_id,
             subject: msg.inner.subject,
             from: msg.inner.from,
             to: msg.inner.to,
@@ -212,6 +213,12 @@ pub fn is_outbound(msg: &Message) -> bool {
     msg.is_sent
 }
 
+/// determine if a message is a draft created in macro
+pub fn is_macro_draft(msg: &Message) -> bool {
+    // we don't send drafts to the provider before sending the message, so it won't have a provider id
+    msg.is_draft && msg.provider_id.is_none()
+}
+
 /// determine if a message is spam/trash for use in latest_non_spam_message_ts
 /// - for thread ordering purposes in the FE. (all mail view)
 pub fn is_spam_or_trash(msg: &Message) -> bool {
@@ -278,17 +285,23 @@ pub struct MessageToSend {
     pub body_html: Option<String>,
     pub body_macro: Option<String>,
     pub attachments: Option<Vec<AttachmentToSend>>,
-    pub attachments_macro: Option<Vec<AttachmentMacro>>,
     pub headers_json: Option<JsonValue>,
     pub send_time: Option<DateTime<Utc>>,
 }
 
+/// Represents a scheduled message that will be sent to the provider at a later time.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ScheduledMessage {
+    /// the id of the link that the message is associated with.
     pub link_id: Uuid,
+    /// the id of the message in our database.
     pub message_id: Uuid,
+    /// the time the message is scheduled to be sent.
     pub send_time: DateTime<Utc>,
+    /// whether the message has been sent to the provider yet.
     pub sent: bool,
+    /// whether the message is currently being processed by the background job.
+    pub processing: bool,
 }
 
 impl From<db::message::ScheduledMessage> for ScheduledMessage {
@@ -298,6 +311,7 @@ impl From<db::message::ScheduledMessage> for ScheduledMessage {
             message_id: other.message_id,
             send_time: other.send_time,
             sent: other.sent,
+            processing: other.processing,
         }
     }
 }
@@ -317,6 +331,10 @@ pub struct ThreadHistoryInfo {
     /// The pretty sender of the latest email in the thread.
     /// This could be the sender's email if there is no contact name for the sender.
     pub pretty_sender: String,
+    pub is_read: bool,
+    pub inbox_visible: bool,
+    pub is_draft: bool,
+    pub is_important: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

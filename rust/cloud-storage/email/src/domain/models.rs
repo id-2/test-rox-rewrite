@@ -93,9 +93,7 @@ pub struct EmailThreadPreview {
 pub struct EnrichedEmailThreadPreview {
     pub thread: EmailThreadPreview,
     pub attachments: Vec<Attachment>,
-    pub attachments_macro: Vec<AttachmentMacro>,
     pub labels: Vec<Label>,
-    pub metadata: EmailThreadPreviewMetadata,
     pub frecency_score: Option<AggregateFrecency>,
     pub participants: Vec<Contact>,
 }
@@ -130,19 +128,6 @@ impl SortOn<SimpleSortMethod> for EnrichedEmailThreadPreview {
     }
 }
 
-/// derived metadata for the email thread that the FE uses for filtering
-#[derive(Debug, Clone, Default)]
-pub struct EmailThreadPreviewMetadata {
-    /// if user has previously emailed any sender
-    pub known_sender: bool,
-    /// if any email contains a <table> html tag
-    pub tabular: bool,
-    /// if any email contains a calendar invite
-    pub calendar_invite: bool,
-    /// if any sender is a generic email
-    pub generic_sender: bool,
-}
-
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct Attachment {
@@ -164,28 +149,6 @@ impl Identify for Attachment {
 
     fn id(&self) -> Self::Id {
         self.id
-    }
-}
-
-/// Attachments of a message created when sending a message/draft through Macro FE. references
-/// a macro item (document, canvas, etc). These don't actually get sent to the provider when
-/// sending a message, but we store them so we can display the pills for the Macro objects in the FE
-/// when displaying the message.
-#[derive(Debug, Clone)]
-#[non_exhaustive]
-pub struct AttachmentMacro {
-    pub thread_id: Uuid,
-    pub db_id: Uuid,
-    pub message_id: Uuid,
-    pub item_id: Uuid,
-    pub item_type: String,
-}
-
-impl Identify for AttachmentMacro {
-    type Id = Uuid;
-
-    fn id(&self) -> Self::Id {
-        self.thread_id
     }
 }
 
@@ -272,13 +235,4 @@ pub struct Link {
     pub is_sync_active: bool,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
-}
-
-/// thread values needed to build thread preview metadata
-#[derive(Debug)]
-pub struct IntermediateThreadMetadata {
-    pub thread_id: Uuid,
-    pub has_table: bool,
-    pub has_calendar_invite: bool,
-    pub sender_emails: Vec<String>,
 }

@@ -41,8 +41,7 @@ from the cloud-storage folder.
 The system uses multiple databases:
 
 - **MacroDB**: Main PostgreSQL database for documents, users, projects, Communication data (messages, channels,
-  participants), Email threads, messages, and metadata
-- **NotificationDB**: Notification preferences and history
+  participants), Email threads, messages, metadata, and notification preferences/history
 - **ContactsDB**: User connections and contacts
 
 External storage includes S3 for document files, Redis for caching, OpenSearch for search indexing, and DynamoDB for
@@ -91,12 +90,17 @@ just initialize_dbs          # Initialize all databases
 just test                    # Run tests
 ```
 
+### Pre Commit
+```bash
+cargo fmt                   # format
+just clippy                 # extra lints / best practices
+```
+
 ### Database Management
 
 ```bash
 just setup_macrodb           # Setup main database
 just setup_commsdb           # Setup communications database
-just setup_notificationdb   # Setup notifications database
 just setup_emaildb           # Setup email database
 just setup_contactsdb        # Setup contacts database
 ```
@@ -252,6 +256,8 @@ The migration included comprehensive indexes:
 
 - Add `#![deny(missing_docs)]` to `lib.rs` in new crates to enforce documentation on all public items
 - This ensures all public functions, structs, enums, and modules have documentation comments
+- Do not use `ignore` to except code blocks from doc tests unless explicitely directed
+
 
 ### Test File Organization
 
@@ -294,6 +300,7 @@ This keeps implementation files focused and makes tests easier to locate and mai
 - Include `err` when adding the `tracing::instrument` attribute to functions. Never include `level = "info"`.
 - When including an error with a log, include it like so: `tracing::error!(error=?e, "error msg");`
 don't inject it directly into the error message.
+- Prefer using `.inspect_err` instead of `if let Err(e)` in order to do logging.
 
 ## Development Memories
 

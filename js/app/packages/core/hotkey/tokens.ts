@@ -46,6 +46,10 @@ export const TOKENS = {
       rename: 'entity.action.rename',
       moveToFolder: 'entity.action.moveToFolder',
       copy: 'entity.action.copy',
+      properties: 'entity.action.properties',
+      priority: 'entity.action.priority',
+      status: 'entity.action.status',
+      assignee: 'entity.action.assignee',
     },
   },
 
@@ -58,13 +62,6 @@ export const TOKENS = {
   // global
   global: {
     createCommand: 'global.createCommand',
-    quickCreateCommand: 'global.quickCreateCommand',
-    quickCreate: {
-      note: 'global.quickCreate.note',
-      email: 'global.quickCreate.email',
-      message: 'global.quickCreate.message',
-      menuFormat: 'global.quickCreate.menuFormat',
-    },
     commandMenu: 'global.commandMenu',
     toggleBigChat: 'global.toggleBigChat',
     instructions: 'global.instructions',
@@ -226,6 +223,7 @@ export const TOKENS = {
       toggle: 'chat-spotlight-toggle',
       close: 'chat-spotlight-close',
     },
+    new: 'chat-new',
   },
 } as const;
 

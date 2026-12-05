@@ -1,14 +1,16 @@
-import { useChannelsContext } from '@core/component/ChannelsProvider';
+import { useChannelsContext } from '@core/context/channels';
 import { getActiveCommandsFromScope } from '@core/hotkey/getCommands';
 import { activeScope } from '@core/hotkey/state';
 import { mapFromListsByKey } from '@core/util/compareUtils';
+import type { DateValue } from '@core/util/date';
 import { useHistoryQuery } from '@queries/history/history';
 import type { Channel } from '@service-comms/generated/models/channel';
 import type { ChannelType } from '@service-comms/generated/models/channelType';
+import { ChannelTypeEnum } from '@service-comms/client';
 import { createMemo } from 'solid-js';
 import type { CommandItemCard } from './KonsoleItem';
 
-type ChannelWithViewedAt = Channel & { viewed_at?: number };
+type ChannelWithViewedAt = Channel & { viewed_at?: DateValue };
 
 const FILTER_PERSISTENT_CHATS = false;
 
@@ -30,7 +32,7 @@ function channelsIntoCategories(channels: Channel[]) {
 export function useCommandItems() {
   const historyQuery = useHistoryQuery();
   const channelsContext = useChannelsContext();
-  const channels = () => channelsContext.channels();
+  const channels = channelsContext.channels;
   const activeCommands = getActiveCommandsFromScope(activeScope(), {
     sortByScopeLevel: false,
     hideShadowedCommands: false,
@@ -50,7 +52,7 @@ export function useCommandItems() {
           name: description,
           command: command,
         },
-        updatedAt: 0,
+        updatedAt: new Date(0),
       };
     });
 
@@ -93,7 +95,7 @@ export function useCommandItems() {
         name: channel.name!,
         channel_type: channel.channel_type,
         participants:
-          channel.channel_type === 'direct_message'
+          channel.channel_type === ChannelTypeEnum.DirectMessage
             ? (channel as any).participants
             : undefined,
       },

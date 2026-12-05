@@ -1,24 +1,25 @@
-import { useChannelsContext } from '@core/component/ChannelsProvider';
+import { useChannelsContext } from '@core/context/channels';
 import {
   type CombinedEntity,
-  ENTITY_SEARCH_CONFIG,
+  createEntitySearchConfig,
   entityMapper,
   getEntityName,
   getEntitySearchText,
+  getEntityTimestampedItem,
   getEntityType,
+  isChannelEntity,
   threadMapper,
 } from '@core/component/Properties/component/modal/shared/entityUtils';
 import { usePropertyEntityDisplay } from '@core/component/Properties/hooks/usePropertyEntityDisplay';
-import { useContacts } from '@core/user';
+import { useAugmentUserWithDmActivity, useContacts } from '@core/user';
+import { useEmail } from '@core/context/user';
 import { createFreshSearch } from '@core/util/freshSort';
-import {
-  createEmailsInfiniteQuery,
-  createUnifiedSearchInfiniteQuery,
-  type EmailEntity,
-} from '@macro-entity';
+import { createEmailsInfiniteQuery } from '@macro-entity';
+import type { EmailEntity } from '@entity';
+import { useSearchSoupQuery } from '@queries/soup/search';
 import XIcon from '@phosphor-icons/core/assets/regular/x.svg';
 import type { EntityType } from '@service-properties/generated/schemas/entityType';
-import { useHistory } from '@service-storage/history';
+import { useHistoryQuery } from '@queries/history/history';
 import { debounce } from '@solid-primitives/scheduled';
 import type { Component } from 'solid-js';
 import {
@@ -49,7 +50,7 @@ const EntityPill: Component<{
   );
 
   return (
-    <div class="group relative h-6 px-1.5 text-[10px] text-ink border border-edge bg-panel font-mono flex items-center gap-1.5">
+    <div class="group relative h-6 px-1.5 text-xxs text-ink border border-edge bg-panel font-mono flex items-center gap-1.5">
       <span class="size-3 flex items-center justify-center shrink-0">
         {icon()}
       </span>
@@ -87,8 +88,8 @@ export const FilterValueEntity: Component<FilterValueEntityProps> = (props) => {
   // Data sources (same pattern as PropertyEntitySelector)
   const contacts = useContacts();
   const channelsContext = useChannelsContext();
-  const channels = () => channelsContext.channels();
-  const history = useHistory();
+  const channels = channelsContext.channels;
+  const historyQuery = useHistoryQuery();
 
   // Email queries for THREAD type or generic ENTITY (no specific type)
   const needsEmailSearch = () =>
@@ -100,19 +101,19 @@ export const FilterValueEntity: Component<FilterValueEntityProps> = (props) => {
   const emails = () => emailsQuery.data ?? [];
 
   // Server-side email search
-  const emailSearchQuery = createUnifiedSearchInfiniteQuery(
+  const emailSearchQuery = useSearchSoupQuery(
     () => ({
-      params: { page: 0, page_size: 20 },
-      request: {
+      params: { page_size: 20 },
+      body: {
         query: searchTerm(),
         match_type: 'partial' as const,
         include: ['emails' as const],
         search_on: 'name' as const,
       },
     }),
-    {
-      disabled: () => !needsEmailSearch(),
-    }
+    () => ({
+      enabled: needsEmailSearch(),
+    })
   );
 
   // Server search results mapped to our format
@@ -125,6 +126,14 @@ export const FilterValueEntity: Component<FilterValueEntityProps> = (props) => {
       .map((entity) => threadMapper(entity as EmailEntity));
   });
 
+  // Helper to augment user entities with DM activity timestamps (same as MentionsMenu)
+  const augmentUserWithDmActivity = useAugmentUserWithDmActivity();
+  const augmentUsersWithDmActivity = (): CombinedEntity[] => {
+    return contacts().map((user) =>
+      entityMapper('user')(augmentUserWithDmActivity(user))
+    );
+  };
+
   // Get entities based on specific entity type (same logic as PropertyEntitySelector)
   const entities = createMemo((): CombinedEntity[] => {
     const entityType = props.specificEntityType;
@@ -132,15 +141,15 @@ export const FilterValueEntity: Component<FilterValueEntityProps> = (props) => {
     // Generic entity - include all types
     if (!entityType) {
       return [
-        ...contacts().map(entityMapper('user')),
-        ...history().map(entityMapper('item')),
+        ...augmentUsersWithDmActivity(),
+        ...(historyQuery.data ?? []).map(entityMapper('item')),
         ...channels().map(entityMapper('channel')),
         ...emails().map(threadMapper),
       ];
     }
 
     if (entityType === 'USER') {
-      return contacts().map(entityMapper('user'));
+      return augmentUsersWithDmActivity();
     }
 
     if (entityType === 'CHANNEL') {
@@ -154,13 +163,13 @@ export const FilterValueEntity: Component<FilterValueEntityProps> = (props) => {
     // Item-based types: DOCUMENT, PROJECT, CHAT
     const itemTypes: EntityType[] = ['DOCUMENT', 'PROJECT', 'CHAT'];
     if (itemTypes.includes(entityType)) {
-      return history()
+      return (historyQuery.data ?? [])
         .filter((item) => item.type.toUpperCase() === entityType)
         .map(entityMapper('item'));
     }
 
     if (entityType === 'TASK') {
-      return history()
+      return (historyQuery.data ?? [])
         .filter(
           (item) => item.type === 'document' && item.subType?.type === 'task'
         )
@@ -171,10 +180,19 @@ export const FilterValueEntity: Component<FilterValueEntityProps> = (props) => {
     return [];
   });
 
+  // Get current user domain for same-domain boost
+  const currentUserEmail = useEmail();
+  const currentUserDomain = createMemo(() => {
+    const email = currentUserEmail();
+    return email ? email.split('@')[1] : undefined;
+  });
+
   // Search function for fuzzy matching (same config as PropertyEntitySelector)
   const entitySearch = createFreshSearch<CombinedEntity>(
-    ENTITY_SEARCH_CONFIG,
-    getEntitySearchText
+    createEntitySearchConfig(currentUserDomain),
+    getEntitySearchText,
+    isChannelEntity,
+    getEntityTimestampedItem
   );
 
   // Get selected entity IDs for filtering
@@ -281,7 +299,7 @@ export const FilterValueEntity: Component<FilterValueEntityProps> = (props) => {
             <button
               type="button"
               onClick={handleAddClick}
-              class="h-6 px-2 text-[10px] text-ink-muted border border-edge hover:bg-hover font-mono flex items-center"
+              class="h-6 px-2 text-xxs text-ink-muted border border-edge hover:bg-hover font-mono flex items-center"
             >
               {getPlaceholderText()}
             </button>
@@ -293,7 +311,7 @@ export const FilterValueEntity: Component<FilterValueEntityProps> = (props) => {
             value={searchQuery()}
             onInput={(e) => setSearchQuery(e.currentTarget.value)}
             placeholder="Search..."
-            class="h-6 px-2 min-w-16 w-fit text-[10px] text-ink border border-edge hover:bg-hover focus:ring-1 focus:ring-accent font-mono placeholder:text-ink-muted"
+            class="h-6 px-2 min-w-16 w-fit text-xxs text-ink border border-edge hover:bg-hover focus:ring-1 focus:ring-accent font-mono placeholder:text-ink-muted"
           />
           <div
             ref={dropdownRef}
@@ -302,7 +320,7 @@ export const FilterValueEntity: Component<FilterValueEntityProps> = (props) => {
             <Show
               when={availableEntities().length > 0}
               fallback={
-                <div class="px-3 py-2 text-[10px] text-ink-muted text-center">
+                <div class="px-3 py-2 text-xxs text-ink-muted text-center">
                   {entities().length === 0
                     ? 'No entities available'
                     : searchQuery()
@@ -345,7 +363,7 @@ const DropdownEntityRow: Component<{
         e.stopPropagation();
         props.onSelect();
       }}
-      class="w-full px-2 py-1.5 text-[10px] text-ink hover:bg-hover text-left flex items-center gap-2"
+      class="w-full px-2 py-1.5 text-xxs text-ink hover:bg-hover text-left flex items-center gap-2"
     >
       <span class="size-3 flex items-center justify-center shrink-0">
         {icon()}

@@ -1,27 +1,24 @@
 import { useMaybeBlockId } from '@core/block';
-import { useChannelsContext } from '@core/component/ChannelsProvider';
-import { EntityIcon } from '@core/component/EntityIcon';
+import { useChannelsContext } from '@core/context/channels';
+import { EntityIcon, getEntityIconType } from '@core/component/EntityIcon';
 import { UserIcon } from '@core/component/UserIcon';
-import { fileTypeToBlockName } from '@core/constant/allBlocks';
+import { EntityDataTypeIcon } from '../../../utils/PropertyDataTypeIcon';
 import type { IUser } from '@core/user';
-import { idToEmail, tryMacroId, useContacts, useDisplayName } from '@core/user';
-import { createFreshSearch } from '@core/util/freshSort';
-import CompanyIcon from '@icon/duotone/building-duotone.svg';
-import ChannelBuildingIcon from '@icon/duotone/building-office-duotone.svg';
-import ThreadIcon from '@icon/duotone/envelope-duotone.svg';
-import GlobeIcon from '@icon/duotone/globe-duotone.svg';
-import ChannelIcon from '@icon/duotone/hash-duotone.svg';
-import User from '@icon/duotone/user-duotone.svg';
-import ThreeUsersIcon from '@icon/duotone/users-three-duotone.svg';
-import SearchIcon from '@icon/regular/magnifying-glass.svg';
 import {
-  createEmailsInfiniteQuery,
-  createUnifiedSearchInfiniteQuery,
-  type EmailEntity,
-} from '@macro-entity';
-import { useUserId } from '@service-gql/client';
+  idToEmail,
+  tryMacroId,
+  useAugmentUserWithDmActivity,
+  useContacts,
+  useDisplayName,
+} from '@core/user';
+import { createFreshSearch } from '@core/util/freshSort';
+import SearchIcon from '@icon/regular/magnifying-glass.svg';
+import { createEmailsInfiniteQuery } from '@macro-entity';
+import type { EmailEntity } from '@entity';
+import { useSearchSoupQuery } from '@queries/soup/search';
+import { useEmail, useUserId } from '@core/context/user';
 import type { EntityType } from '@service-properties/generated/schemas/entityType';
-import { useHistory } from '@service-storage/history';
+import { useHistoryQuery } from '@queries/history/history';
 import { debounce } from '@solid-primitives/scheduled';
 import {
   createEffect,
@@ -38,14 +35,17 @@ import type { Property } from '../../../types';
 import { useSearchInputFocus } from '../../../utils';
 import {
   type CombinedEntity,
-  ENTITY_SEARCH_CONFIG,
+  createEntitySearchConfig,
   entityMapper,
   getEntityName,
   getEntitySearchText,
+  getEntityTimestampedItem,
   getEntityType,
+  isChannelEntity,
   threadMapper,
 } from './entityUtils';
 import { OptionCheckBox } from './OptionCheckBox';
+import { useKeyPressed } from '@core/util/useKeyPressed';
 
 type EntityInputProps = {
   property: Property;
@@ -57,8 +57,6 @@ type EntityInputProps = {
   setHasChanges: (hasChanges: boolean) => void;
   onClose?: () => void;
 };
-
-const ICON_CLASSES = 'size-4 text-ink-muted';
 
 function getEntityTypePluralLabel(
   entityType: EntityType | null | undefined
@@ -98,37 +96,27 @@ function getEntityIcon(entity: CombinedEntity) {
         />
       );
     case 'channel':
-      switch (entity.data.channel_type) {
-        case 'direct_message':
-          return <User class={ICON_CLASSES} />;
-        case 'private':
-          return <ThreeUsersIcon class={ICON_CLASSES} />;
-        case 'organization':
-          return <ChannelBuildingIcon class={ICON_CLASSES} />;
-        case 'public':
-          return <GlobeIcon class={ICON_CLASSES} />;
-        default:
-          return <ChannelIcon class={ICON_CLASSES} />;
-      }
-    case 'item': {
-      const blockName =
-        entity.data.type === 'document'
-          ? entity.data.subType !== null &&
-            entity.data.subType !== undefined &&
-            entity.data.subType.type === 'task'
-            ? 'task'
-            : fileTypeToBlockName(entity.data.fileType, true)
-          : entity.data.type === 'chat'
-            ? 'chat'
-            : entity.data.type === 'project'
-              ? 'project'
-              : 'unknown';
-      return <EntityIcon targetType={blockName} size="xs" />;
-    }
+      return (
+        <EntityIcon
+          targetType={entity.data.channel_type || 'channel'}
+          size="xs"
+          class="text-ink-muted"
+        />
+      );
+    case 'item':
+      return (
+        <EntityIcon
+          targetType={getEntityIconType(entity.data)}
+          size="xs"
+          class="text-ink-muted"
+        />
+      );
     case 'company':
-      return <CompanyIcon class={ICON_CLASSES} />;
+      return (
+        <EntityDataTypeIcon property={{ specificEntityType: 'COMPANY' }} />
+      );
     case 'thread':
-      return <ThreadIcon class={ICON_CLASSES} />;
+      return <EntityIcon targetType="email" size="xs" class="text-ink-muted" />;
   }
 }
 
@@ -136,8 +124,7 @@ export function PropertyEntitySelector(props: EntityInputProps) {
   const [inputValue, setInputValue] = createSignal('');
   const [searchTerm, setSearchTerm] = createSignal('');
   const [selectedIndex, setSelectedIndex] = createSignal(0);
-  const [keyboardNavigationTimeout, setKeyboardNavigationTimeout] =
-    createSignal<number | null>(null);
+  const keyboardMode = useKeyPressed(100);
 
   // Debounce search term updates (60ms like MentionsMenu)
   const debouncedSetSearchTerm = debounce(
@@ -152,10 +139,10 @@ export function PropertyEntitySelector(props: EntityInputProps) {
   const blockId = useMaybeBlockId();
   const { entityType: currentEntityType } = usePropertiesContext();
 
-  const history = useHistory();
+  const historyQuery = useHistoryQuery();
   const contacts = useContacts();
   const channelsContext = useChannelsContext();
-  const channels = () => channelsContext.channels();
+  const channels = channelsContext.channels;
 
   // Get current user info for injection into contacts
   const currentUserId = useUserId();
@@ -197,19 +184,19 @@ export function PropertyEntitySelector(props: EntityInputProps) {
   const emails = () => emailsQuery.data ?? [];
 
   // Server-side email search (query internally disables when < 3 chars)
-  const emailSearchQuery = createUnifiedSearchInfiniteQuery(
+  const emailSearchQuery = useSearchSoupQuery(
     () => ({
-      params: { page: 0, page_size: 20 },
-      request: {
+      params: { page_size: 20 },
+      body: {
         query: searchTerm(),
         match_type: 'partial' as const,
         include: ['emails' as const],
         search_on: 'name' as const,
       },
     }),
-    {
-      disabled: () => !needsEmailSearch(),
-    }
+    () => ({
+      enabled: needsEmailSearch(),
+    })
   );
 
   // Server search results mapped to our format
@@ -234,21 +221,29 @@ export function PropertyEntitySelector(props: EntityInputProps) {
     return false;
   });
 
+  // Helper to augment user entities with DM activity timestamps (same as MentionsMenu)
+  const augmentUserWithDmActivity = useAugmentUserWithDmActivity();
+  const augmentUsersWithDmActivity = (users: IUser[]): CombinedEntity[] => {
+    return users.map((user) =>
+      entityMapper('user')(augmentUserWithDmActivity(user))
+    );
+  };
+
   // Local entities (always available, used for instant results)
   const entities = createMemo(() => {
     const { specificEntityType } = props.property;
 
     if (!specificEntityType) {
       return [
-        ...contactsWithCurrentUser().map(entityMapper('user')),
-        ...history().map(entityMapper('item')),
+        ...augmentUsersWithDmActivity(contactsWithCurrentUser()),
+        ...(historyQuery.data ?? []).map(entityMapper('item')),
         ...channels().map(entityMapper('channel')),
         ...emails().map(threadMapper),
       ];
     }
 
     if (specificEntityType === 'USER') {
-      return contactsWithCurrentUser().map(entityMapper('user'));
+      return augmentUsersWithDmActivity(contactsWithCurrentUser());
     }
 
     if (specificEntityType === 'CHANNEL') {
@@ -265,7 +260,7 @@ export function PropertyEntitySelector(props: EntityInputProps) {
     }
 
     if (specificEntityType === 'TASK') {
-      return history()
+      return (historyQuery.data ?? [])
         .filter(
           (item) =>
             item.type === 'document' &&
@@ -278,7 +273,7 @@ export function PropertyEntitySelector(props: EntityInputProps) {
 
     const itemTypes: EntityType[] = ['DOCUMENT', 'PROJECT', 'CHAT'];
     if (itemTypes.includes(specificEntityType)) {
-      return history()
+      return (historyQuery.data ?? [])
         .filter(
           (item) =>
             item.type.toUpperCase() === specificEntityType &&
@@ -295,9 +290,18 @@ export function PropertyEntitySelector(props: EntityInputProps) {
     return [];
   });
 
+  // Get current user domain for same-domain boost
+  const currentUserEmail = useEmail();
+  const currentUserDomain = createMemo(() => {
+    const email = currentUserEmail();
+    return email ? email.split('@')[1] : undefined;
+  });
+
   const entitySearch = createFreshSearch<CombinedEntity>(
-    ENTITY_SEARCH_CONFIG,
-    getEntitySearchText
+    createEntitySearchConfig(currentUserDomain),
+    getEntitySearchText,
+    isChannelEntity,
+    getEntityTimestampedItem
   );
 
   const filteredEntities = createMemo(() => {
@@ -430,11 +434,6 @@ export function PropertyEntitySelector(props: EntityInputProps) {
     }
   });
 
-  const isKeyboardNavigating = () => {
-    const timeout = keyboardNavigationTimeout();
-    return timeout !== null && Date.now() - timeout < 150;
-  };
-
   const scrollSelectedIntoView = () => {
     const entities = sortedEntities();
     const currentIndex = selectedIndex();
@@ -454,12 +453,10 @@ export function PropertyEntitySelector(props: EntityInputProps) {
 
     if (e.key === 'ArrowDown' || (e.ctrlKey && e.key === 'j')) {
       e.preventDefault();
-      setKeyboardNavigationTimeout(Date.now());
       setSelectedIndex((prev) => (prev + 1) % entities.length);
       scrollSelectedIntoView();
     } else if (e.key === 'ArrowUp' || (e.ctrlKey && e.key === 'k')) {
       e.preventDefault();
-      setKeyboardNavigationTimeout(Date.now());
       setSelectedIndex(
         (prev) => (prev - 1 + entities.length) % entities.length
       );
@@ -527,7 +524,7 @@ export function PropertyEntitySelector(props: EntityInputProps) {
                     onClick={() => toggleEntity(entity)}
                     onKeyDown={(e) => e.key === 'Enter' && toggleEntity(entity)}
                     onMouseEnter={() => {
-                      if (!isKeyboardNavigating()) {
+                      if (!keyboardMode()) {
                         setSelectedIndex(index());
                       }
                     }}

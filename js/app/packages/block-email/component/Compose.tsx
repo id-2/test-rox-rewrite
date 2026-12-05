@@ -23,7 +23,11 @@ import {
 } from '@core/user';
 import Caution from '@icon/regular/warning.svg';
 import { useEmailLinksQuery } from '@queries/email/link';
-import { useSendMessageMutation } from '@queries/email/thread';
+import {
+  useScheduleMessageMutation,
+  useSendMessageMutation,
+  useUnscheduleMessageMutation,
+} from '@queries/email/thread';
 import {
   createMemo,
   createSignal,
@@ -34,8 +38,39 @@ import {
   Switch,
 } from 'solid-js';
 import { beveledCorners } from '../../block-theme/signals/themeSignals';
-import { ComposeEmailInput, type ComposeInputData } from './ComposeEmailInput';
-import { createEmailFormState } from '@block-email/component/createEmailFormState';
+import { ComposeEmailInput } from './ComposeEmailInput';
+import {
+  createEmailFormState,
+  type DraftFormAttachment,
+} from '@block-email/component/createEmailFormState';
+import { logger } from '@observability/logger';
+import { debounce } from '@solid-primitives/scheduled';
+import type { LexicalEditor } from 'lexical';
+import {
+  $appendWatermarkNodeToLast,
+  $removeAllWatermarkNodes,
+} from '@lexical-core';
+import {
+  clearEmailBody,
+  prepareEmailBody,
+} from '@block-email/util/prepareEmailBody';
+import { convertEmailRecipientToContactInfo } from '@block-email/util/recipientConversion';
+import {
+  useDeleteDraftMutation,
+  useSaveDraftMutation,
+} from '@queries/email/draft';
+import {
+  useRemoveDraftAttachmentMutation,
+  useRemoveForwardedAttachmentMutation,
+  useUploadDraftAttachmentsMutation,
+} from '@queries/email/attachment';
+import { MACRO_EMAIL_SIGNATURE } from '@block-email/constants';
+import { useMaybeEmailContext } from '@block-email/component/EmailContext';
+import { decodeBase64Utf8 } from '@block-email/util/decodeBase64';
+import { stickyGate } from '@core/util/debounce';
+import { invalidateSoupEntity } from '@queries/soup/cache';
+
+const DRAFT_DEBOUNCE_MS = 1000;
 
 type EmailComposeErrors =
   | 'no_recipient'
@@ -59,7 +94,11 @@ type EmailComposeElementRefs = {
   messageInput: HTMLElement | undefined;
 };
 
-export function EmailCompose() {
+type EmailComposeProps = {
+  draftID?: string;
+};
+
+export function EmailCompose(props: EmailComposeProps) {
   const hasPaidAccess = useHasPaidAccess();
   const { showPaywall } = usePaywallState();
 
@@ -101,7 +140,184 @@ export function EmailCompose() {
 
   const { users: destinationOptions } = useCombinedRecipients();
 
-  const form = createEmailFormState();
+  const emailContext = useMaybeEmailContext();
+
+  const form = createEmailFormState(
+    props.draftID
+      ? {
+          type: 'draft',
+          messageID: props.draftID,
+        }
+      : undefined,
+    emailContext
+      ? {
+          getMessageByID: (id) =>
+            emailContext.messages.unfiltered().find((m) => m.db_id === id),
+          getDraftForMessageReply: emailContext.drafts.getDraftForMessage,
+          onRecipientsChange: emailContext.onRecipientsChange,
+        }
+      : undefined
+  );
+
+  const [editor, setEditor] = createSignal<LexicalEditor | undefined>();
+
+  const [content, setContent] = createSignal('');
+  const [currentDraftID, setCurrentDraftID] = createSignal<string | undefined>(
+    props.draftID
+  );
+
+  const uploadAttachmentMutation = useUploadDraftAttachmentsMutation();
+  const saveDraftMutation = useSaveDraftMutation();
+  const deleteDraftMutation = useDeleteDraftMutation();
+
+  function collectDraft() {
+    $removeAllWatermarkNodes(editor());
+    const prepared = prepareEmailBody(editor());
+    if (!prepared) {
+      logger.error(
+        new Error('Unable to prepare email body for draft collection.')
+      );
+      return null;
+    }
+    // Fail if no body text and no attachments
+    // You can have a draft with attachments and no body text
+    if (
+      prepared.bodyText.trim() === '' &&
+      form.attachments.list().length === 0
+    ) {
+      return null;
+    }
+    // We attach the drafts entirely using bodyHTML (because this is how the appended reply parsing works) so we are not including bodyMacro or bodyText
+    return {
+      bcc: form.recipients().bcc.map(convertEmailRecipientToContactInfo),
+      body_html: prepared.bodyHtml,
+      cc: form.recipients().cc.map(convertEmailRecipientToContactInfo),
+      subject: form.subject(),
+      to: form.recipients().to.map(convertEmailRecipientToContactInfo),
+    };
+  }
+
+  async function executeSaveDraft() {
+    if (sendMutation.isPending) {
+      return;
+    }
+    const draftToSave = collectDraft();
+    if (!draftToSave) {
+      const draftID = currentDraftID();
+      if (draftID) {
+        await deleteDraftMutation.mutateAsync({ draftId: draftID });
+      }
+      setCurrentDraftID(undefined);
+      return;
+    }
+
+    const linkID = link()?.id;
+    if (!linkID || hasLinkError()) {
+      logger.error(
+        new Error('Failed to save email draft: could not load email links')
+      );
+      return;
+    }
+
+    const existingDraft = currentDraftID() !== undefined;
+
+    // If there's an existing draft, we should send the sendTime so that the send time
+    // stays up to date and is not removed
+    const sendTime = existingDraft ? form.sendTime() : undefined;
+
+    const draftResponse = await saveDraftMutation.mutateAsync({
+      draft: {
+        ...draftToSave,
+        db_id: currentDraftID(),
+        link_id: linkID,
+      },
+      sendTime,
+    });
+
+    const draftId = draftResponse.draft.db_id;
+    if (draftId) {
+      // If the email draft saved successfully, we want to upload the
+      // attachments as well. We should grab only the attachments that
+      // haven't been uploaded yet
+      const attachments = form.attachments
+        .list()
+        .filter((a) => a.type === 'local' && !a.attachmentID) as Extract<
+        DraftFormAttachment,
+        { type: 'local' }
+      >[];
+
+      if (attachments.length) {
+        const uploaded = await uploadAttachmentMutation.mutateAsync({
+          draftID: draftId,
+          attachments: attachments.map((a) => a.file),
+        });
+
+        // Assign the attachment ids to attachments for later use
+        for (const attachment of uploaded.attachments) {
+          form.attachments.assignAttachmentID(
+            attachment.file,
+            attachment.attachmentID
+          );
+        }
+      }
+
+      setCurrentDraftID(draftId);
+
+      return draftId;
+    }
+  }
+
+  const scheduleDraftSave = debounce(() => {
+    void executeSaveDraft();
+  }, DRAFT_DEBOUNCE_MS);
+
+  const onAddAttachments = (attachments: DraftFormAttachment[]) => {
+    for (const attachment of attachments) {
+      form.attachments.add(attachment);
+    }
+    scheduleDraftSave();
+  };
+
+  const removeAttachmentMutation = useRemoveDraftAttachmentMutation();
+  const removeForwardedAttachmentMutation =
+    useRemoveForwardedAttachmentMutation();
+
+  const handleRemoveAttachment = (attachment: DraftFormAttachment) => {
+    if (attachment.type === 'local') {
+      form.attachments.removeByFile(attachment.file);
+    } else if (attachment.type === 'forwarded') {
+      form.attachments.removeForwarded(attachment.attachmentID);
+    } else {
+      form.attachments.removeByID(attachment.attachmentID);
+    }
+
+    const savedDraftID = currentDraftID();
+
+    if (!savedDraftID || !attachment.attachmentID) return;
+
+    if (attachment.type === 'forwarded') {
+      removeForwardedAttachmentMutation.mutate({
+        draftID: savedDraftID,
+        attachmentID: attachment.attachmentID,
+      });
+    } else {
+      removeAttachmentMutation.mutate({
+        draftID: savedDraftID,
+        attachmentID: attachment.attachmentID,
+      });
+    }
+  };
+
+  // We are consuming the first change, because it is the initial value
+  let firstChangeConsumed = false;
+  const onContentChange = (content: string) => {
+    setContent(content);
+    if (!firstChangeConsumed) {
+      firstChangeConsumed = true;
+      return;
+    }
+    scheduleDraftSave();
+  };
 
   const [showCc, setShowCc] = createSignal(false);
   const [showBcc, setShowBcc] = createSignal(false);
@@ -248,8 +464,43 @@ export function EmailCompose() {
     },
   });
 
-  const onSubmit = (data: ComposeInputData) => {
+  const scheduleMessageMutation = useScheduleMessageMutation({
+    onSuccess: () => {
+      toast.success('Email scheduled');
+
+      replaceSplit({
+        content: { type: 'component', id: 'unified-list' },
+        mergeHistory: true,
+      });
+    },
+    onError: () => {
+      toast.failure('Failed to schedule email');
+    },
+  });
+
+  const onSubmit = async () => {
     setValidationError(null);
+
+    const currentEditor = editor();
+
+    // We handle cleaning up the signature after we've sent the request because
+    // otherwise the `bodyMacro` signal would update after the clean up call and
+    // not contain the signature in the request data
+    const cleanupWatermark = $appendWatermarkNodeToLast(
+      currentEditor,
+      !hasPaidAccess() ? MACRO_EMAIL_SIGNATURE : undefined
+    );
+
+    const prepared = prepareEmailBody(currentEditor, undefined);
+    if (!prepared) return;
+
+    const bodyMacro = content();
+
+    const data = {
+      text: prepared.bodyText,
+      html: prepared.bodyHtml,
+      raw: bodyMacro,
+    };
 
     const currentLink = link();
 
@@ -265,7 +516,7 @@ export function EmailCompose() {
       return;
     }
 
-    if (!data.body.raw.trim()) {
+    if (!data.raw.trim()) {
       setValidationError(
         new EmailComposeError('no_message', 'Please enter a message')
       );
@@ -286,6 +537,28 @@ export function EmailCompose() {
       return;
     }
 
+    const sendTime = form.sendTime();
+
+    if (sendTime) {
+      // Just in case, always get a fresh save of the draft so we don't miss any information
+      const draftID = await executeSaveDraft();
+
+      if (!draftID) {
+        console.error('No draft');
+        toast.failure('Failed to schedule message', 'Draft required');
+        cleanupWatermark();
+        return;
+      }
+
+      scheduleMessageMutation.mutate({
+        draftID,
+        sendTime,
+      });
+
+      cleanupWatermark();
+      return;
+    }
+
     sendMutation.mutate({
       message: {
         link_id: currentLink.id,
@@ -299,12 +572,55 @@ export function EmailCompose() {
             ? convertToContactInfoArray(recipients.bcc)
             : [],
         subject: form.subject(),
-        body_text: data.body.text,
-        body_html: data.body.html,
-        body_macro: data.body.raw,
-        attachments: [],
+        body_text: data.text,
+        body_html: data.html,
+        body_macro: data.raw,
+        db_id: currentDraftID(),
+        send_time: sendTime,
       },
     });
+
+    cleanupWatermark();
+  };
+
+  const unscheduleMessageMutation = useUnscheduleMessageMutation({
+    onSuccess: (_data, vars) => {
+      toast.success('Email unscheduled');
+      invalidateSoupEntity(vars.draftID);
+    },
+    onError: () => {
+      toast.failure('Failed to unschedule email');
+    },
+  });
+
+  const handleSendTimeChange = (date: Date | null) => {
+    const currentSendTime = form.sendTime();
+    const currentDraft = currentDraftID();
+
+    // If we unset the send time, we need to unschedule the message
+    if (!date && currentSendTime && currentDraft) {
+      unscheduleMessageMutation.mutate({
+        draftID: currentDraft,
+      });
+    }
+
+    form.setSendTime(date);
+    scheduleDraftSave();
+  };
+
+  const resetState = () => {
+    clearEmailBody(editor());
+    setContent('');
+    setCurrentDraftID(undefined);
+    form.clear();
+  };
+
+  const deleteDraftAndReset = async () => {
+    const draftId = currentDraftID();
+    if (draftId) {
+      await deleteDraftMutation.mutateAsync({ draftId });
+    }
+    resetState();
   };
 
   const withValidationError = (type: EmailComposeErrors) => {
@@ -312,6 +628,32 @@ export function EmailCompose() {
     if (error?.type === type) return error;
     return undefined;
   };
+
+  const initialHtml = () => {
+    const draft = form.draft;
+    if (!draft || !draft.body_html_sanitized) return;
+
+    const decodedHtml = decodeBase64Utf8(draft.body_html_sanitized);
+
+    return decodedHtml;
+  };
+
+  const getRecipientOptions = () => {
+    // If we're being displayed for a draft,
+    // we should get the recipients from the draft
+    const fromDraft = emailContext?.recipientOptions();
+
+    return fromDraft ?? destinationOptions();
+  };
+
+  const isDraftSaving = () => saveDraftMutation.isPending;
+
+  // Used to keep displaying draft status for some time
+  const debouncedIsDraftSaving = stickyGate(isDraftSaving, 2000);
+
+  // Used to keep displaying spinner for a short time before switching
+  // to saved state
+  const laggedIsDraftSaving = stickyGate(isDraftSaving, 250);
 
   return (
     <>
@@ -364,7 +706,7 @@ export function EmailCompose() {
         </Switch>
 
         <div
-          class="macro-message-width mx-auto w-full max-h-full my-12 overflow-hidden px-4"
+          class="macro-message-width macro-message-padding mx-auto w-full max-h-full my-12 overflow-hidden"
           classList={{
             'pointer-events-none opacity-50': hasLinkError(),
           }}
@@ -397,6 +739,17 @@ export function EmailCompose() {
                     </Show>
                   </Suspense>
                   <div class="flex gap-2 ml-auto">
+                    <Show when={debouncedIsDraftSaving()}>
+                      <div class="flex gap-1 items-center text-sm text-ink-muted">
+                        <Show
+                          when={laggedIsDraftSaving()}
+                          fallback={<span>Draft saved</span>}
+                        >
+                          <CircleSpinner class="size-4 animate-spin" />
+                          <span>Saving draft</span>
+                        </Show>
+                      </div>
+                    </Show>
                     <Show when={!showCc()}>
                       <button
                         type="button"
@@ -426,9 +779,9 @@ export function EmailCompose() {
                       To
                     </div>
                     <div class="flex-1">
-                      <RecipientSelector<'user' | 'contact'>
+                      <RecipientSelector
                         inputRef={registerRef('directRecipientsSelector')}
-                        options={destinationOptions}
+                        options={getRecipientOptions}
                         selectedOptions={form.recipients().to}
                         setSelectedOptions={(next) =>
                           form.setRecipients('to', next)
@@ -455,9 +808,9 @@ export function EmailCompose() {
                         Cc
                       </div>
                       <div class="flex-1">
-                        <RecipientSelector<'user' | 'contact'>
+                        <RecipientSelector
                           inputRef={registerRef('ccRecipientsSelector')}
-                          options={destinationOptions}
+                          options={getRecipientOptions}
                           selectedOptions={form.recipients().cc}
                           setSelectedOptions={(next) =>
                             form.setRecipients('cc', next)
@@ -477,9 +830,9 @@ export function EmailCompose() {
                         Bcc
                       </div>
                       <div class="flex-1">
-                        <RecipientSelector<'user' | 'contact'>
+                        <RecipientSelector
                           inputRef={registerRef('bccRecipientsSelector')}
-                          options={destinationOptions}
+                          options={getRecipientOptions}
                           selectedOptions={form.recipients().bcc}
                           setSelectedOptions={(next) =>
                             form.setRecipients('bcc', next)
@@ -507,6 +860,7 @@ export function EmailCompose() {
                         class="w-full text-base resize-none placeholder:text-ink-placeholder p-1 ml-1"
                         onInput={(e) => {
                           form.setSubject(e.currentTarget.value);
+                          scheduleDraftSave();
                         }}
                         disabled={hasLinkError()}
                       />
@@ -530,10 +884,20 @@ export function EmailCompose() {
                 }}
               >
                 <ComposeEmailInput
+                  captureEditor={setEditor}
                   inputRef={registerRef('messageInput')}
-                  onSubmit={onSubmit}
+                  initialHtml={initialHtml()}
+                  onContentChange={onContentChange}
+                  onAddAttachments={onAddAttachments}
+                  onRemoveAttachment={handleRemoveAttachment}
+                  attachments={form.attachments.list()}
+                  sendTime={form.sendTime()}
+                  onSendTimeChange={handleSendTimeChange}
+                  onSubmit={() => void onSubmit()}
                   isSubmitting={sendMutation.isPending}
-                  disabled={hasLinkError()}
+                  hasDraft={currentDraftID() != null}
+                  onDraftDeletePress={deleteDraftAndReset}
+                  disabled={hasLinkError() || sendMutation.isPending}
                 />
                 <Show when={withValidationError('no_message')}>
                   {(err) => (

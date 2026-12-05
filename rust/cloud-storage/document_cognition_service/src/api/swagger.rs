@@ -18,11 +18,12 @@ use crate::{
         },
         document_text::upsert_document_text,
         health,
-        macros::{
-            create_macro, delete_macro, get_macro, get_macro_permissions, get_macros, patch_macro,
-        },
         models::get_models,
         preview::get_batch_preview,
+        stream::chat_message::{
+            self, ChatMessageError, HttpSendChatMessageRequest, SendChatMessageResponse,
+        },
+        stream::simple_completion::{self, SimpleCompletionError, SimpleCompletionResponse},
         ws::{self},
     },
     model::{
@@ -32,18 +33,16 @@ use crate::{
                 PatchChatRequest, PatchChatRequestV2,
             },
             document_text::{CreateTextRequestBody, CreateTextRequestParams},
-            macros::{CreateMacroRequest, GetMacroPathParams, PatchMacroRequest},
         },
         response::{
             attachments::GetChatsForAttachmentResponse,
             chats::{GetChatPermissionsResponseV2, GetChatResponse, GetModelsResponse},
-            macros::GetMacroResponse,
             models::AIModel,
         },
         ws::{
-            ExtractionStatusPayload, FromWebSocketMessage, SelectModelPayload,
-            SendChatMessagePayload, SendCompletionPayload, StopChatMessagePayload,
-            ToWebSocketMessage, WebSocketError,
+            ChatStream, ExtractionStatusPayload, GetSimpleCompletionStreamPayload,
+            SelectModelPayload, SendChatMessagePayload, SendCompletionPayload,
+            StopChatMessagePayload, StreamError, ToWebSocketMessage, ToolSet, WebSocketError,
         },
     },
 };
@@ -60,7 +59,6 @@ use model::{
         ChatHistory, ChatMessage, ChatMessageWithAttachments, ConversationRecord,
         MessageWithAttachments, NewChatMessage, NewMessageAttachment,
     },
-    macros::{Macro, MacroResponse, MacrosResponse},
     response::{GenericErrorResponse, StringIDResponse},
     version::DocumentCognitionServiceApiVersion,
 };
@@ -90,12 +88,6 @@ use utoipa::OpenApi;
             delete_chat::permanently_delete_chat_handler,
             get_models::get_models_handler,
             get_chats::get_chats_handler,
-            get_macro::get_macro_handler,
-            get_macros::get_macros_handler,
-            get_macro_permissions::get_macro_permissions_handler,
-            delete_macro::delete_macro_handler,
-            create_macro::create_macro_handler,
-            patch_macro::patch_macro_handler,
             upsert_document_text::upsert_text_handler,
             get_chats_for_attachment::get_chats_for_attachment_handler,
             verify_attachments::verify_attachments_handler,
@@ -107,6 +99,8 @@ use utoipa::OpenApi;
             revert_delete_chat::handler,
             chat_history::get_chat_history_handler,
             chat_history_batch_messages::get_chat_history_batch_messages_handler,
+            chat_message::send_chat_message,
+            simple_completion::simple_completion,
         ),
         components(
             schemas(
@@ -160,22 +154,12 @@ use utoipa::OpenApi;
                 CreateTextRequestBody,
                 CreateTextRequestParams,
 
-                // Macro Prompt
-                Macro,
-                MacroResponse,
-                CreateMacroRequest,
-                GetMacroPathParams,
-                GetMacroResponse,
-                MacrosResponse,
-                PatchMacroRequest,
-
-
                 // Share Permission
                 UpdateOperation,
 
                 // WebSocket
                 ToWebSocketMessage,
-                FromWebSocketMessage,
+                ChatStream,
                 SendChatMessagePayload,
                 StopChatMessagePayload,
                 WebSocketError,
@@ -200,6 +184,16 @@ use utoipa::OpenApi;
                 StructedOutputCompletionResponse,
                 GetCompletionRequest,
                 GetCompletionResponse,
+
+                // Stream HTTP API
+                HttpSendChatMessageRequest,
+                SendChatMessageResponse,
+                ChatMessageError,
+                SimpleCompletionResponse,
+                SimpleCompletionError,
+                GetSimpleCompletionStreamPayload,
+                StreamError,
+                ToolSet,
 
                 // Tools
                 ai::tool::schema::ToolSchema,

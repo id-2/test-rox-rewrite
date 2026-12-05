@@ -89,11 +89,20 @@ impl<'a> Deref for MacroUserIdStr<'a> {
 
 impl<'a> MacroUserIdStr<'a> {
     /// parse the inner value from the input string
-    #[tracing::instrument(err)]
     pub fn parse_from_str(s: &'a str) -> Result<Self, ParseErr> {
         MacroUserId::parse_from_str(s)
             .map(|id| id.lowercase())
             .map(MacroUserIdStr)
+    }
+}
+
+impl<'a> From<MacroUserIdStr<'a>> for MacroUserId<String> {
+    fn from(value: MacroUserIdStr<'a>) -> Self {
+        MacroUserId {
+            email_part: value.email_part,
+            email_part_offset: value.email_part_offset,
+            user_id: value.0.user_id.as_ref().into(),
+        }
     }
 }
 

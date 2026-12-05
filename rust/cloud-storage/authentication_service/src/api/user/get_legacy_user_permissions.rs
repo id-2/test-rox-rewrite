@@ -6,7 +6,6 @@ use axum::{
     http::StatusCode,
     response::{IntoResponse, Response},
 };
-use doppleganger::Doppleganger;
 use macro_middleware::user_permissions::attach_user_permissions::PermissionsExtractor;
 use macro_user_id::user_id::MacroUserId;
 use roles_and_permissions::domain::model::PermissionId;
@@ -16,8 +15,7 @@ use crate::api::context::ApiContext;
 use model::response::ErrorResponse;
 use model::user::UserContext;
 
-#[derive(serde::Serialize, Debug, utoipa::ToSchema, Doppleganger)]
-#[dg(forward = auth_service_rpc::GetLegacyUserPermissionsResponse)]
+#[derive(serde::Serialize, Debug, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct GetLegacyUserPermissionsResponse {
     /// The user id
@@ -38,13 +36,20 @@ pub struct GetLegacyUserPermissionsResponse {
     has_chrome_ext: bool,
     /// Whether the user has trialed through stripe
     has_trialed: bool,
+    /// Whether the user has consented to AI data sharing
+    ai_data_consent: bool,
 }
 
-#[derive(serde::Serialize, Debug, utoipa::ToSchema, Doppleganger)]
-#[dg(forward = auth_service_rpc::ABGroup)]
+#[derive(serde::Serialize, Debug, utoipa::ToSchema)]
 enum ABGroup {
     A,
     B,
+}
+
+impl IntoResponse for GetLegacyUserPermissionsResponse {
+    fn into_response(self) -> Response {
+        Json(self).into_response()
+    }
 }
 
 #[derive(thiserror::Error, Debug)]
@@ -113,18 +118,16 @@ pub async fn handler(
         .await
         .map_err(GetLegacyUserPermissionsError::InternalError)?;
 
-    let license_status = if user_context.organization_id.is_some() {
-        // organizations default to active license status
-        "active"
-    } else if permissions.contains(&PermissionId::ReadProfessionalFeatures.to_string()) {
-        // If the user has premium permission their license status is active
-        "active"
-    } else {
-        // By default, we can be lazy and just say they are inactive
-        // If the requirements change, we will need to update this to actually check the user's
-        // stripe subscription if present
-        "inactive"
-    };
+    let license_status =
+        if permissions.contains(&PermissionId::ReadProfessionalFeatures.to_string()) {
+            // If the user has premium permission their license status is active
+            "active"
+        } else {
+            // By default, we can be lazy and just say they are inactive
+            // If the requirements change, we will need to update this to actually check the user's
+            // stripe subscription if present
+            "inactive"
+        };
 
     let has_trialed = if let Some(stripe_customer_id) = legacy_user_info.stripe_customer_id.as_ref()
     {
@@ -157,5 +160,6 @@ pub async fn handler(
         },
         has_chrome_ext: legacy_user_info.has_chrome_ext,
         has_trialed,
+        ai_data_consent: legacy_user_info.ai_data_consent,
     })
 }

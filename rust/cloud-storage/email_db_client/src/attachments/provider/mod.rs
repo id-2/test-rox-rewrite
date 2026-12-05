@@ -13,7 +13,7 @@ use sqlx::{Executor, PgPool, Pool, Postgres};
 use std::collections::HashMap;
 
 /// inserts the metadata for attachments of an email into the database in a batch
-#[tracing::instrument(skip(tx, attachments, message_id))]
+#[tracing::instrument(skip(tx, attachments, message_id), err)]
 pub async fn insert_attachments(
     tx: &mut sqlx::PgConnection,
     message_id: Uuid,
@@ -156,29 +156,44 @@ pub async fn insert_attachments(
     Ok(())
 }
 
-#[tracing::instrument(skip(pool))]
-pub async fn fetch_db_attachments(
+/// Fetches attachments for multiple messages and returns a map keyed by message_id
+#[tracing::instrument(skip(pool), err)]
+pub async fn fetch_db_attachments_in_bulk(
     pool: &PgPool,
-    message_db_id: Uuid,
-) -> anyhow::Result<Vec<attachment::Attachment>> {
-    sqlx::query_as!(
+    message_ids: &[Uuid],
+) -> anyhow::Result<HashMap<Uuid, Vec<attachment::Attachment>>> {
+    if message_ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+
+    let results = sqlx::query_as!(
         db::attachment::Attachment,
         r#"
         SELECT ea.id, ea.message_id, ea.provider_attachment_id, ea.filename, ea.mime_type, ea.size_bytes, ea.content_id, eas.sfs_id as "sfs_id?", ea.created_at
         FROM email_attachments ea
         LEFT JOIN email_attachments_sfs eas ON ea.id = eas.attachment_id
-        WHERE ea.message_id = $1
-        ORDER BY ea.filename NULLS LAST
+        WHERE ea.message_id = ANY($1)
+        ORDER BY ea.message_id, ea.filename NULLS LAST
         "#,
-        message_db_id
+        message_ids
     )
-        .fetch_all(pool)
-        .await
-        .context("Failed to fetch attachments")
+    .fetch_all(pool)
+    .await
+    .context("Failed to fetch attachments in bulk")?;
+
+    let mut attachments_map: HashMap<Uuid, Vec<attachment::Attachment>> = HashMap::new();
+    for attachment in results {
+        attachments_map
+            .entry(attachment.message_id)
+            .or_default()
+            .push(attachment);
+    }
+
+    Ok(attachments_map)
 }
 
 // deletes all attachments of a given message
-#[tracing::instrument(skip(executor), level = "info")]
+#[tracing::instrument(skip(executor), err)]
 pub async fn delete_message_attachments<'e, E>(executor: E, message_id: Uuid) -> anyhow::Result<()>
 where
     E: Executor<'e, Database = Postgres>,
@@ -320,7 +335,7 @@ pub async fn get_attachments_by_thread_ids(
 
 /// Get document_id for email attachment if record exists
 #[tracing::instrument(skip(db), err)]
-pub async fn get_document_id_by_attachment_id(
+pub async fn get_document_id_by_att_id_and_link(
     db: &Pool<Postgres>,
     link_id: Uuid,
     email_attachment_id: Uuid,
@@ -341,4 +356,50 @@ pub async fn get_document_id_by_attachment_id(
     .await?;
 
     Ok(result.map(|record| record.document_id))
+}
+
+/// Get document_id for email attachment if record exists
+#[tracing::instrument(skip(db), err)]
+pub async fn get_document_id_by_att_id(
+    db: &Pool<Postgres>,
+    email_attachment_id: Uuid,
+) -> anyhow::Result<Option<String>> {
+    let result = sqlx::query!(
+        r#"
+        SELECT document_id
+        FROM document_email de
+        INNER JOIN "Document" d on de.document_id = d.id
+        INNER JOIN email_attachments ea on de.email_attachment_id = ea.id
+        INNER JOIN email_messages em on ea.message_id = em.id
+        WHERE email_attachment_id = $1 AND d."deletedAt" IS NULL
+        "#,
+        email_attachment_id,
+    )
+    .fetch_optional(db)
+    .await?;
+
+    Ok(result.map(|record| record.document_id))
+}
+
+/// Get thread_id and link_id for an email attachment
+#[tracing::instrument(skip(db), err)]
+pub async fn get_thread_id_for_attachment(
+    db: &Pool<Postgres>,
+    attachment_id: Uuid,
+) -> anyhow::Result<Option<(Uuid, Uuid)>> {
+    let result = sqlx::query!(
+        r#"
+        SELECT et.id as thread_id, et.link_id
+        FROM email_attachments ea
+        INNER JOIN email_messages em ON ea.message_id = em.id
+        INNER JOIN email_threads et ON em.thread_id = et.id
+        WHERE ea.id = $1
+        "#,
+        attachment_id,
+    )
+    .fetch_optional(db)
+    .await
+    .with_context(|| format!("Failed to fetch thread_id for attachment {}", attachment_id))?;
+
+    Ok(result.map(|record| (record.thread_id, record.link_id)))
 }

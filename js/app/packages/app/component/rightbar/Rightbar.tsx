@@ -2,26 +2,39 @@ import { globalSplitManager } from '@app/signal/splitLayout';
 import { useIsAuthenticated } from '@core/auth';
 import { AiChatEmptyState } from '@core/component/AI/component/AIChatEmptyState';
 import { DragDropWrapper } from '@core/component/AI/component/DragDrop';
-import { useChatInput } from '@core/component/AI/component/input/useChatInput';
+import type { ChatSendInput } from '@core/component/AI/component/input/buildRequest';
+import { useSendChatMessage } from '@core/component/AI/component/input/buildRequest';
+import { useChatMarkdownArea } from '@core/component/AI/component/input/useChatMarkdownArea';
 import { ChatMessages } from '@core/component/AI/component/message/ChatMessages';
+import {
+  ChatInputProvider,
+  ChatProvider,
+  useChatContext,
+  useChatInputContext,
+} from '@core/component/AI/context';
+import { useEntityDropAttachment } from '@core/component/AI/hook/useEntityDropAttachment';
+import { getPendingSend } from '@core/component/AI/signal/pendingSend';
 import { registerToolHandler } from '@core/component/AI/signal/tool';
 import type {
   Attachment,
+  ChatMessageStream,
   ChatMessageWithAttachments,
-  CreateAndSend,
-  MessageStream,
   Model,
-  Send,
 } from '@core/component/AI/types';
 import { parseModel } from '@core/component/AI/util';
 import {
   getChatInputStoredState,
   storeChatState,
 } from '@core/component/AI/util/storage';
+import { CustomScrollbar } from '@core/component/CustomScrollbar';
 import { DeprecatedIconButton } from '@core/component/DeprecatedIconButton';
+import { Hotkey } from '@core/component/Hotkey';
 import { DropdownMenuContent, MenuItem } from '@core/component/Menu';
 import { ReferencesModal } from '@core/component/ReferencesModal';
 import { Resize } from '@core/component/Resize';
+import type { Permissions } from '@core/component/SharePermissions';
+import { getPermissions } from '@core/component/SharePermissions';
+import { ShareButton } from '@core/component/TopBar/ShareButton';
 import { ENABLE_REFERENCES_MODAL } from '@core/constant/featureFlags';
 import { usePaywallState } from '@core/constant/PaywallState';
 import { settingsOpen } from '@core/constant/SettingsState';
@@ -42,13 +55,15 @@ import NotepadIcon from '@icon/regular/notepad.svg';
 import PlusIcon from '@icon/regular/plus.svg';
 import XIcon from '@icon/regular/x.svg';
 import { DropdownMenu } from '@kobalte/core/dropdown-menu';
-import { invalidateUserQuota } from '@service-auth/userQuota';
-import {
-  cognitionApiServiceClient,
-  cognitionWebsocketServiceClient,
-} from '@service-cognition/client';
-import { createCognitionWebsocketEffect } from '@service-cognition/websocket';
-import { refetchHistory, useHistory } from '@service-storage/history';
+import { invalidateUserQuota } from '@queries/auth';
+import { refetchHistory, useHistoryQuery } from '@queries/history/history';
+import { cognitionApiServiceClient } from '@service-cognition/client';
+import { AccessLevel } from '@service-cognition/generated/schemas/accessLevel';
+import { connectionGatewayClient } from '@service-connection/client';
+import { state as connectionState } from '@service-connection/websocket';
+import { Button } from '@ui/components/Button';
+import { WebsocketConnectionState } from '@websocket';
+import { ChatInput } from 'core/component/AI/component/input/ChatInput';
 import { useOpenInstructionsMd } from 'core/component/AI/util/instructions';
 import type { LexicalEditor } from 'lexical';
 import {
@@ -57,12 +72,15 @@ import {
   createMemo,
   createSignal,
   For,
+  type JSXElement,
   on,
   onCleanup,
   type Setter,
   Show,
+  Suspense,
   untrack,
 } from 'solid-js';
+import { useWaitChatRename } from '@macro-entity';
 import { SplitlikeContainer } from '../split-layout/components/SplitContainer';
 
 type ChatData = {
@@ -70,6 +88,7 @@ type ChatData = {
   name: string | undefined;
   model: Model | undefined;
   attachments: Attachment[];
+  userAccessLevel?: AccessLevel;
 };
 
 const getChatData = async (chatId: string): Promise<ChatData> => {
@@ -103,13 +122,21 @@ const getChatData = async (chatId: string): Promise<ChatData> => {
       .values()
       .toArray();
 
-  return { messages, name, model, attachments };
+  return {
+    messages,
+    name,
+    model,
+    attachments,
+    userAccessLevel: chat.userAccessLevel as AccessLevel,
+  };
 };
 
 const usePersistentChats = () => {
-  const history = useHistory();
+  const historyQuery = useHistoryQuery();
   return createMemo(() =>
-    history().filter((item) => item.type === 'chat' && item.isPersistent)
+    (historyQuery.data ?? []).filter(
+      (item) => item.type === 'chat' && item.isPersistent
+    )
   );
 };
 
@@ -164,6 +191,7 @@ function TopBar(props: {
   chatId: string | undefined;
   setChatId: (chatId: string | undefined) => void;
   chatName?: string;
+  userPermissions: Accessor<Permissions>;
 }) {
   const createNewRightbarChat = () => {
     props.setChatId(undefined);
@@ -177,11 +205,9 @@ function TopBar(props: {
       class="h-10 border-b border-edge-muted flex items-center w-full px-2 shrink-0 grow-0"
       data-split-panel
     >
-      <DeprecatedIconButton
-        size="sm"
-        icon={XIcon}
-        tooltip={{ label: 'Close Assistant Panel' }}
-        theme="current"
+      <Button
+        tooltip="Close Assistant Panel"
+        class="p-1 size-6"
         onClick={() => {
           if (bigChatOpen()) {
             setBigChatOpen(false);
@@ -189,59 +215,134 @@ function TopBar(props: {
             toggleRightPanel();
           }
         }}
-      />
-      <DeprecatedIconButton
-        size="sm"
-        icon={PlusIcon}
-        tooltip={{ label: 'Create New Chat' }}
-        theme="current"
-        onClick={() => {
-          createNewRightbarChat();
-        }}
-      />
+      >
+        <XIcon />
+      </Button>
+      <Button
+        tooltip={
+          <div class="flex flex-row gap-x-1">
+            <div>Create New Chat</div>
+            <div class="flex border border-edge-muted text-[0.625rem] rounded-xs items-center px-1.5 py-0.25 font-normal">
+              <Hotkey shortcut="ctrl+t" />
+            </div>
+          </div>
+        }
+        class="p-1 size-6"
+        onClick={createNewRightbarChat}
+      >
+        <PlusIcon />
+      </Button>
       <div class="grow" />
-      <Show when={ENABLE_REFERENCES_MODAL && props.chatId}>
-        <ReferencesModal
-          documentId={props.chatId!}
-          documentName={props.chatName ?? 'New Chat'}
+      <div class="flex items-center gap-1">
+        <Show when={ENABLE_REFERENCES_MODAL && props.chatId}>
+          <ReferencesModal
+            documentId={props.chatId!}
+            documentName={props.chatName ?? 'New Chat'}
+            entityType="chat"
+          />
+        </Show>
+        <Show when={props.chatId}>
+          <ShareButton
+            id={props.chatId!}
+            name={props.chatName ?? 'New Chat'}
+            userPermissions={props.userPermissions()}
+            itemType="chat"
+          />
+        </Show>
+        <DeprecatedIconButton
+          size="sm"
+          icon={NotepadIcon}
+          tooltip={{ label: 'Edit AI Instructions' }}
+          theme="current"
+          onClick={() => {
+            openInstructions();
+          }}
         />
-      </Show>
-      <DeprecatedIconButton
-        size="sm"
-        icon={NotepadIcon}
-        tooltip={{ label: 'Edit AI Instructions' }}
-        theme="current"
-        onClick={() => {
-          openInstructions();
-        }}
-      />
-      <PersistentChatHistoryButton setChatId={props.setChatId} />
-      <DeprecatedIconButton
-        size="sm"
-        icon={bigChatOpen() ? ContractIcon : ExpandIcon}
-        tooltip={{
-          label: bigChatOpen()
-            ? 'Minimize Assistant Panel'
-            : 'Spotlight Assistant Panel',
-          hotkeyToken: TOKENS.global.toggleBigChat,
-        }}
-        theme="current"
-        onClick={() => {
-          setBigChatOpen((v) => !v);
-        }}
-      />
+        <PersistentChatHistoryButton setChatId={props.setChatId} />
+        <DeprecatedIconButton
+          size="sm"
+          icon={bigChatOpen() ? ContractIcon : ExpandIcon}
+          tooltip={{
+            label: bigChatOpen()
+              ? 'Minimize Assistant Panel'
+              : 'Spotlight Assistant Panel',
+            hotkeyToken: TOKENS.global.toggleBigChat,
+          }}
+          theme="current"
+          onClick={() => {
+            setBigChatOpen((v) => !v);
+          }}
+        />
+      </div>
     </div>
+  );
+}
+
+/** Renders messages + stream effects. Only mounted inside ChatProvider. */
+function RightbarChatArea(props: { isBig?: boolean }) {
+  const chat = useChatContext();
+  const input = useChatInputContext();
+  const [messagesContainerRef, setMessagesContainerRef] =
+    createSignal<HTMLElement>();
+
+  createEffect(() => {
+    const stream_ = chat.stream();
+    if (stream_ && stream_.data().length > 0) {
+      invalidateUserQuota();
+    }
+  });
+
+  createEffect(() => {
+    const stream_ = chat.stream();
+    if (!stream_ || stream_.isDone()) {
+      input.setIsGenerating(false);
+      if (stream_?.isDone()) {
+        invalidateUserQuota();
+      }
+      return;
+    } else {
+      input.setIsGenerating(true);
+    }
+  });
+
+  registerToolHandler(() => {
+    const s = chat.stream();
+    if (!s) return undefined;
+    return { data: s.data };
+  });
+
+  return (
+    <>
+      <Show when={chat.messages().length === 0}>
+        <div class="h-full flex flex-col items-center justify-center">
+          <AiChatEmptyState />
+        </div>
+      </Show>
+      <Show when={chat.messages().length > 0 || !props.isBig}>
+        <div class="relative flex-1 min-h-0 w-full">
+          <div
+            data-chat-scroll
+            class="size-full overflow-y-auto overflow-x-hidden scroll-smooth flex justify-center scrollbar-hidden"
+            ref={setMessagesContainerRef}
+          >
+            <div class="w-full macro-message-width macro-message-padding">
+              <ChatMessages messageActions={undefined} />
+            </div>
+          </div>
+          <CustomScrollbar scrollContainer={messagesContainerRef} />
+        </div>
+      </Show>
+    </>
   );
 }
 
 export function Rightbar(props: {
   chatId: string | undefined;
+  onSend: (args: ChatSendInput) => void;
   chatName: string | undefined;
-  stream: Accessor<MessageStream | undefined>;
-  onSend: (args: CreateAndSend | Send) => void;
-  stopGenerating: () => void;
+  isBig?: boolean;
+  userPermissions: Accessor<Permissions>;
   onUnmount?: () => void;
-  messages: Accessor<ChatMessageWithAttachments[]>;
   initialState?: {
     model: Model | undefined;
     attachments: Attachment[];
@@ -252,55 +353,28 @@ export function Rightbar(props: {
     setModel: Setter<Model | undefined>;
     setAttachments: Setter<Attachment[]>;
     setText: Setter<string | undefined>;
-    setMessages: Setter<ChatMessageWithAttachments[]>;
-    setStream: Setter<MessageStream | undefined>;
   };
-  isBig?: boolean;
-  setIsBig?: (val: boolean) => void;
+  children?: JSXElement;
 }) {
-  let messagesContainerRef!: HTMLDivElement;
-
-  createEffect(() => {
-    const stream_ = props.stream();
-    if (stream_ && stream_.data().length > 0) {
-      invalidateUserQuota();
-    }
-  });
-
-  createEffect(() => {
-    const stream_ = props.stream();
-    if (!stream_ || stream_.isDone()) {
-      setIsGenerating(false);
-      if (stream_?.isDone()) {
-        invalidateUserQuota();
-      }
-      return;
-    } else {
-      setIsGenerating(true);
-    }
-  });
-
-  registerToolHandler(props.stream);
-
-  const stopGenerating = props.stopGenerating;
+  const input = useChatInputContext();
 
   // NOTE: due to mount race condition in the markdown area, we need to set the initial value here
-  const {
-    ChatInput,
-    setChatId,
-    attachments,
-    chatMarkdownArea,
-    model,
-    setModel,
-    setIsGenerating,
-    uploadQueue,
-  } = useChatInput({ initialValue: props.initialState?.text });
+  const chatMarkdownArea = useChatMarkdownArea({
+    initialValue: props.initialState?.text,
+    addAttachment: (a) => input.attachments.addAttachment(a),
+  });
+
+  // Entity drag-and-drop support
+  const { droppable, isDraggingOver } = useEntityDropAttachment(
+    'rightbar-chat-input',
+    input.attachments
+  );
+  false && droppable;
 
   createEffect(() => {
-    setChatId(props.chatId);
     if (!props.initialState) return;
-    setModel(props.initialState.model);
-    attachments.setAttached(props.initialState.attachments);
+    input.setModel(props.initialState.model);
+    input.attachments.setAttached(props.initialState.attachments);
   });
 
   onCleanup(() => {
@@ -308,10 +382,10 @@ export function Rightbar(props: {
   });
 
   createEffect(() => {
-    const input = chatMarkdownArea.markdownText();
-    const attached = attachments.attached();
-    const model_ = model();
-    props.setState.setText(input);
+    const inputText = chatMarkdownArea.markdownText();
+    const attached = input.attachments.attached();
+    const model_ = input.model();
+    props.setState.setText(inputText);
     props.setState.setAttachments(attached);
     props.setState.setModel(model_);
   });
@@ -330,69 +404,65 @@ export function Rightbar(props: {
     }
   };
 
-  createEffect(() => {
-    if (props.isBig) {
-      borrowedFocus = document.activeElement;
-      editor()?.focus();
-    } else {
-      if (untrack(isRightPanelOpen)) {
-        return;
-      } else {
-        returnFocus();
-      }
-    }
-  });
+  // Defering these effects so that they don't trigger on first load
+  createEffect(
+    on(
+      () => props.isBig,
+      (isBig) => {
+        if (isBig) {
+          borrowedFocus = document.activeElement;
+          editor()?.focus();
+        } else {
+          if (untrack(isRightPanelOpen)) {
+            return;
+          } else {
+            returnFocus();
+          }
+        }
+      },
+      { defer: true }
+    )
+  );
 
-  createEffect(() => {
-    if (isRightPanelOpen()) {
-      borrowedFocus = document.activeElement;
-      editor()?.focus();
-    } else {
-      returnFocus();
-    }
-  });
+  createEffect(
+    on(
+      isRightPanelOpen,
+      (isOpen) => {
+        if (isOpen) {
+          borrowedFocus = document.activeElement;
+          editor()?.focus();
+        } else {
+          returnFocus();
+        }
+      },
+      { defer: true }
+    )
+  );
 
   return (
     <DragDropWrapper
       class="relative flex flex-col size-full select-none"
-      uploadQueue={uploadQueue}
+      isEntityDraggingOver={isDraggingOver}
     >
-      <div class="overflow-hidden size-full flex flex-col items-center">
+      <div class="overflow-hidden size-full flex flex-col items-center relative">
+        <div class="absolute inset-0 pointer-events-none" use:droppable />
         <TopBar
           chatId={props.chatId}
           setChatId={props.setState.setChatId}
           chatName={props.chatName}
+          userPermissions={props.userPermissions}
         />
         <div class="flex flex-col flex-1 min-h-0 p-2 w-full items-center">
-          <Show when={props.messages().length === 0}>
-            <div class="h-full flex flex-col items-center justify-center">
-              <AiChatEmptyState />
-            </div>
-          </Show>
-          <Show when={props.messages().length > 0 || !props.isBig}>
-            <div
-              data-chat-scroll
-              class="flex-1 overflow-y-auto overflow-x-hidden scroll-smooth flex justify-center w-full"
-              ref={messagesContainerRef}
-            >
-              <div class="w-full macro-message-width">
-                <ChatMessages
-                  chatId={props.chatId}
-                  messages={[props.messages, props.setState.setMessages]}
-                  messageActions={undefined}
-                  stream={[props.stream, props.setState.setStream]}
-                />
-              </div>
-            </div>
-          </Show>
+          {props.children}
 
           <div class="w-full">
-            <div class="flex-shrink-0 pt-2 macro-message-width mx-auto">
+            <div class="flex-shrink-0 pt-2 macro-message-width macro-message-padding mx-auto">
               <ChatInput
+                markdown={chatMarkdownArea}
+                chatId={props.chatId}
                 isPersistent
                 showActiveTabs
                 onSend={props.onSend}
-                onStop={stopGenerating}
                 captureEditor={setEditor}
               />
             </div>
@@ -414,9 +484,13 @@ export const RightbarWrapper = (_props: { isBigChat?: boolean }) => {
   const [messages, setMessages] = createSignal<ChatMessageWithAttachments[]>(
     []
   );
+  const [userAccessLevel, setUserAccessLevel] = createSignal<
+    AccessLevel | undefined
+  >();
   const [model, setModel] = createSignal<Model | undefined>();
   const [attachments, setAttachments] = createSignal<Attachment[]>([]);
-  const [stream, setStream] = createSignal<MessageStream>();
+  const [stream, setStream] = createSignal<ChatMessageStream>();
+  const [waitingForStream, setWaitingForStream] = createSignal(false);
   const [initialChatState, setInitialChatState] = createSignal<
     | {
         model: Model | undefined;
@@ -425,6 +499,7 @@ export const RightbarWrapper = (_props: { isBigChat?: boolean }) => {
       }
     | undefined
   >();
+  const userPermissions = createMemo(() => getPermissions(userAccessLevel()));
 
   const [attachHotkeys, scopeId] = useHotkeyDOMScope('ai-chat');
 
@@ -435,6 +510,7 @@ export const RightbarWrapper = (_props: { isBigChat?: boolean }) => {
     setAttachments(attached);
     setText(undefined);
     setMessages([]);
+    setUserAccessLevel(undefined);
     setInitialChatState({
       model: undefined,
       attachments: attached,
@@ -471,88 +547,64 @@ export const RightbarWrapper = (_props: { isBigChat?: boolean }) => {
     saveChatState();
   });
 
-  // TODO: move this into a shared util: see dcs websocket extraction and connection websocket bulk upload
-  const CHAT_RENAME_TIMEOUT_MS = 60000;
-  const chatRenameMap = new Map<
-    string,
-    {
-      callback: (name: string | undefined) => void;
-      clearTimeout: () => void;
-    }
-  >();
-  const waitChatRename = async (chatId: string) => {
-    const dispose = createCognitionWebsocketEffect('chat_renamed', (data) => {
-      if (data.chat_id !== chatId) return;
-      const chatInfo = chatRenameMap.get(chatId);
-      if (!chatInfo) return;
-      chatInfo.callback(data.name);
-      dispose();
-    });
-
-    return new Promise<string | undefined>((accept) => {
-      // always run this after timeout
-      setTimeout(() => {
-        dispose();
-        chatRenameMap.delete(chatId);
-      }, CHAT_RENAME_TIMEOUT_MS);
-
-      const errorTimeout = setTimeout(() => {
-        accept(undefined);
-      }, CHAT_RENAME_TIMEOUT_MS);
-
-      chatRenameMap.set(chatId, {
-        callback: accept,
-        clearTimeout: () => clearTimeout(errorTimeout),
-      });
-    });
-  };
-
   const { showPaywall } = usePaywallState();
+  const sendChatMessage = useSendChatMessage();
 
-  const onSend = async (request: Send | CreateAndSend) => {
-    if (request.type === 'createAndSend') {
-      const response = await request.call();
-      if (response.type === 'error') {
-        // TODO: show error state
-        console.error('error creating chat', response);
-        if (response.paymentError) {
-          showPaywall();
-        }
-        return;
+  const onSend = async (request: ChatSendInput) => {
+    setMessages((p) => [
+      ...p,
+      {
+        id: crypto.randomUUID(),
+        content: request.content,
+        role: 'user' as const,
+        attachments: request.attachments ?? [],
+      },
+    ]);
+    setWaitingForStream(true);
+
+    const result = await sendChatMessage({
+      ...request,
+      chatId: chatId(),
+    });
+
+    setWaitingForStream(false);
+
+    if ('error' in result) {
+      if (result.paymentError) {
+        showPaywall();
       }
-      const newChatId = response.chat_id;
-      setNewChatId(newChatId);
-      setChatId(newChatId);
-
-      // TODO: move this into a separate resource so we don't have to refetch history
-      // refetch history immediately to have the new chat id
-      // then rename again when the server provides a default name
-      refetchHistory();
-      waitChatRename(newChatId).then((_name) => {
-        refetchHistory();
-      });
-      return await onSend(response);
-    } else if (request.type === 'send') {
-      setMessages((p) => {
-        return [
-          ...p,
-          {
-            attachments: request.request.attachments ?? [],
-            content: request.request.content,
-            role: 'user',
-            // TODO: no id because it's a user message that hasn't been uploaded yet
-            id: '',
-          },
-        ];
-      });
-
-      const stream = request.call();
-      setStream(stream);
-      invalidateUserQuota();
-    } else {
-      console.error('Invalid send request', request);
+      return;
     }
+
+    // If no chatId existed, a new chat was created
+    if (!chatId()) {
+      setNewChatId(result.chat_id);
+      setChatId(result.chat_id);
+      setUserAccessLevel(AccessLevel.owner);
+      refetchHistory();
+      useWaitChatRename(result.chat_id);
+    }
+
+    setStream(result.stream);
+    invalidateUserQuota();
   };
+
+  // Check for pending sends from SoupChatInput when bigchat opens
+  createEffect(
+    on(bigChatOpen, async (isOpen, wasOpen) => {
+      if (isOpen && !wasOpen) {
+        const pending = getPendingSend();
+        if (pending) {
+          onSend({
+            content: pending.content,
+            model: pending.model ?? model() ?? 'claude-haiku-4-5-20251001',
+            attachments: pending.attachments ?? [],
+            toolset: { type: 'all' },
+          });
+        }
+      }
+    })
+  );
 
   // load chat state
   createEffect(
@@ -578,11 +630,12 @@ export const RightbarWrapper = (_props: { isBigChat?: boolean }) => {
       // load existing server chat
       clearChatState();
       getChatData(chatId_)
-        .then(({ messages, name, model, attachments }) => {
+        .then(({ messages, name, model, attachments, userAccessLevel }) => {
           setChatName(name);
           setMessages(messages);
           setModel(model);
           setAttachments(attachments);
+          setUserAccessLevel(userAccessLevel);
           setInitialChatState({
             model,
             attachments,
@@ -595,6 +648,28 @@ export const RightbarWrapper = (_props: { isBigChat?: boolean }) => {
         });
     })
   );
+
+  // Track/untrack chat entity with connection gateway for stream delivery
+  createEffect(() => {
+    const id = chatId();
+    const connected = connectionState() === WebsocketConnectionState.Open;
+    if (id && connected) {
+      connectionGatewayClient.trackEntity({
+        entity_type: 'chat',
+        entity_id: id,
+        action: 'open',
+      });
+    }
+    onCleanup(() => {
+      if (id) {
+        connectionGatewayClient.trackEntity({
+          entity_type: 'chat',
+          entity_id: id,
+          action: 'close',
+        });
+      }
+    });
+  });
 
   const toggleRightPanel = useToggleRightPanel();
 
@@ -615,21 +690,26 @@ export const RightbarWrapper = (_props: { isBigChat?: boolean }) => {
     },
   });
 
-  const stopGenerating = () => {
-    const stream_ = stream();
-    if (!stream_) return false;
-    cognitionWebsocketServiceClient.stopChatMessage({
-      stream_id: stream_.request.stream_id,
-    });
-    stream_.close();
-    return true;
-  };
+  registerHotkey({
+    scopeId,
+    hotkey: 'ctrl+t',
+    hotkeyToken: TOKENS.chat.new,
+    description: 'Create a new chat',
+    runWithInputFocused: true,
+    keyDownHandler: () => {
+      setChatId(undefined);
+      return true;
+    },
+  });
 
   registerHotkey({
     scopeId,
     hotkey: 'ctrl+c',
     description: 'Stop stream',
-    keyDownHandler: stopGenerating,
+    keyDownHandler: () => {
+      // TODO: implement stop for connection gateway streams
+      return true;
+    },
     runWithInputFocused: true,
   });
   return (
@@ -655,25 +735,50 @@ export const RightbarWrapper = (_props: { isBigChat?: boolean }) => {
             setSpotlight={setBigChatOpen}
             tr={!bigChatOpen() && !settingsOpen()}
           >
-            <Rightbar
-              chatId={chatId()}
-              chatName={chatName()}
-              messages={messages}
-              onUnmount={getChatInputState}
-              initialState={initialChatState()}
-              onSend={onSend}
-              stream={stream}
-              stopGenerating={stopGenerating}
-              setState={{
-                setChatId,
-                setModel,
-                setAttachments,
-                setText,
-                setMessages,
-                setStream,
-              }}
-              isBig={bigChatOpen()}
-            />
+            <Suspense>
+              <ChatInputProvider>
+                <Rightbar
+                  chatId={chatId()}
+                  chatName={chatName()}
+                  onUnmount={getChatInputState}
+                  initialState={initialChatState()}
+                  onSend={onSend}
+                  userPermissions={userPermissions}
+                  setState={{
+                    setChatId,
+                    setModel,
+                    setAttachments,
+                    setText,
+                  }}
+                  isBig={bigChatOpen()}
+                >
+                  <Show
+                    when={chatId()}
+                    fallback={
+                      <div class="h-full flex flex-col items-center justify-center">
+                        <AiChatEmptyState />
+                      </div>
+                    }
+                  >
+                    {(id) => (
+                      <ChatProvider
+                        chatId={id()}
+                        external={{
+                          messages: [messages, setMessages],
+                          stream: [stream, setStream],
+                          waitingForStream: [
+                            waitingForStream,
+                            setWaitingForStream,
+                          ],
+                        }}
+                      >
+                        <RightbarChatArea isBig={bigChatOpen()} />
+                      </ChatProvider>
+                    )}
+                  </Show>
+                </Rightbar>
+              </ChatInputProvider>
+            </Suspense>
           </SplitlikeContainer>
         </div>
       </Resize.Panel>

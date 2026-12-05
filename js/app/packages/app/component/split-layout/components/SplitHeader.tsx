@@ -5,13 +5,13 @@ import {
   ENABLE_PROJECT_VIEW_PREVIEW,
 } from '@core/constant/featureFlags';
 import { TOKENS } from '@core/hotkey/tokens';
+import { isMobile } from '@core/mobile/isMobile';
 import { isTouchDevice } from '@core/mobile/isTouchDevice';
-import { isMobileWidth } from '@core/mobile/mobileWidth';
 import CollapseIcon from '@icon/regular/arrows-in.svg';
 import ExpandIcon from '@icon/regular/arrows-out.svg';
 import CaretLeft from '@icon/regular/caret-left.svg';
 import CaretRight from '@icon/regular/caret-right.svg';
-import SplitIcon from '@icon/regular/square-split-horizontal.svg';
+import SplitIcon from '@icon/regular/square-half.svg';
 import CloseIcon from '@icon/regular/x.svg';
 import IconGear from '@macro-icons/macro-gear.svg';
 import { Button } from '@ui/components/Button';
@@ -26,26 +26,22 @@ import {
 } from 'solid-js';
 import { Portal } from 'solid-js/web';
 import { SplitLayoutContext, SplitPanelContext } from '../context';
-import { useSplitLayout } from '../layout';
-import {
-  createActiveSplitMemo,
-  createIsActiveSplitContentMemo,
-} from '../layoutUtils';
 import { canSpotlight } from '../utils/canSpotlight';
+import { useSettingsState } from '@core/constant/SettingsState';
 
 function SplitBackButton() {
   const context = useContext(SplitPanelContext);
   if (!context) return null;
   return (
     <Button
-      class="p-1 *:h-4"
+      class="p-1"
       tooltip={
         <LabelAndHotKey label="Go Back" hotkeyToken={TOKENS.split.go.back} />
       }
       disabled={!context.handle.canGoBack()}
       onClick={context.handle.goBack}
     >
-      <CaretLeft />
+      <CaretLeft class="h-4" />
     </Button>
   );
 }
@@ -55,7 +51,7 @@ function SplitForwardButton() {
   if (!context) return '';
   return (
     <Button
-      class="p-1 *:h-4"
+      class="p-1"
       tooltip={
         <LabelAndHotKey
           label="Go Forward"
@@ -65,7 +61,7 @@ function SplitForwardButton() {
       disabled={!context.handle.canGoForward()}
       onClick={context.handle.goForward}
     >
-      <CaretRight />
+      <CaretRight class="h-4" />
     </Button>
   );
 }
@@ -77,7 +73,7 @@ function SplitSpotlightButton() {
   return (
     <Show when={canSpotlight(layout.manager)}>
       <Button
-        class="p-1 *:h-4"
+        class="p-1"
         tooltip={
           <LabelAndHotKey
             label={
@@ -90,7 +86,11 @@ function SplitSpotlightButton() {
         }
         onClick={() => context.handle.toggleSpotlight()}
       >
-        {context.handle.isSpotLight() ? <CollapseIcon /> : <ExpandIcon />}
+        {context.handle.isSpotLight() ? (
+          <CollapseIcon class="h-4" />
+        ) : (
+          <ExpandIcon class="h-4" />
+        )}
       </Button>
     </Show>
   );
@@ -98,19 +98,29 @@ function SplitSpotlightButton() {
 
 function SplitCloseButton() {
   const context = useContext(SplitPanelContext);
-  if (!context) return null;
+  const layout = useContext(SplitLayoutContext);
+  if (!context || !layout) return null;
+
+  const label = createMemo(() => {
+    const isOnlySplit = layout.manager.splits().length === 1;
+    const isNotUnifiedList = context.handle.content().id !== 'unified-list';
+    return isOnlySplit && isNotUnifiedList ? 'Return to list' : 'Close';
+  });
+
   return (
     <Button
-      class="p-1 *:h-4"
-      tooltip={<LabelAndHotKey label="Close" />}
+      class="p-1"
+      tooltip={
+        <LabelAndHotKey label={label()} hotkeyToken={TOKENS.split.close} />
+      }
       onClick={context.handle.close}
     >
-      <CloseIcon />
+      <CloseIcon class="w-4 h-4" />
     </Button>
   );
 }
 
-function SplitPreviewToggle() {
+function _SplitPreviewToggle() {
   const context = useContext(SplitPanelContext);
   if (!ENABLE_PREVIEW || !context || !context.previewState) return null;
 
@@ -127,7 +137,7 @@ function SplitPreviewToggle() {
     <Show when={isUnifiedList()}>
       <div class="max-sm:rotate-90">
         <Button
-          class="p-1 *:h-4"
+          class="p-1"
           classList={{
             'bg-accent/20 text-accent': preview(),
           }}
@@ -140,14 +150,14 @@ function SplitPreviewToggle() {
           tabIndex={-1}
           onClick={() => setPreview((prev) => !prev)}
         >
-          <SplitIcon />
+          <SplitIcon class="h-4" />
         </Button>
       </div>
     </Show>
   );
 }
 
-function SplitControlButtons() {
+function _SplitControlButtons() {
   return (
     <div class="flex flex-row items-center px-2 h-full shrink-0">
       <div class="touch:mobile-width:hidden">
@@ -160,35 +170,23 @@ function SplitControlButtons() {
 }
 
 function SplitSettingsButton() {
-  const { replaceSplit } = useSplitLayout();
-  const activeSplit = createActiveSplitMemo();
-  const isSettingsSplitOpen = createIsActiveSplitContentMemo(
-    activeSplit,
-    'component',
-    'settings'
-  );
+  const { settingsOpen, toggleSettings } = useSettingsState();
 
   return (
     <Button
-      class="p-1 *:h-4"
+      class="p-1"
       classList={{
-        'bg-accent/20 text-accent': isSettingsSplitOpen(),
+        'bg-accent/20 text-accent': settingsOpen(),
       }}
       tooltip={
         <LabelAndHotKey
-          label={isSettingsSplitOpen() ? 'Close Settings' : 'Open Settings'}
+          label={settingsOpen() ? 'Close Settings' : 'Open Settings'}
           hotkeyToken={TOKENS.global.toggleSettings}
         />
       }
-      onClick={() => {
-        if (isSettingsSplitOpen()) {
-          activeSplit()?.goBack();
-          return;
-        }
-        replaceSplit({ content: { type: 'component', id: 'settings' } });
-      }}
+      onClick={toggleSettings}
     >
-      <IconGear />
+      <IconGear class="h-4" />
     </Button>
   );
 }
@@ -200,23 +198,26 @@ export function SplitHeader(props: { ref: Setter<HTMLDivElement | null> }) {
 
   return (
     <div
-      class="isolate relative w-full h-10 overflow-clip text-ink shrink-0"
+      class="isolate relative w-full h-10 touch:h-11 overflow-clip text-ink shrink-0 border-b border-edge-muted/50"
       data-split-header
       ref={props.ref}
     >
-      <div class="absolute inset-0 flex justify-start items-center bg-panel border-b border-b-edge-muted">
-        <SplitControlButtons />
+      <div class="absolute inset-0 flex justify-start items-center bg-panel">
+        <div class="z-2 relative flex items-center bg-panel pl-2 h-full">
+          <div class="touch:mobile-width:hidden">
+            <SplitCloseButton />
+          </div>
+          <SplitBackButton />
+          <SplitForwardButton />
+        </div>
         <div
-          class="relative w-fit min-w-0 h-full shrink"
+          class="relative min-w-0 h-full grow shrink pl-2"
           ref={(ref) => {
             ctx.layoutRefs.headerLeft = ref;
           }}
         />
 
-        {/* space filler */}
-        <div class="h-full grow-1" />
-
-        <Show when={!isTouchDevice() || !isMobileWidth()}>
+        <Show when={!isMobile()}>
           <div
             class="min-w-4 h-full shrink-0"
             ref={(ref) => {
@@ -225,7 +226,6 @@ export function SplitHeader(props: { ref: Setter<HTMLDivElement | null> }) {
           />
           <div class="z-2 relative flex items-center bg-panel pr-2 h-full">
             <EntityNavigationIndicator />
-            <SplitPreviewToggle />
             <SplitSpotlightButton />
           </div>
         </Show>

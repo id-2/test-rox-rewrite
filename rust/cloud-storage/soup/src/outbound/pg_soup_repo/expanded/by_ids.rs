@@ -1,4 +1,7 @@
-use crate::{map_soup_type, outbound::pg_soup_repo::type_err};
+use crate::{
+    map_soup_type,
+    outbound::pg_soup_repo::{populate_properties, type_err},
+};
 use document_sub_type::DocumentSubType;
 use macro_user_id::{cowlike::CowLike, user_id::MacroUserIdStr};
 use model_entity::{Entity, EntityType};
@@ -15,6 +18,7 @@ use uuid::Uuid;
 /// the requested items, those items WILL be included in the results even if the user doesn't
 /// have explicit permissions on them. Project items themselves are excluded from results -
 /// only documents and chats are returned. Results are sorted to match the input entity order.
+#[tracing::instrument(err, skip(db, entities))]
 pub async fn expanded_soup_by_ids<'a>(
     db: &PgPool,
     user_id: MacroUserIdStr<'_>,
@@ -37,7 +41,7 @@ pub async fn expanded_soup_by_ids<'a>(
     let status_property_id = SystemPropertyKey::STATUS_UUID;
     let completed_option_id = StatusOption::COMPLETED_UUID.to_string();
 
-    let items: Vec<SoupItem> = sqlx::query!(
+    let mut items: Vec<SoupItem> = sqlx::query!(
         r#"
         WITH RECURSIVE ProjectHierarchy AS (
             SELECT p.id, uia.access_level 
@@ -98,14 +102,15 @@ pub async fn expanded_soup_by_ids<'a>(
                 di.sha as "sha",
                 dt.sub_type as "sub_type?: DocumentSubType",
                 uh."updatedAt"::timestamptz as "viewed_at",
-                CASE 
-                    WHEN dt.sub_type = 'task' 
+                CASE
+                    WHEN dt.sub_type = 'task'
                         AND ep_status.values->'value' ? $4
-                    THEN true 
+                    THEN true
                     WHEN dt.sub_type = 'task'
                     THEN false
-                    ELSE NULL 
-                END as "is_completed"
+                    ELSE NULL
+                END as "is_completed",
+                d."deletedAt"::timestamptz as "deleted_at"
             FROM "Document" d
             LEFT JOIN document_sub_type dt ON dt.document_id = d.id
             LEFT JOIN entity_properties ep_status 
@@ -156,14 +161,15 @@ pub async fn expanded_soup_by_ids<'a>(
                 NULL as "sha",
                 NULL as "sub_type",
                 uh."updatedAt"::timestamptz as "viewed_at",
-                NULL as "is_completed"
+                NULL as "is_completed",
+                c."deletedAt"::timestamptz as "deleted_at"
             FROM "Chat" c
-            INNER JOIN UserAccessibleItems uai 
-                ON uai.item_id = c.id 
+            INNER JOIN UserAccessibleItems uai
+                ON uai.item_id = c.id
                 AND uai.item_type = 'chat'
-            LEFT JOIN "UserHistory" uh 
-                ON uh."itemId" = c.id 
-                AND uh."itemType" = 'chat' 
+            LEFT JOIN "UserHistory" uh
+                ON uh."itemId" = c.id
+                AND uh."itemType" = 'chat'
                 AND uh."userId" = $1
             WHERE c."deletedAt" IS NULL
             AND c.id = ANY($3::text[])
@@ -180,6 +186,8 @@ pub async fn expanded_soup_by_ids<'a>(
     .try_map(map_soup_type!())
     .fetch_all(db)
     .await?;
+
+    populate_properties(db, &mut items).await?;
 
     Ok(items)
 }

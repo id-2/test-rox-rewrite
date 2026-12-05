@@ -1,5 +1,5 @@
-import { useInstructionsMdTextQuery } from '@service-storage/instructionsMd';
-import { createMemo } from 'solid-js';
+import { useUserContext } from '@core/context/user';
+import { useInstructionsMdTextQuery } from '@queries/storage/instructions-md';
 
 const ABOUT_MACRO = `
 Macro is an AI workspace with all the latest models and built-in editors for pdfs, docs, notes, images, diagrams, chats and more. Macro is like ChatGPT but you can do all your work inside it+
@@ -26,16 +26,22 @@ Internal terminology and knowledge
 
 export function useAdditionalInstructions() {
   const userInstructionsQuery = useInstructionsMdTextQuery();
-  return createMemo(() => {
+  const { userInfo } = useUserContext();
+  return () => {
     let prompt = ABOUT_MACRO;
-    const userInstructions = userInstructionsQuery.data;
+    const name = userInfo()?.name;
+    if (name) {
+      prompt += `\nYou are talking to ${name}.`;
+    }
+    const userInstructions =
+      userInstructionsQuery.isSuccess && userInstructionsQuery.data;
     if (userInstructions) {
       prompt +=
         '\nThese are system instructions provided by the user. Follow them\n';
       prompt += userInstructions;
     }
     return appendDate(prompt);
-  });
+  };
 }
 
 function appendDate(prompt: string) {

@@ -1,5 +1,5 @@
 use crate::email::service::message::Message;
-use crate::service::attachment::{Attachment, AttachmentMacro};
+use crate::service::attachment::Attachment;
 use crate::service::contact::Contact;
 use crate::service::message::MessageWithBodyReplyless;
 use chrono::{DateTime, Utc};
@@ -29,7 +29,7 @@ pub struct ThreadList {
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct Thread {
-    pub db_id: Option<Uuid>,
+    pub db_id: Uuid,
     pub provider_id: Option<String>,
     pub link_id: Uuid,
     pub inbox_visible: bool,
@@ -48,7 +48,7 @@ pub struct Thread {
 /// Thread object exposed to the FE in Get Threads Call
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct APIThread {
-    pub db_id: Option<Uuid>,
+    pub db_id: Uuid,
     pub provider_id: Option<String>,
     pub link_id: Uuid,
     pub inbox_visible: bool,
@@ -122,23 +122,10 @@ pub struct ThreadPreviewCursor {
     pub sender_name: Option<String>,
     pub sender_photo_url: Option<String>,
     pub attachments: Vec<Attachment>,
-    pub attachments_macro: Vec<AttachmentMacro>,
     pub participants: Vec<Contact>,
-    #[serde(with = "chrono::serde::ts_milliseconds")]
-    #[schema(value_type = i64)]
-    #[schemars(with = "i64")]
     pub sort_ts: DateTime<Utc>,
-    #[serde(with = "chrono::serde::ts_milliseconds")]
-    #[schema(value_type = i64)]
-    #[schemars(with = "i64")]
     pub created_at: DateTime<Utc>,
-    #[serde(with = "chrono::serde::ts_milliseconds")]
-    #[schema(value_type = i64)]
-    #[schemars(with = "i64")]
     pub updated_at: DateTime<Utc>,
-    #[serde(with = "chrono::serde::ts_milliseconds_option")]
-    #[schema(value_type = i64, nullable = true)]
-    #[schemars(with = "Option<i64>")]
     pub viewed_at: Option<DateTime<Utc>>,
 }
 
@@ -208,7 +195,6 @@ impl ThreadPreviewCursor {
             sender_name: db_preview.sender_name,
             sender_photo_url: db_preview.sender_photo_url,
             attachments: Vec::new(),
-            attachments_macro: Vec::new(),
             participants: Vec::new(),
             viewed_at: db_preview.viewed_at,
             created_at: db_preview.created_at,

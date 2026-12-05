@@ -48,7 +48,6 @@ pub(in crate::api) async fn create_chat_handler(
         if attachment.attachment_type == AttachmentType::Document {
             get_users_access_level_v2(
                 &state.db,
-                &state.comms_service_client,
                 user_context.macro_user_id.as_ref(),
                 &attachment.attachment_id,
                 "document",
@@ -168,7 +167,6 @@ pub async fn create_user_chat_v2(
 
     macro_project_utils::update_project_modified(
         &ctx.db,
-        &ctx.macro_notify_client,
         macro_project_utils::ProjectModifiedArgs {
             project_id: req.project_id.clone(),
             old_project_id: None,

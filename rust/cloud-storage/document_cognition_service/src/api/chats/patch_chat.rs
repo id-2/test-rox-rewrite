@@ -108,7 +108,6 @@ async fn patch_chat_v2(
 
     macro_project_utils::update_project_modified(
         &ctx.db,
-        &ctx.macro_notify_client,
         macro_project_utils::ProjectModifiedArgs {
             project_id: req.project_id.clone(),
             old_project_id: chat_context.project_id.clone(),
@@ -153,7 +152,6 @@ async fn patch_chat_transaction(
     if let Some(share_permission) = share_permission {
         update_user_item_access(
             &mut transaction,
-            &ctx.comms_service_client,
             &user_context.user_id,
             chat_id,
             "chat",

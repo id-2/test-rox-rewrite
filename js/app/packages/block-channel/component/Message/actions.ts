@@ -1,4 +1,4 @@
-import { getUrlToMessage } from '@block-channel/state/link';
+import { getUrlToMessage } from '@block-channel/utils/link';
 import { useBlockId } from '@core/block';
 import { logger } from '@observability';
 import ReplyIcon from '@phosphor-icons/core/regular/arrow-bend-up-left.svg?component-solid';
@@ -7,7 +7,7 @@ import LinkIcon from '@phosphor-icons/core/regular/link.svg?component-solid';
 import Pencil from '@phosphor-icons/core/regular/pencil.svg?component-solid';
 import Trash from '@phosphor-icons/core/regular/trash.svg?component-solid';
 import { useDeleteMessageMutation } from '@queries/channel/message';
-import { useUserId } from '@service-gql/client';
+import { useUserId } from '@core/context/user';
 import { toast } from 'core/component/Toast/Toast';
 import type { Accessor, Component } from 'solid-js';
 import { createMemo } from 'solid-js';

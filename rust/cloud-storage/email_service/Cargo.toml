@@ -30,6 +30,18 @@ name = "pubsub_workers"
 path = "src/bin/pubsub_workers/pubsub_workers.rs"
 
 [[bin]]
+name = "find_used_sfs_ids"
+path = "src/bin/find_used_sfs_ids/find_used_sfs_ids.rs"
+
+[[bin]]
+name = "find_unused_sfs_ids"
+path = "src/bin/find_unused_sfs_ids/find_unused_sfs_ids.rs"
+
+[[bin]]
+name = "cleanup_unused_sfs"
+path = "src/bin/cleanup_unused_sfs/cleanup_unused_sfs.rs"
+
+[[bin]]
 name = "email_service_openapi"
 path = "src/openapi.rs"
 
@@ -43,15 +55,19 @@ default = [
   "contacts_sync",
   "gmail_webhook_auth",
   "sfs_map",
+  "sfs_delete",
 ]
 gmail_webhook_auth = []
+local_auth = ["macro_middleware/local_auth"]
 local_queue = []
 sfs_map = []
+sfs_delete = []
 
 [dependencies]
+ammonia = "4.1.0"
 anyhow = { workspace = true }
 authentication_service_client = { path = "../authentication_service_client" }
-aws-config = { workspace = true }
+macro_aws_config = { path = "../macro_aws_config" }
 aws-sdk-s3 = { workspace = true }
 aws-sdk-secretsmanager = { workspace = true }
 aws-sdk-sqs = { workspace = true }
@@ -59,6 +75,7 @@ axum = { workspace = true }
 axum-extra = { workspace = true }
 base64 = { workspace = true }
 bytes = { workspace = true }
+chrono = { workspace = true }
 cloudfront_sign = { workspace = true }
 connection_gateway = { path = "../connection_gateway" }
 document_storage_service_client = { path = "../document_storage_service_client" }
@@ -78,11 +95,12 @@ macro_auth = { path = "../macro_auth" }
 macro_cors = { path = "../macro_cors" }
 macro_entrypoint = { path = "../macro_entrypoint" }
 macro_env = { path = "../macro_env" }
+mailparse = "0.16.1"
 macro_env_var = { path = "../macro_env_var" }
 macro_middleware = { path = "../macro_middleware", default-features = false, features = [
   "auth",
 ] }
-macro_notify = { path = "../macro_notify" }
+notification = { path = "../notification" }
 macro_user_id = { path = "../macro_user_id" }
 macro_uuid = { path = "../macro_uuid" }
 mime_guess = "2.0.5"
@@ -94,11 +112,13 @@ models_email = { path = "../models_email" }
 models_opensearch = { path = "../models_opensearch" }
 models_pagination = { path = "../models_pagination", features = ["axum"] }
 models_permissions = { path = "../models_permissions" }
+once_cell = { workspace = true }
 models_properties = { path = "../models_properties" }
 redis = { workspace = true, features = [
   "cluster-async",
   "tokio-native-tls-comp",
 ] }
+regex = { workspace = true }
 reqwest = { workspace = true, features = ["stream"] }
 s3_client = { path = "../s3_client" }
 schemars = { workspace = true }
@@ -114,6 +134,7 @@ sqs_client = { path = "../sqs_client", default-features = false, features = [
   "email",
   "gmail",
   "search",
+  "sfs_delete",
   "sfs_uploader"
 ] }
 sqs_worker = { path = "../sqs_worker" }
@@ -124,7 +145,6 @@ thiserror = { workspace = true }
 tokio = { workspace = true, features = ["signal"] }
 tower = { workspace = true }
 tower-http = { workspace = true, features = [
-  "compression-br",
   "compression-gzip",
 ] }
 tracing = { workspace = true }

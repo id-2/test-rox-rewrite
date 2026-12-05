@@ -1,5 +1,5 @@
-mod ai_request;
-mod toolset;
+pub mod ai_request;
+pub mod toolset;
 
 use crate::api::ws::connection::{MESSAGE_ABORT_MAP, ws_send};
 use crate::core::model::FALLBACK_MODEL;
@@ -10,7 +10,7 @@ use crate::{
         context::ApiContext,
         utils::{log, search},
     },
-    model::ws::{FromWebSocketMessage, SendChatMessagePayload},
+    model::ws::{ChatStream, SendChatMessagePayload},
     service::{ai::name::maybe_rename_chat, get_chat::get_chat},
 };
 
@@ -25,6 +25,7 @@ use ai_request::build_chat_completion_request;
 use ai_tools::{AiToolSet, RequestContext, ToolServiceContext};
 use anyhow::{Context, Result};
 use futures::stream::StreamExt;
+use macro_user_id::user_id::MacroUserIdStr;
 use model::chat::{NewAttachment, NewChatMessage};
 use std::sync::Arc;
 use tokio;
@@ -41,6 +42,7 @@ pub async fn store_incoming_message(
 ) -> Result<String> {
     let created_at = chrono::Utc::now();
     let new_chat_message = NewChatMessage {
+        id: None,
         content: ChatMessageContent::Text(incoming_message.content.clone()),
         role: Role::User,
         // Attach the current chat attachments to the user message
@@ -81,16 +83,16 @@ pub struct StreamChatResponse {
     pub new_messages: Vec<ChatMessage>,
 }
 
-#[tracing::instrument(err, skip(context, user_id, request, sender, jwt_token), fields(chat_id=?chat_id, message_id=?message_id))]
+#[tracing::instrument(err, skip(context, user_id, request, sender, jwt_token, toolset), fields(chat_id=?chat_id, message_id=?message_id))]
 #[expect(clippy::too_many_arguments, reason = "too annoying to fix")]
 // Handles streaming the response from the provider back to the
 // client over the websocket connection. Returns the response string
 pub async fn stream_chat_response(
     context: Arc<ApiContext>,
-    user_id: &str,
+    user_id: Arc<MacroUserIdStr<'static>>,
     request: ChatCompletionRequest,
     toolset: AiToolSet,
-    sender: &UnboundedSender<FromWebSocketMessage>,
+    sender: &UnboundedSender<ChatStream>,
     chat_id: &str,
     message_id: &str,
     connection_id: &str,
@@ -110,18 +112,20 @@ pub async fn stream_chat_response(
         email_service_client: context.email_service_client_external.clone(),
         search_service_client: context.search_service_client.clone(),
         scribe: context.scribe.clone(),
+        soup_service: context.soup_service.clone(),
     };
 
+    #[expect(deprecated)]
     let request_context = RequestContext {
-        user_id: user_id.to_string(),
-        jwt_token: jwt_token.to_string(),
+        user_id: user_id.clone(),
+        jwt: Arc::new(jwt_token.to_string()),
     };
 
     let client = ToolLoop::new(toolset, tool_context);
     let mut chat = client.chat();
     let now = std::time::Instant::now();
     let mut stream = chat
-        .send_message(request, request_context, user_id.to_owned())
+        .send_message(request, request_context, user_id.as_ref().to_string())
         .await?;
 
     // Process the stream completely
@@ -151,13 +155,13 @@ pub async fn stream_chat_response(
                 let message_part = AssistantMessagePart::Text { text: content };
 
                 // Send to websocket
-                let response = FromWebSocketMessage::ChatMessageResponse {
+                let response = ChatStream::ChatMessageResponse {
                     stream_id: stream_id.to_string(),
                     chat_id: chat_id.to_string(),
                     message_id: message_id.to_string(),
                     content: message_part,
                 };
-                ws_send(sender, response);
+                ws_send(sender, response)?;
             }
             StreamPart::ToolCall(call) => {
                 let message_part = AssistantMessagePart::ToolCall {
@@ -166,13 +170,13 @@ pub async fn stream_chat_response(
                     id: call.id,
                 };
 
-                let response = FromWebSocketMessage::ChatMessageResponse {
+                let response = ChatStream::ChatMessageResponse {
                     stream_id: stream_id.to_string(),
                     chat_id: chat_id.to_string(),
                     message_id: message_id.to_string(),
                     content: message_part,
                 };
-                ws_send(sender, response);
+                ws_send(sender, response)?;
             }
             StreamPart::Usage(usage) => {
                 tracing::debug!(record=?usage, "usage");
@@ -182,13 +186,13 @@ pub async fn stream_chat_response(
 
                 ws_send(
                     sender,
-                    FromWebSocketMessage::ChatMessageResponse {
+                    ChatStream::ChatMessageResponse {
                         stream_id: stream_id.to_string(),
                         message_id: message_id.to_string(),
                         chat_id: chat_id.to_string(),
                         content: message_part,
                     },
-                )
+                )?;
             }
             StreamPart::ToolResponse(ai::tool::types::ToolResponse::Err {
                 id,
@@ -203,13 +207,13 @@ pub async fn stream_chat_response(
 
                 ws_send(
                     sender,
-                    FromWebSocketMessage::ChatMessageResponse {
+                    ChatStream::ChatMessageResponse {
                         stream_id: stream_id.to_string(),
                         message_id: message_id.to_string(),
                         chat_id: chat_id.to_string(),
                         content: message_part,
                     },
-                )
+                )?;
             }
         }
     }
@@ -223,7 +227,8 @@ pub async fn stream_chat_response(
     Ok(StreamChatResponse { new_messages })
 }
 
-/// Stores multiple conversation messages to the database
+/// Stores multiple conversation messages to the database.
+/// If `first_message_id` is provided, the first assistant message will use that ID.
 #[tracing::instrument(err, skip(ctx, messages), fields(chat_id=?chat_id, message_count=messages.len()))]
 pub async fn store_conversation_messages(
     ctx: Arc<ApiContext>,
@@ -231,17 +236,28 @@ pub async fn store_conversation_messages(
     chat_id: &str,
     messages: Vec<ChatMessage>,
     model: Model,
+    first_message_id: Option<String>,
 ) -> Result<Vec<String>> {
     if messages.is_empty() {
         return Ok(vec![]);
     }
 
     let mut message_ids = Vec::new();
+    let mut first_id_used = false;
 
     let created_at = chrono::Utc::now();
 
     for message in messages {
+        // Use the pre-generated ID for the first assistant message
+        let id = if !first_id_used && message.role == Role::Assistant {
+            first_id_used = true;
+            first_message_id.clone()
+        } else {
+            None
+        };
+
         let new_chat_message = model::chat::NewChatMessage {
+            id,
             content: message.content,
             role: message.role,
             attachments: None, // New messages from streaming don't have attachments (they are asssistant messages)
@@ -271,18 +287,18 @@ pub async fn store_conversation_messages(
 }
 
 /// Handles incoming messages of type `send_message`
-#[tracing::instrument(skip(ctx, sender, incoming_message, jwt_token), fields(chat_id=?incoming_message.chat_id, stream_id=?incoming_message.stream_id))]
+#[tracing::instrument(skip(ctx, sender, incoming_message, jwt_token, user_id), fields(chat_id=?incoming_message.chat_id, stream_id=?incoming_message.stream_id))]
 pub async fn handle_send_chat_message(
-    sender: &UnboundedSender<FromWebSocketMessage>,
+    sender: &UnboundedSender<ChatStream>,
     ctx: Arc<ApiContext>,
     message_id: String,
     incoming_message: SendChatMessagePayload,
-    user_id: &str,
+    user_id: Arc<MacroUserIdStr<'static>>,
     connection_id: &str,
     jwt_token: &str,
 ) -> Result<(), StreamWebSocketError> {
     let now = std::time::Instant::now();
-    let chat = get_chat(&ctx, &incoming_message.chat_id, user_id)
+    let chat = get_chat(&ctx, &incoming_message.chat_id, user_id.0.as_ref())
         .await
         .map_err(|err| {
             tracing::error!(error=?err, "failed to get chat");
@@ -291,21 +307,26 @@ pub async fn handle_send_chat_message(
             }
         })?;
     let is_first_message = chat.messages.is_empty();
-    let model = if incoming_message.model == Model::Claude45Opus {
-        Model::Claude45Opus
+    let model = if incoming_message.model == Model::Claude46Opus {
+        Model::Claude46Opus
     } else {
         FALLBACK_MODEL
     };
 
-    let _user_message_id =
-        store_incoming_message(ctx.clone(), user_id, &chat, model, &incoming_message)
-            .await
-            .map_err(|err| {
-                tracing::error!(error=?err, "failed to store incoming message");
-                StreamError::InternalError {
-                    stream_id: incoming_message.stream_id.clone(),
-                }
-            })?;
+    let _user_message_id = store_incoming_message(
+        ctx.clone(),
+        user_id.0.as_ref(),
+        &chat,
+        model,
+        &incoming_message,
+    )
+    .await
+    .map_err(|err| {
+        tracing::error!(error=?err, "failed to store incoming message");
+        StreamError::InternalError {
+            stream_id: incoming_message.stream_id.clone(),
+        }
+    })?;
 
     let toolset = toolset::choose_toolset(&incoming_message);
     let request = build_chat_completion_request(
@@ -326,7 +347,7 @@ pub async fn handle_send_chat_message(
     log::log_timing(log::LatencyMetric::TimeToSendRequest, model, now.elapsed());
     let StreamChatResponse { new_messages } = stream_chat_response(
         ctx.clone(),
-        user_id,
+        user_id.clone(),
         request,
         toolset.toolset,
         sender,
@@ -351,17 +372,21 @@ pub async fn handle_send_chat_message(
 
     ws_send(
         sender,
-        FromWebSocketMessage::StreamEnd {
+        ChatStream::StreamEnd {
             stream_id: incoming_message.stream_id.clone(),
         },
-    );
+    )
+    .map_err(|_| StreamError::InternalError {
+        stream_id: incoming_message.stream_id.clone(),
+    })?;
 
     store_conversation_messages(
         ctx.clone(),
-        user_id,
+        user_id.0.as_ref(),
         &incoming_message.chat_id,
         new_messages,
         model,
+        None,
     )
     .await
     .map_err(|err| {
@@ -372,20 +397,20 @@ pub async fn handle_send_chat_message(
     })?;
 
     // The chat is empty and we want to auto generate a name for the chat
-    if is_first_message {
-        let _ = maybe_rename_chat(&incoming_message.chat_id, &ctx, user_id)
+    if is_first_message
+        && let Ok(new_name) = maybe_rename_chat(&incoming_message.chat_id, &ctx, user_id.0.as_ref())
             .await
             .inspect_err(|err| tracing::error!(error=?err, "failed to rename chat"))
-            .map(|new_name| {
-                ws_send(
-                    sender,
-                    FromWebSocketMessage::ChatRenamed {
-                        chat_id: incoming_message.chat_id.clone(),
-                        stream_id: incoming_message.stream_id.clone(),
-                        name: new_name,
-                    },
-                )
-            });
+    {
+        ws_send(
+            sender,
+            ChatStream::ChatRenamed {
+                chat_id: incoming_message.chat_id.clone(),
+                stream_id: incoming_message.stream_id.clone(),
+                name: new_name,
+            },
+        )
+        .ok();
     }
     Ok(())
 }

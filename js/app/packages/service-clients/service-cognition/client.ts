@@ -17,25 +17,24 @@ import type { DocumentTextPart } from '@service-cognition/generated/schemas/docu
 import { uuid } from 'short-uuid';
 import { waitExtractionStatus } from './extraction';
 import type { CreateChatRequest } from './generated/schemas/createChatRequest';
-import type { CreateMacroRequest } from './generated/schemas/createMacroRequest';
-import { DocumentCognitionServiceApiVersion } from './generated/schemas/documentCognitionServiceApiVersion';
 import type { EmptyResponse } from './generated/schemas/emptyResponse';
 import type { GetBatchPreviewRequest } from './generated/schemas/getBatchPreviewRequest';
 import type { GetBatchPreviewResponse } from './generated/schemas/getBatchPreviewResponse';
 import type { GetChatPermissionsResponseV2 } from './generated/schemas/getChatPermissionsResponseV2';
 import type { GetChatResponse } from './generated/schemas/getChatResponse';
 import type { GetChatsForAttachmentResponse } from './generated/schemas/getChatsForAttachmentResponse';
-import type { GetMacroResponse } from './generated/schemas/getMacroResponse';
 import type { GetModelsForAttachmentsRequest } from './generated/schemas/getModelsForAttachmentsRequest';
 import type { GetModelsForAttachmentsResponse } from './generated/schemas/getModelsForAttachmentsResponse';
 import type { GetModelsResponse } from './generated/schemas/getModelsResponse';
-import type { MacrosResponse } from './generated/schemas/macrosResponse';
 import type { PatchChatRequestV2 } from './generated/schemas/patchChatRequestV2';
-import type { PatchMacroRequest } from './generated/schemas/patchMacroRequest';
 import type { StringIDResponse } from './generated/schemas/stringIDResponse';
 import type { StructedOutputCompletionRequest } from './generated/schemas/structedOutputCompletionRequest';
 import type { StructedOutputCompletionResponse } from './generated/schemas/structedOutputCompletionResponse';
 import type { SuccessResponse } from './generated/schemas/successResponse';
+import type { GetSimpleCompletionStreamPayload } from './generated/schemas/getSimpleCompletionStreamPayload';
+import type { HttpSendChatMessageRequest } from './generated/schemas/httpSendChatMessageRequest';
+import type { SendChatMessageResponse } from './generated/schemas/sendChatMessageResponse';
+import type { SimpleCompletionResponse } from './generated/schemas/simpleCompletionResponse';
 import type { VerifyAttachmentsRequest } from './generated/schemas/verifyAttachmentsRequest';
 import type { VerifyAttachmentsResponse } from './generated/schemas/verifyAttachmentsResponse';
 import type { CognitionWebsocketService } from './service';
@@ -46,23 +45,10 @@ import {
 
 const dcsHost: string = SERVER_HOSTS['cognition-service'];
 
-const apiVersions = Object.values(
-  DocumentCognitionServiceApiVersion
-) satisfies string[];
-const latestApiVersion = apiVersions[apiVersions.length - 1];
-
-// NOTE: change this to the version you want to use, defaults to latest
-// TODO: @whutchinson98 will update this back to undefined once we've made it so v2 is the default version
-const overrideApiVersion: string | undefined = 'v2';
-
-const apiVersion = overrideApiVersion ?? latestApiVersion;
-console.log('DCS API version:', apiVersion);
-
 type WithChatId = { chat_id: string };
 type WithDocumentId = { document_id: string };
 type WithName = { name: string };
 type WithProjectId = { project_id: string };
-type WithMacroPromptId = { macro_prompt_id: string };
 
 export function dcsFetch(
   url: string,
@@ -78,11 +64,36 @@ export function dcsFetch<T extends ObjectLike = never>(
 ):
   | Promise<MaybeResult<FetchWithTokenErrorCode, T>>
   | Promise<MaybeError<FetchWithTokenErrorCode>> {
-  return fetchWithToken<T>(`${dcsHost}/${apiVersion}${url}`, init);
+  return fetchWithToken<T>(`${dcsHost}${url}`, init);
 }
 export type Success = { success: boolean };
 
+type IdMappingResponse = { target_id: string | null };
+
 export const cognitionApiServiceClient = {
+  /** Creates a mapping from source_id to target_id */
+  async createIdMapping(args: { source_id: string; target_id: string }) {
+    const { source_id, target_id } = args;
+    return mapOk(
+      await dcsFetch<{ success: boolean }>(`/id_mapping/${source_id}`, {
+        method: 'POST',
+        body: JSON.stringify({ target_id }),
+      }),
+      (result) => result
+    );
+  },
+
+  /** Gets the target_id for a given source_id */
+  async getIdMapping(args: { source_id: string }) {
+    const { source_id } = args;
+    return mapOk(
+      await dcsFetch<IdMappingResponse>(`/id_mapping/${source_id}`, {
+        method: 'GET',
+      }),
+      (result) => result.target_id
+    );
+  },
+
   getChat: cache(
     async function getChat(args: WithChatId) {
       const { chat_id } = args;
@@ -233,52 +244,6 @@ export const cognitionApiServiceClient = {
       (result) => result
     );
   },
-  async getMacro(args: WithMacroPromptId) {
-    const { macro_prompt_id } = args;
-    return dcsFetch<GetMacroResponse>(`/macros/${macro_prompt_id}`, {
-      method: 'GET',
-    });
-  },
-  async getMacros() {
-    return dcsFetch<MacrosResponse>(`/macros`, {
-      method: 'GET',
-    });
-  },
-  async getMacroPermissions(args: WithMacroPromptId) {
-    const { macro_prompt_id } = args;
-    return dcsFetch<GetChatPermissionsResponseV2>(
-      `/macros/${macro_prompt_id}/permissions`,
-      {
-        method: 'GET',
-      }
-    );
-  },
-  async createMacro(args: CreateMacroRequest) {
-    const { title, prompt, icon, color, requiredDocs } = args;
-    return dcsFetch<StringIDResponse>(`/macros`, {
-      method: 'POST',
-      body: JSON.stringify({
-        title,
-        prompt,
-        icon,
-        color,
-        requiredDocs,
-      }),
-    });
-  },
-  async updateMacro(args: PatchMacroRequest & WithMacroPromptId) {
-    const { macro_prompt_id, ...rest } = args;
-    return dcsFetch(`/macros/${macro_prompt_id}`, {
-      method: 'PATCH',
-      body: JSON.stringify(rest),
-    });
-  },
-  async deleteMacro(args: WithMacroPromptId) {
-    const { macro_prompt_id } = args;
-    return dcsFetch(`/macros/${macro_prompt_id}`, {
-      method: 'DELETE',
-    });
-  },
   async verifyAttachments(args: VerifyAttachmentsRequest) {
     return mapOk(
       await dcsFetch<VerifyAttachmentsResponse>(`/attachments/verify`, {
@@ -332,6 +297,28 @@ export const cognitionApiServiceClient = {
           body: JSON.stringify(args),
         }
       ),
+      (result) => result
+    );
+  },
+
+  /** Send a chat message via HTTP stream API. Response chunks arrive via connection_gateway. */
+  async sendStreamChatMessage(args: HttpSendChatMessageRequest) {
+    return mapOk(
+      await dcsFetch<SendChatMessageResponse>(`/stream/chat/message`, {
+        method: 'POST',
+        body: JSON.stringify(args),
+      }),
+      (result) => result
+    );
+  },
+
+  /** Start a simple completion via HTTP stream API. Response chunks arrive via connection_gateway. */
+  async streamSimpleCompletion(args: GetSimpleCompletionStreamPayload) {
+    return mapOk(
+      await dcsFetch<SimpleCompletionResponse>(`/stream/completion/simple`, {
+        method: 'POST',
+        body: JSON.stringify(args),
+      }),
       (result) => result
     );
   },

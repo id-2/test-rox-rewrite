@@ -8,8 +8,8 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::domain::models::{
-    Attachment, AttachmentMacro, Contact, EmailThreadPreview, EmailThreadPreviewMetadata,
-    EnrichedEmailThreadPreview, Label, LabelListVisibility, LabelType, MessageListVisibility,
+    Attachment, Contact, EmailThreadPreview, EnrichedEmailThreadPreview, Label,
+    LabelListVisibility, LabelType, MessageListVisibility,
 };
 
 /// common types of sorts based on timestamps
@@ -45,12 +45,9 @@ struct ApiThreadPreviewCursor {
     #[serde(flatten)]
     thread: ApiThreadPreviewCursorInner,
     attachments: Vec<ApiAttachment>,
-    #[dg(rename = "attachments_macro")]
-    macro_attachments: Vec<ApiAttachmentMacro>,
     #[dg(rename = "participants")]
     contacts: Vec<ApiContact>,
     labels: Vec<ApiLabel>,
-    metadata: APIEmailThreadPreviewMetadata,
     #[dg(map = map_frecency)]
     frecency_score: Option<f64>,
 }
@@ -79,21 +76,9 @@ pub struct ApiThreadPreviewCursorInner {
     sender_name: Option<String>,
     sender_photo_url: Option<String>,
 
-    #[serde(with = "chrono::serde::ts_milliseconds")]
-    #[schema(value_type = i64)]
-    #[cfg_attr(feature = "ai_schema", schemars(with = "i64"))]
     sort_ts: DateTime<Utc>,
-    #[serde(with = "chrono::serde::ts_milliseconds")]
-    #[schema(value_type = i64)]
-    #[cfg_attr(feature = "ai_schema", schemars(with = "i64"))]
     created_at: DateTime<Utc>,
-    #[serde(with = "chrono::serde::ts_milliseconds")]
-    #[schema(value_type = i64)]
-    #[cfg_attr(feature = "ai_schema", schemars(with = "i64"))]
     updated_at: DateTime<Utc>,
-    #[serde(with = "chrono::serde::ts_milliseconds_option")]
-    #[schema(value_type = i64, nullable = true)]
-    #[cfg_attr(feature = "ai_schema", schemars(with = "Option<i64>"))]
     viewed_at: Option<DateTime<Utc>>,
 }
 
@@ -112,21 +97,7 @@ pub struct ApiAttachment {
     size_bytes: Option<i64>,
     content_id: Option<String>,
 
-    #[serde(with = "chrono::serde::ts_milliseconds")]
-    #[schema(value_type = i64)]
-    #[cfg_attr(feature = "ai_schema", schemars(with = "i64"))]
     created_at: DateTime<Utc>,
-}
-
-#[derive(Debug, ToSchema, Serialize, Deserialize, Doppleganger)]
-#[cfg_attr(feature = "ai_schema", derive(schemars::JsonSchema))]
-#[serde(rename_all = "camelCase")]
-#[dg(backward = AttachmentMacro)]
-pub struct ApiAttachmentMacro {
-    db_id: Uuid,
-    message_id: Uuid,
-    item_id: Uuid,
-    item_type: String,
 }
 
 #[derive(Debug, ToSchema, Serialize, Deserialize, Doppleganger)]
@@ -179,20 +150,6 @@ pub enum ApiLabelListVisibility {
 pub enum ApiLabelType {
     System,
     User,
-}
-
-#[derive(Debug, ToSchema, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Doppleganger)]
-#[cfg_attr(feature = "ai_schema", derive(schemars::JsonSchema))]
-#[dg(backward = EmailThreadPreviewMetadata)]
-pub struct APIEmailThreadPreviewMetadata {
-    /// if user has previously emailed any sender in the thread
-    pub known_sender: bool,
-    /// if any email contains a <table> html tag
-    pub tabular: bool,
-    /// if any email contains a calendar invite
-    pub calendar_invite: bool,
-    /// if any sender in the thread is a generic email
-    pub generic_sender: bool,
 }
 
 #[derive(Debug, ToSchema, Serialize, Deserialize)]

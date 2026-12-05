@@ -6,6 +6,9 @@ use crate::api::email::contacts::list::ListContactsResponse;
 use crate::api::email::drafts::add_attachment::{
     AddDraftAttachmentRequest, AddDraftAttachmentResponse,
 };
+use crate::api::email::drafts::add_forwarded_attachment::{
+    AddForwardedAttachmentRequest, AddForwardedAttachmentResponse,
+};
 use crate::api::email::drafts::create::{CreateDraftRequest, CreateDraftResponse};
 use crate::api::email::init::InitResponse;
 use crate::api::email::labels::create::CreateLabelRequest;
@@ -47,8 +50,13 @@ use utoipa::OpenApi;
         email::init::handler,
         email::drafts::create::handler,
         email::drafts::delete::handler,
+        email::drafts::scheduled::list::handler,
+        email::drafts::scheduled::remove::handler,
+        email::drafts::scheduled::upsert::handler,
         email::drafts::add_attachment::handler,
         email::drafts::remove_attachment::handler,
+        email::drafts::add_forwarded_attachment::handler,
+        email::drafts::remove_forwarded_attachment::handler,
         email::messages::get::handler,
         email::messages::get::batch_handler,
         email::messages::labels::handler,
@@ -63,7 +71,6 @@ use utoipa::OpenApi;
         email::labels::delete::handler,
         email::labels::list::handler,
         email::contacts::list::list_contacts_handler,
-        email::sync::enable::enable_handler,
         email::sync::disable::disable_handler,
         email::settings::patch::patch_settings_handler,
     ),
@@ -80,6 +87,8 @@ use utoipa::OpenApi;
             CreateDraftResponse,
             AddDraftAttachmentRequest,
             AddDraftAttachmentResponse,
+            AddForwardedAttachmentRequest,
+            AddForwardedAttachmentResponse,
             // Init types
             InitResponse,
             // Label types

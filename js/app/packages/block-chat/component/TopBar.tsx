@@ -19,10 +19,9 @@ import { ShareButton } from '@core/component/TopBar/ShareButton';
 import { useGetPermissions } from '@core/signal/permissions';
 import { useBlockDocumentName } from '@core/util/currentBlockDocumentName';
 import Notepad from '@icon/regular/notepad.svg';
-import { createCognitionWebsocketEffect } from '@service-cognition/websocket';
-import { refetchHistory } from '@service-storage/history';
 import { useOpenInstructionsMd } from 'core/component/AI/util/instructions';
 import { onCleanup, onMount } from 'solid-js';
+import { useWaitChatRename } from '@macro-entity';
 
 export function TopBar() {
   const blockId = useBlockId();
@@ -32,12 +31,7 @@ export function TopBar() {
 
   onMount(() => {
     if (!name() || name() === DEFAULT_CHAT_NAME) {
-      const dispose = createCognitionWebsocketEffect('chat_renamed', (data) => {
-        if (data.chat_id === blockId) {
-          refetchHistory();
-          dispose();
-        }
-      });
+      const dispose = useWaitChatRename(blockId, true);
 
       onCleanup(() => {
         dispose();
@@ -49,7 +43,6 @@ export function TopBar() {
   const openInstructions = useOpenInstructionsMd();
 
   const ops: FileOperation[] = [
-    { op: 'pin' },
     { op: 'rename' },
     { op: 'copy' },
     { op: 'moveToProject' },
@@ -87,6 +80,7 @@ export function TopBar() {
             documentId={blockId}
             documentName={chatName()}
             buttonSize="sm"
+            entityType="chat"
           />
           <div class="flex items-center">
             <SplitPermissionsBadge />

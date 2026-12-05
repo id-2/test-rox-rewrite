@@ -1,5 +1,5 @@
 import { useSplitLayout } from '@app/component/split-layout/layout';
-import type { BlockName } from '@core/block';
+import type { BlockAlias, BlockName } from '@core/block';
 import { EntityIcon, getIconConfig } from '@core/component/EntityIcon';
 import { DeprecatedButton } from '@core/component/FormControls/DeprecatedButton';
 import { toast } from '@core/component/Toast/Toast';
@@ -9,14 +9,15 @@ import {
   createCanvasFileFromJsonString,
   createChat,
   createMarkdownFile,
+  createTask,
 } from '@core/util/create';
 import { DropdownMenu } from '@kobalte/core/dropdown-menu';
-import { useCreateProject } from '@service-storage/projects';
+import { createProject } from '@queries/storage/projects';
 import { type Component, createSignal, For } from 'solid-js';
 
 type MenuItemProps = {
   label: string;
-  blockName: BlockName;
+  blockName: BlockName | BlockAlias;
   index?: number;
   hotkeyToken: HotkeyToken;
   Icon: Component;
@@ -24,7 +25,7 @@ type MenuItemProps = {
 };
 
 function MenuItem(props: MenuItemProps) {
-  const selectedColor = getIconConfig(props.blockName ?? 'pdf').foreground;
+  const selectedColor = getIconConfig(props.blockName).foreground;
 
   return (
     <DropdownMenu.Item
@@ -46,13 +47,13 @@ function MenuContent(props: { projectId: string }) {
   let ref!: HTMLDivElement;
 
   const createBlock = async (spec: {
-    blockName: BlockName;
+    blockName: BlockName | BlockAlias;
     createFn: () => Promise<string>;
     loading?: boolean;
   }) => {
     const { blockName, createFn, loading } = spec;
 
-    const shouldInsert = pressedKeys().has('opt');
+    const shouldInsert = pressedKeys().has('shift');
 
     const tryCreate = async () => {
       try {
@@ -123,6 +124,28 @@ function MenuContent(props: { projectId: string }) {
         }),
     },
     {
+      label: 'Task',
+      blockName: 'task' as BlockAlias,
+      hotkeyToken: TOKENS.create.task,
+      Icon: () => (
+        <EntityIcon targetType="task" size="shrinkFill" theme="monochrome" />
+      ),
+      action: () =>
+        createBlock({
+          blockName: 'task' as BlockAlias,
+          loading: true,
+          createFn: async () => {
+            const result = await createTask({
+              title: '',
+              content: '',
+              projectId: props.projectId,
+            });
+            if (!result) throw new Error('Failed to create task');
+            return result;
+          },
+        }),
+    },
+    {
       label: 'AI',
       blockName: 'chat' as BlockName,
       hotkeyToken: TOKENS.create.chat,
@@ -178,7 +201,6 @@ function MenuContent(props: { projectId: string }) {
         createBlock({
           blockName: 'project',
           createFn: async () => {
-            const createProject = useCreateProject();
             const result = await createProject({
               name: 'New Project',
               parentId: props.projectId,

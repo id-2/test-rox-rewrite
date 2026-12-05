@@ -1,23 +1,22 @@
 import { DEFAULT_ROUTE } from '@app/constants/defaultRoute';
-import { setHotkeyRoot, useSubscribeToKeypress } from '@app/signal/hotkeyRoot';
+import { setHotkeyRoot } from '@app/signal/hotkeyRoot';
 import { globalSplitManager } from '@app/signal/splitLayout';
 import { withAnalytics } from '@coparse/analytics';
-import { useIsAuthenticated } from '@core/auth';
-import { ChannelsContextProvider } from '@core/component/ChannelsProvider';
+import { ChannelsContextProvider } from '@core/context/channels';
+import { UserContextProvider, useUserId } from '@core/context/user';
+import { QuerySyncProvider } from '@queries/sync/SyncProvider';
 import { DeprecatedTextButton } from '@core/component/DeprecatedTextButton';
 import { toast } from '@core/component/Toast/Toast';
 import { ToastRegion } from '@core/component/Toast/ToastRegion';
 import { WebsocketDebugger } from '@core/component/WebsocketDebugger';
 import {
   ENABLE_WEBSOCKET_DEBUGGER,
-  ENABLE_WHICHKEY_OVERLAY,
   PROD_MODE_ENV,
 } from '@core/constant/featureFlags';
 import { isNativeMobilePlatform } from '@core/mobile/isNativeMobilePlatform';
 import { createBlockOrchestrator } from '@core/orchestrator';
 import { formatTabTitle, tabTitleSignal } from '@core/signal/tabTitle';
 import { licenseChannel } from '@core/util/licenseUpdateBroadcastChannel';
-import { isErr } from '@core/util/maybeResult';
 import { isTauri } from '@core/util/platform';
 import { transformShortIdInUrlPathname } from '@core/util/url';
 import { MaybeTauriProvider } from '@macro/tauri';
@@ -29,9 +28,14 @@ import {
 } from '@notifications';
 import { maybeHandlePlatformNotification } from '@notifications/notification-platform';
 import { setUser, useObserveRouting } from '@observability';
-import { fetchAndCacheHistory } from '@queries/history/history';
+import { prefetchHistory } from '@queries/history/history';
 import { ws as connectionGatewayWebsocket } from '@service-connection/websocket';
-import { gqlServiceClient } from '@service-gql/client';
+import {
+  invalidateUserInfo,
+  prefetchUserInfo,
+  useUserInfoQuery,
+} from '@queries/auth/user-info';
+import { invalidateUserNotifications } from '@queries/notification/user-notifications';
 import { MetaProvider, Title } from '@solidjs/meta';
 import {
   HashRouter,
@@ -47,11 +51,12 @@ import { detect } from 'detect-browser';
 import {
   createEffect,
   type JSX,
-  lazy,
+  Match,
   onCleanup,
   onMount,
   type ParentProps,
   Show,
+  Switch,
 } from 'solid-js';
 import { currentThemeId } from '../../block-theme/signals/themeSignals';
 import {
@@ -60,10 +65,9 @@ import {
   systemThemeEffect,
 } from '../../block-theme/utils/themeUtils';
 import { TauriRouteListener } from '../../tauri/src/TauriProvider';
-import { useSoundHover } from '../util/soundHover';
-import { updateCookie } from '../util/updateCookie';
+import { getLoginCookieOptions, updateCookie } from '@core/util/cookies';
 import { Login } from './auth/Login';
-import { LOGIN_COOKIE_AGE, setCookie } from './auth/Shared';
+import { setCookie } from './auth/Shared';
 import { makeEmailAuthComponents } from './EmailAuth';
 import { GlobalAppStateProvider } from './GlobalAppState';
 import { Layout } from './Layout';
@@ -72,12 +76,30 @@ import Onboarding from './Onboarding';
 import { SuspenseContextComp } from './SuspenseContext';
 import { LAYOUT_ROUTE } from './split-layout/SplitLayoutRoute';
 import Visor from './Visor';
-import { setOpenWhichKey, WhichKey } from './WhichKey';
+import { ReactiveFavicon } from './ReactiveFavicon';
+import { ROUTER_BASE } from '@app/constants/routerBase';
 
 const { track, identify, TrackingEvents } = withAnalytics();
 
+/** Syncs login cookie with auth state. Only updates on successful query (not errors/loading). */
+function useSyncLoginCookie() {
+  const userInfoQuery = useUserInfoQuery();
+
+  createEffect(() => {
+    if (!userInfoQuery.isSuccess) return;
+
+    const { value, ...options } = getLoginCookieOptions(
+      userInfoQuery.data.authenticated ?? false
+    );
+    updateCookie('login', value, options);
+  });
+}
+
 const rootPreload: RoutePreloadFunc = async (args) => {
   useObserveRouting();
+
+  await prefetchUserInfo();
+  prefetchHistory();
 
   // even though we are using the transformUrl prop, we may still need to replace the url in the history
   const url = new URL(window.location.href);
@@ -113,34 +135,8 @@ const rootPreload: RoutePreloadFunc = async (args) => {
     url.pathname = transformedPathname;
     window.history.replaceState(args.location.state, '', url);
   }
+
   track(TrackingEvents.AUTH.START);
-  // TODO: load general data like sidepanel, etc.
-  const userInfoResult = await gqlServiceClient.getUserInfo();
-  if (isErr(userInfoResult)) return;
-
-  const [, { id, email, hasChromeExt, ...userInfo }] = userInfoResult;
-  const platform = detect(navigator.userAgent);
-  const os = `${platform?.os?.replaceAll(' ', '')}`;
-
-  if (id) {
-    if (email) {
-      setUser({
-        ...userInfo,
-        id,
-        email,
-        hasChromeExt,
-        // ...utmObj,
-      });
-    }
-
-    if (PROD_MODE_ENV) {
-      identify(id, { email, os, hasChromeExt });
-    }
-
-    fetchAndCacheHistory().catch(() => {
-      // Non-blocking - command menu will still work without prefetch
-    });
-  }
 };
 
 function BasePathComponent() {
@@ -152,6 +148,8 @@ function BasePathComponent() {
     track(TrackingEvents.SUBSCRIPTION.SUCCESS, {
       type: type ?? undefined,
     });
+    // Invalidate user info to refresh trial status and subscription data
+    invalidateUserInfo();
   }
 
   if (searchParams.upgrade === 'true') {
@@ -167,17 +165,27 @@ function BasePathComponent() {
     return;
   }
 
-  const authenticated = useIsAuthenticated();
-  if (!authenticated()) return <Navigate href="/signup" />;
+  const userInfoQuery = useUserInfoQuery();
 
   // Preserve existing query parameters when redirecting
   const params = new URLSearchParams(window.location.search);
   const queryString =
     params.toString().length > 0 ? `?${params.toString()}` : '';
-
   const redirectPath = `${DEFAULT_ROUTE}${queryString}`;
 
-  return <Navigate href={redirectPath} />;
+  return (
+    <Switch>
+      <Match when={userInfoQuery.isLoading}>{null}</Match>
+      <Match
+        when={!userInfoQuery.isLoading && !userInfoQuery.data?.authenticated}
+      >
+        <Navigate href={isNativeMobilePlatform() ? '/login' : '/signup'} />
+      </Match>
+      <Match when={userInfoQuery.data?.authenticated}>
+        <Navigate href={redirectPath} />
+      </Match>
+    </Switch>
+  );
 }
 
 function NotFound() {
@@ -240,11 +248,7 @@ const ROUTES: RouteDefinition[] = [
   },
   {
     path: '/login',
-    component: () => (
-      <div class="flex w-full h-dvh overflow-y-hidden">
-        <Login />
-      </div>
-    ),
+    component: () => <Login />,
   },
   {
     path: '/onboarding',
@@ -253,10 +257,6 @@ const ROUTES: RouteDefinition[] = [
         <Onboarding />
       </div>
     ),
-  },
-  {
-    path: '/new/:block',
-    component: lazy(() => import('./NewRoute')),
   },
   {
     // This splat route must be last to catch all unmatched routes
@@ -284,6 +284,18 @@ export function ConfiguredGlobalAppStateProvider(props: ParentProps) {
     onNotification
   );
 
+  if (isNativeMobilePlatform()) {
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        invalidateUserNotifications();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    onCleanup(() =>
+      document.removeEventListener('visibilitychange', onVisibilityChange)
+    );
+  }
+
   const blockOrchestrator = createBlockOrchestrator();
 
   return (
@@ -296,54 +308,57 @@ export function ConfiguredGlobalAppStateProvider(props: ParentProps) {
   );
 }
 
+/** Sets user info for observability, analytics, and login cookie. Must be inside QueryClientProvider. */
+function UserInfoSideEffects() {
+  useSyncLoginCookie();
+
+  // Set user info for observability and analytics
+  const userInfoQuery = useUserInfoQuery();
+  createEffect(() => {
+    if (userInfoQuery.isLoading) return;
+    const data = userInfoQuery.data;
+    if (!data?.id) return;
+
+    const platform = detect(navigator.userAgent);
+    const os = platform?.os?.replaceAll(' ', '') ?? '';
+
+    setUser({
+      id: data.id,
+      email: data.email,
+      hasChromeExt: data.hasChromeExt,
+    });
+
+    if (PROD_MODE_ENV) {
+      identify(data.id, {
+        email: data.email,
+        os,
+        hasChromeExt: data.hasChromeExt,
+      });
+    }
+  });
+
+  return null;
+}
+
 const clearBodyInlineStyleColor = () => {
   // index.html has inline script to set page color to theme surface to prevent page color flash.
   // removes page color inline style to prevent overriding main stylesheet
   document.body.style.backgroundColor = '';
 };
 
+function QuerySyncProviderWithUserId() {
+  const userId = useUserId();
+  return <QuerySyncProvider userId={userId} />;
+}
+
 export function Root() {
-  const isAuthenticated = useIsAuthenticated();
   setHotkeyRoot(useHotKeyRoot());
-
-  useSubscribeToKeypress((context) => {
-    if (ENABLE_WHICHKEY_OVERLAY && context.commandScopeActivated) {
-      setOpenWhichKey(true);
-    }
-  });
-
-  useSoundHover();
 
   clearBodyInlineStyleColor();
 
   createEffect(() => {
-    const isAuth = isAuthenticated();
-
-    if (isAuth) {
-      const currentDate = new Date();
-      const oneMonthFromNow = new Date(
-        currentDate.setMonth(currentDate.getMonth() + 1)
-      );
-
-      updateCookie('login', 'true', {
-        expires: oneMonthFromNow,
-        maxAge: LOGIN_COOKIE_AGE,
-        path: '/',
-        sameSite: 'Lax',
-      });
-    } else {
-      updateCookie('login', 'false', {
-        expires: new Date(0),
-        maxAge: 0,
-        path: '/',
-        sameSite: 'Lax',
-      });
-    }
-  });
-
-  createEffect(() => {
     const cleanup = licenseChannel.subscribe(() => {
-      gqlServiceClient.getUserInfo.invalidate();
+      invalidateUserInfo();
     });
 
     onCleanup(() => cleanup());
@@ -362,7 +377,6 @@ export function Root() {
 
   const [tabInfo] = tabTitleSignal;
   const tabTitle = () => formatTabTitle(tabInfo());
-  const routerBase = isTauri() ? '/' : '/app';
 
   let runRootWarningLog = false;
   const RootSuspenseFallback = () => {
@@ -386,34 +400,36 @@ export function Root() {
     <MaybeTauriProvider>
       <MetaProvider>
         <EntityProvider>
-          <ConfiguredGlobalAppStateProvider>
-            <ChannelsContextProvider>
-              <Title>{tabTitle()}</Title>
-              <MacroJump />
-              <Visor />
-              <Show when={ENABLE_WHICHKEY_OVERLAY}>
-                <WhichKey />
-              </Show>
-              <SuspenseContextComp fallback={<RootSuspenseFallback />}>
-                <IsomorphicRouter
-                  transformUrl={transformShortIdInUrlPathname}
-                  root={Layout}
-                  rootPreload={rootPreload}
-                  base={routerBase}
-                >
-                  {{
-                    path: '/',
-                    component: TauriRouteListener,
-                    children: ROUTES,
-                  }}
-                </IsomorphicRouter>
-              </SuspenseContextComp>
-              <ToastRegion />
-              <Show when={ENABLE_WEBSOCKET_DEBUGGER}>
-                <WebsocketDebugger />
-              </Show>
-            </ChannelsContextProvider>
-          </ConfiguredGlobalAppStateProvider>
+          <UserContextProvider>
+            <QuerySyncProviderWithUserId />
+            <UserInfoSideEffects />
+            <ConfiguredGlobalAppStateProvider>
+              <ChannelsContextProvider>
+                <ReactiveFavicon />
+                <Title>{tabTitle()}</Title>
+                <MacroJump />
+                <Visor />
+                <SuspenseContextComp fallback={<RootSuspenseFallback />}>
+                  <IsomorphicRouter
+                    transformUrl={transformShortIdInUrlPathname}
+                    root={Layout}
+                    rootPreload={rootPreload}
+                    base={ROUTER_BASE}
+                  >
+                    {{
+                      path: '/',
+                      component: TauriRouteListener,
+                      children: ROUTES,
+                    }}
+                  </IsomorphicRouter>
+                </SuspenseContextComp>
+                <ToastRegion />
+                <Show when={ENABLE_WEBSOCKET_DEBUGGER}>
+                  <WebsocketDebugger />
+                </Show>
+              </ChannelsContextProvider>
+            </ConfiguredGlobalAppStateProvider>
+          </UserContextProvider>
         </EntityProvider>
       </MetaProvider>
     </MaybeTauriProvider>

@@ -1,25 +1,36 @@
 use crate::{
     api::context::{ApiContext, DocumentStorageServiceAuthKey},
-    config::{CloudfrontSignerPrivateKeySecretName, DocumentPermissionJwtSecretKey},
+    config::{
+        DocumentPermissionJwtSecretKey, DocumentStorageServiceCloudfrontSignerPrivateKeySecretName,
+    },
     service::s3::S3,
 };
 use anyhow::Context;
+use channels::{
+    domain::service::ChannelMessagesServiceImpl, inbound::axum_router::ChannelsRouterState,
+    outbound::pg_channels_repo::PgChannelMessagesRepo,
+};
 use comms::{
     domain::service::ChannelServiceImpl,
+    inbound::CommsRouterState,
     outbound::{http::user_repo::UserRepoImpl, postgres::comms_repo::PgCommsRepo},
 };
-use comms_service_client::CommsServiceClient;
 use config::{Config, Environment};
 use connection_gateway_client::client::ConnectionGatewayClient;
+use documents_hex::domain::models::CloudFrontConfig;
+use documents_hex::domain::service::DocumentServiceImpl;
+use documents_hex::inbound::axum_router::DocumentRouterState;
+use documents_hex::outbound::pg_document_repo::PgDocumentRepo;
 use dynamodb_client::DynamodbClient;
 use email::{domain::service::EmailServiceImpl, outbound::EmailPgRepo};
-use email_service_client::EmailServiceClient;
 use frecency::{domain::services::FrecencyQueryServiceImpl, outbound::postgres::FrecencyPgStorage};
 use macro_auth::middleware::decode_jwt::JwtValidationArgs;
 use macro_entrypoint::MacroEntrypoint;
-use macro_env_var::env_var;
 use macro_middleware::auth::internal_access::InternalApiSecretKey;
-use macro_redis_cluster_client::Redis;
+use macro_sha_count_client::Redis;
+use notification::domain::service::NotificationIngressService;
+use notification::outbound::{queue::SqsNotificationQueue, repository::DbNotificationRepository};
+use opensearch_client::OpensearchClient;
 use properties::{
     NotificationServiceImpl, PermissionServiceImpl, PropertiesPgRepo, PropertiesServiceImpl,
 };
@@ -43,21 +54,26 @@ async fn main() -> anyhow::Result<()> {
     MacroEntrypoint::default().init();
     let env = Environment::new_or_prod();
 
-    let aws_config = aws_config::defaults(aws_config::BehaviorVersion::latest())
-        .region("us-east-1")
-        .load()
-        .await;
+    let aws_config = macro_aws_config::get_macro_aws_config().await;
 
     let secretsmanager_client = secretsmanager_client::SecretsManager::new(
         aws_sdk_secretsmanager::Client::new(&aws_config),
     );
 
     let cloudfront_signer_private_key = secretsmanager_client
-        .get_maybe_secret_value(env, CloudfrontSignerPrivateKeySecretName::new()?)
+        .get_maybe_secret_value(
+            env,
+            DocumentStorageServiceCloudfrontSignerPrivateKeySecretName::new()?,
+        )
         .await?;
 
     let document_permission_jwt_secret = secretsmanager_client
         .get_maybe_secret_value(env, DocumentPermissionJwtSecretKey::new()?)
+        .await?;
+
+    // Also get it with the comms_service type for CommsHandlerState
+    let comms_permissions_token_secret = secretsmanager_client
+        .get_maybe_secret_value(env, comms_service::DocumentPermissionJwtSecretKey::new()?)
         .await?;
 
     // Parse our configuration from the environment.
@@ -70,9 +86,9 @@ async fn main() -> anyhow::Result<()> {
     tracing::trace!("initialized config");
 
     let (min_connections, max_connections): (u32, u32) = match config.environment {
-        Environment::Production => (10, 50),
-        Environment::Develop => (3, 20),
-        Environment::Local => (3, 10),
+        Environment::Production => (50, 150),
+        Environment::Develop => (15, 50),
+        Environment::Local => (15, 50),
     };
 
     let db = PgPoolOptions::new()
@@ -88,30 +104,7 @@ async fn main() -> anyhow::Result<()> {
         "initialized db connection"
     );
 
-    // Create DynamoDB client with local endpoint for local environment
-    // If DynamoEndpointUrl is not set, use AWS DynamoDB even in local mode
-    let dynamo_db = if matches!(config.environment, Environment::Local) {
-        env_var!(
-            struct DynamoEndpointUrl;
-        );
-        match DynamoEndpointUrl::new() {
-            Ok(endpoint_url) => {
-                tracing::info!("Using local DynamoDB endpoint: {}", endpoint_url.as_ref());
-                let local_config = aws_config::defaults(aws_config::BehaviorVersion::latest())
-                    .region("us-east-1")
-                    .endpoint_url(endpoint_url.to_string())
-                    .load()
-                    .await;
-                aws_sdk_dynamodb::Client::new(&local_config)
-            }
-            Err(_) => {
-                tracing::info!("DynamoEndpointUrl not set, using AWS DynamoDB");
-                aws_sdk_dynamodb::Client::new(&aws_config)
-            }
-        }
-    } else {
-        aws_sdk_dynamodb::Client::new(&aws_config)
-    };
+    let dynamo_db = aws_sdk_dynamodb::Client::new(&aws_config);
 
     let dynamodb_client = DynamodbClient::new_from_client(
         dynamo_db.clone(),
@@ -124,6 +117,7 @@ async fn main() -> anyhow::Result<()> {
     tracing::trace!("initialized s3 client");
 
     let sqs_client = sqs_client::SQS::new(aws_sdk_sqs::Client::new(&aws_config))
+        .contacts_queue(&config.vars.contacts_queue)
         .search_event_queue(&config.vars.search_event_queue)
         .document_delete_queue(&config.vars.document_delete_queue);
 
@@ -131,7 +125,7 @@ async fn main() -> anyhow::Result<()> {
 
     // Redis handles it own connection pool internally. Each time we use redis
     // we should be using redis_client.get_connection() to grab a specific connection
-    let redis_client = redis::cluster::ClusterClient::new(vec![config.vars.redis_uri.as_ref()])
+    let redis_client = redis::Client::open(config.vars.redis_uri.as_ref())
         .expect("could not connect to redis client");
 
     match redis_client.get_connection().is_err() {
@@ -147,24 +141,7 @@ async fn main() -> anyhow::Result<()> {
         .get_maybe_secret_value(config.environment, InternalApiSecretKey::new()?)
         .await?;
 
-    let macro_notify_client = macro_notify::MacroNotify::new(
-        config.vars.notification_queue.as_ref().to_string(),
-        "document_storage_service".to_string(),
-    )
-    .await;
-    tracing::trace!("initialized macro_notify client");
-
     let dss_auth_key = DocumentStorageServiceAuthKey::new()?;
-
-    let comms_service_client = CommsServiceClient::new(
-        dss_auth_key.as_ref().to_string(),
-        config.vars.comms_service_url.as_ref().to_string(),
-    );
-
-    let email_service_client = EmailServiceClient::new(
-        dss_auth_key.as_ref().to_string(),
-        config.vars.email_service_url.as_ref().to_string(),
-    );
 
     let conn_gateway_client = ConnectionGatewayClient::new(
         internal_api_secret.as_ref().to_string(),
@@ -202,47 +179,119 @@ async fn main() -> anyhow::Result<()> {
             .to_string(),
     };
 
-    let frecency_service = FrecencyQueryServiceImpl::new(FrecencyPgStorage::new(db.clone()));
+    // Initialize OpenSearch client
+    let opensearch_password = match config.environment {
+        Environment::Local => config.vars.opensearch_password.as_ref().to_string(),
+        _ => secretsmanager_client
+            .get_secret_value(&config.vars.opensearch_password)
+            .await
+            .context("unable to get opensearch secret")?
+            .to_string(),
+    };
+
+    let opensearch_client = OpensearchClient::new(
+        config.vars.opensearch_url.as_ref().to_string(),
+        config.vars.opensearch_username.as_ref().to_string(),
+        opensearch_password,
+    )
+    .context("unable to create opensearch client")?;
+
+    if let Err(e) = opensearch_client.health().await {
+        tracing::error!(error=?e, "error connecting to opensearch");
+        return Err(e);
+    }
+    tracing::trace!("initialized opensearch client");
+
+    let frecency_storage = FrecencyPgStorage::new(db.clone());
+    let frecency_service = FrecencyQueryServiceImpl::new(frecency_storage.clone());
     let email_service =
         EmailServiceImpl::new(EmailPgRepo::new(db.clone()), frecency_service.clone());
     let system_properties_service =
         SystemPropertiesServiceImpl::new(PgSystemPropertiesRepository::new(db.clone()));
-    let permission_checker = PermissionServiceImpl::new(
-        db.clone(),
-        CommsServiceClient::new(
-            dss_auth_key.as_ref().to_string(),
-            config.vars.comms_service_url.as_ref().to_string(),
-        ),
-    );
-    let notification_service = NotificationServiceImpl::new(Arc::new(macro_notify_client.clone()));
+    let make_notification_ingress = || {
+        let notification_repository = DbNotificationRepository::new(db.clone());
+        let notification_queue = SqsNotificationQueue::new(
+            aws_sdk_sqs::Client::new(&aws_config),
+            config.vars.notification_queue.as_ref().to_string(),
+        );
+        NotificationIngressService::new(notification_repository, notification_queue)
+    };
+    let notification_ingress_service = Arc::new(make_notification_ingress());
+    tracing::trace!("initialized notification ingress service");
+
+    let permission_checker = PermissionServiceImpl::new(db.clone());
+    let notification_service = NotificationServiceImpl::new(make_notification_ingress());
     let properties_service = PropertiesServiceImpl::new(
         PropertiesPgRepo::new(db.clone()),
         Some(permission_checker),
         Some(notification_service),
     );
+
+    // Create the ChannelServiceImpl - we need to create separate instances as it doesn't impl Clone
+    let auth_service_url: reqwest::Url = config
+        .vars
+        .authentication_service_url
+        .as_ref()
+        .parse()
+        .context("AUTHENTICATION_SERVICE_URL must be a valid url")?;
+    let channel_service_for_soup = ChannelServiceImpl::new(
+        PgCommsRepo { pool: db.clone() },
+        UserRepoImpl::new(auth_service_secret_key.clone(), auth_service_url.clone()),
+        frecency_storage.clone(),
+    );
+    let channel_service_for_comms = ChannelServiceImpl::new(
+        PgCommsRepo { pool: db.clone() },
+        UserRepoImpl::new(auth_service_secret_key, auth_service_url),
+        frecency_storage.clone(),
+    );
+
+    // Create the CommsRouterState for comms_service routes
+    let comms_state = CommsRouterState::new(channel_service_for_comms);
+
+    let entity_access_service = Arc::new(
+        entity_access::domain::service::EntityAccessServiceImpl::new(
+            entity_access::outbound::PgAccessRepository::new(db.clone()),
+        ),
+    );
+
+    let document_repo = PgDocumentRepo::new(db.clone());
+    let cloudfront_config = CloudFrontConfig {
+        distribution_url: config
+            .vars
+            .document_storage_service_cloudfront_distribution_url
+            .as_ref()
+            .to_string(),
+        signer_public_key_id: config
+            .vars
+            .document_storage_service_cloudfront_signer_public_key_id
+            .as_ref()
+            .to_string(),
+        signer_private_key: config
+            .document_storage_service_cloudfront_signer_private_key
+            .as_ref()
+            .to_string(),
+        presigned_url_expiry_seconds: config.document_storage_service_presigned_url_expiry_seconds,
+        browser_cache_expiry_seconds: config
+            .document_storage_service_presigned_url_browser_cache_expiry_seconds,
+    };
+    let document_service = DocumentServiceImpl::new(
+        document_repo,
+        cloudfront_config,
+        sync_service_client.clone(),
+        db.clone(),
+    );
+
     let api_context = ApiContext {
         soup_router_state: SoupRouterState::new(
             SoupImpl::new(
                 PgSoupRepo::new(db.clone()),
                 frecency_service,
                 email_service.clone(),
-                ChannelServiceImpl::new(
-                    PgCommsRepo { pool: db.clone() },
-                    UserRepoImpl::new(
-                        auth_service_secret_key,
-                        config
-                            .vars
-                            .authentication_service_url
-                            .as_ref()
-                            .parse()
-                            .context("AUTHENTICATION_SERVICE_URL must be a valid url")?,
-                    ),
-                    FrecencyPgStorage::new(db.clone()),
-                ),
+                channel_service_for_soup,
             ),
             email_service,
         ),
-        db,
+        db: db.clone(),
         redis_client: Arc::new(Redis::new(redis_client)),
         s3_client: Arc::new(S3::new(
             s3_client,
@@ -253,16 +302,28 @@ async fn main() -> anyhow::Result<()> {
         dynamodb_client: Arc::new(dynamodb_client),
         dynamo_db,
         sqs_client: Arc::new(sqs_client),
-        macro_notify_client: Arc::new(macro_notify_client),
-        email_service_client: Arc::new(email_service_client),
-        comms_service_client: Arc::new(comms_service_client),
+        notification_ingress_service,
         conn_gateway_client: Arc::new(conn_gateway_client),
         sync_service_client: Arc::new(sync_service_client),
         system_properties_service: Arc::new(system_properties_service),
         properties_service: Arc::new(properties_service),
+        opensearch_client: Arc::new(opensearch_client),
         config: Arc::new(config),
         jwt_validation_args,
         dss_auth_key,
+        // Comms service fields
+        frecency_storage,
+        comms_state,
+        permissions_token_secret: comms_permissions_token_secret,
+        entity_access_service: entity_access_service.clone(),
+        documents_state: DocumentRouterState {
+            service: Arc::new(document_service),
+            access_service: entity_access_service,
+            pool: db.clone(),
+        },
+        channels_state: ChannelsRouterState::new(ChannelMessagesServiceImpl::new(
+            PgChannelMessagesRepo::new(db.clone()),
+        )),
     };
 
     api::setup_and_serve(api_context).await?;

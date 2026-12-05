@@ -1,4 +1,3 @@
-import { playSound } from '@app/util/sound';
 import { TOKENS } from '@core/hotkey/tokens';
 import type { ViewId } from '@core/types/view';
 import { Tabs } from '@kobalte/core';
@@ -95,16 +94,6 @@ export function SplitTabs(props: {
     updateClipIndicators();
   });
 
-  // Play sound when tab changes
-  let previousActive: ViewId | undefined;
-  createEffect(() => {
-    const currentActive = props.active();
-    if (previousActive !== undefined && previousActive !== currentActive) {
-      playSound('open');
-    }
-    previousActive = currentActive;
-  });
-
   return (
     <div class="touch:mobile-width:hidden relative isolate h-full shrink grow-2 @container-normal">
       {/* Left clip boundary indicator */}
@@ -181,9 +170,6 @@ export function SplitTabs(props: {
                   </span>
                   <span class="truncate">{label}</span>
                 </span>
-                {/* <Show when={isActive()}>
-                  <BrightJoins dots={[true, true, true, true]} />
-                </Show> */}
                 {props.contextMenu?.({ label, value })}
               </Tabs.Trigger>
             );

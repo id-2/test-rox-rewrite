@@ -1,6 +1,6 @@
 import type { PortalScope } from '@core/component/ScopedPortal';
 import type { EditorType } from '@lexical-core';
-import type { Item } from '@service-storage/generated/schemas/item';
+import type { HistoryItem } from '@queries/history/types';
 import { onElementConnect } from '@solid-primitives/lifecycle';
 import {
   COMMAND_PRIORITY_CRITICAL,
@@ -39,6 +39,7 @@ import {
   type SelectionData,
   selectionDataPlugin,
   tabIndentationPlugin,
+  textPastePlugin,
 } from '../../plugins';
 import { checkboxToTaskPlugin } from '../../plugins/checkbox-to-task';
 import { restoreFocusPlugin } from '../../plugins/restore-focus';
@@ -84,7 +85,7 @@ export interface MarkdownTextareaProps {
   onRemoveMention?: (mention: ItemMention) => void;
   portalScope?: PortalScope;
   useBlockBoundary?: boolean;
-  onDocumentMention?: (mention: Item) => void;
+  onDocumentMention?: (mention: HistoryItem) => void;
   onEscape?: (e: KeyboardEvent) => boolean;
   onTab?: (e: KeyboardEvent) => boolean;
   captureEditor?: (editor: LexicalEditor) => void;
@@ -193,6 +194,7 @@ export function MarkdownTextarea(props: MarkdownTextareaProps) {
         : selectionDataPlugin(lexicalWrapper)
     )
     .use(tabIndentationPlugin())
+    .use(textPastePlugin())
     .use(
       mentionsPlugin({
         menu: mentionsMenuOperations,

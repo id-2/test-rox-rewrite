@@ -2,13 +2,13 @@ import { URL_PARAMS as CHANNEL_PARAMS } from '@block-channel/constants';
 import { URL_PARAMS as MD_PARAMS } from '@block-md/constants';
 import { URL_PARAMS as PDF_PARAMS } from '@block-pdf/signal/location';
 import type { BlockAlias, BlockName } from '@core/block';
+import type { DateValue } from '@core/util/date';
 import { BozzyBracket } from '@core/component/BozzyBracket';
-import type { ChannelsContext } from '@core/component/ChannelsProvider';
 import { Hotkey } from '@core/component/Hotkey';
 import { StaticMarkdown } from '@core/component/LexicalMarkdown/component/core/StaticMarkdown';
 import { Message } from '@core/component/Message';
 import { UserIcon } from '@core/component/UserIcon';
-import { fileTypeToBlockName } from '@core/constant/allBlocks';
+import { fileTypeToBlockName, itemToBlockName } from '@core/constant/allBlocks';
 import {
   ENABLE_GMAIL_BASED_CONTACTS,
   ENABLE_TASKS_TABS,
@@ -23,11 +23,11 @@ import type { HotkeyCommand } from '@core/hotkey/types';
 import { hasValidHotkey, runCommand } from '@core/hotkey/utils';
 import type { BlockOrchestrator } from '@core/orchestrator';
 import { type ChannelWithParticipants, idToDisplayName } from '@core/user';
-import PushPin from '@phosphor-icons/core/regular/push-pin.svg?component-solid';
 import Terminal from '@phosphor-icons/core/regular/terminal.svg?component-solid';
 import type { Channel } from '@service-comms/generated/models/channel';
+import { ChannelTypeEnum } from '@service-comms/client';
 import type { Attachment } from '@service-email/generated/schemas';
-import { useUserId } from '@service-gql/client';
+import { useUserId } from '@core/context/user';
 import type { BasicDocumentSubTypeProperty } from '@service-storage/generated/schemas';
 import type { BasicDocumentFileType } from '@service-storage/generated/schemas/basicDocumentFileType';
 import type { Item } from '@service-storage/generated/schemas/item';
@@ -70,18 +70,6 @@ export const [commandCategoryIndex, setCommandCategoryIndex] = createSignal(0);
 
 export type ChannelLookup = Record<string, Channel>;
 
-export function createChannelLookup(channelsContext: ChannelsContext) {
-  return createMemo(() => {
-    const lookup: ChannelLookup = {};
-    const channels = channelsContext.channels();
-
-    for (const channel of channels) {
-      lookup[channel.id] = channel;
-    }
-    return lookup;
-  });
-}
-
 // Context information for actions and stuff
 export const [konsoleContextInformation, setKonsoleContextInformation] =
   createSignal<Record<string, unknown>>({});
@@ -96,7 +84,7 @@ export function hydrateChannel(
     const chan = lookup[item.data.id];
     if (!chan) return item;
     item.data.channel_type = chan.channel_type;
-    if (item.data.channel_type === 'direct_message') {
+    if (item.data.channel_type === ChannelTypeEnum.DirectMessage) {
       item.data.participants = (chan as ChannelWithParticipants).participants;
     }
   }
@@ -220,9 +208,8 @@ export type SearchSnippet = {
 type CommandItemBase = {
   snippet?: SearchSnippet;
   height?: number;
-  // Add an optional timestamp to pass to fresh search/sort
-  updatedAt?: number | string;
-  viewedAt?: number | string;
+  updatedAt?: DateValue | null;
+  viewedAt?: DateValue | null;
 };
 
 type SimpleText = {
@@ -242,7 +229,7 @@ export type EmailPreview = {
   id: string;
   name: string; // subject
   sender: string;
-  timestamp: string;
+  timestamp: DateValue;
   is_read: boolean;
   attachments: Attachment[];
 };
@@ -364,27 +351,26 @@ export function useCommandItemAction(args: {
   setCommandScopeCommands: Setter<CommandWithInfo[]>;
 }) {
   const { setCommandScopeCommands } = args;
-  const { replaceSplit, insertSplit } = useSplitLayout();
+  const { openWithSplit } = useSplitLayout();
   const blockOrchestrator = useGlobalBlockOrchestrator();
 
   return function itemAction(
     item: CommandItemCard | undefined,
     action: ItemAction
   ) {
-    console.log('ITEM ACTION', item, action);
     if (!item) return;
     const blockName = getCommandItemBlockName(item);
     const id = item.data.id;
 
     if (blockName) {
-      if (action === 'new-split') {
-        insertSplit({ type: blockName, id }, 'kommand-menu');
-      } else {
-        replaceSplit({
-          content: { type: blockName, id },
+      openWithSplit(
+        { type: blockName, id },
+        {
           referredFrom: 'kommand-menu',
-        });
-      }
+          preferNewSplit: action === 'new-split',
+        }
+      );
+
       if (item.snippet) {
         gotoSnippetLocation(blockOrchestrator, id, item.snippet, cleanQuery());
       }
@@ -444,15 +430,13 @@ function getCommandItemBlockName(
   icon?: boolean
 ): BlockName | BlockAlias | undefined {
   if (item.type === 'item') {
-    if (item.data.itemType === 'document') {
-      if (item.data.subType && item.data.subType.type === 'task') {
-        return 'task';
-      }
-      if (item.data.fileType) {
-        return fileTypeToBlockName(item.data.fileType, icon);
-      }
-    }
-    return fileTypeToBlockName(item.data.itemType, icon) ?? 'unknown';
+    return itemToBlockName(
+      {
+        ...item.data,
+        type: item.data.itemType,
+      },
+      icon
+    );
   } else if (item.type === 'channel') {
     return 'channel';
   } else if (item.type === 'email') {
@@ -496,12 +480,13 @@ export function filterItemByCategory(item: CommandItemCard) {
     case 'Channels':
       return (
         item.type === 'channel' &&
-        (item.data.channel_type === 'organization' ||
-          item.data.channel_type === 'private')
+        (item.data.channel_type === ChannelTypeEnum.Organization ||
+          item.data.channel_type === ChannelTypeEnum.Private)
       );
     case 'DMs':
       return (
-        item.type === 'channel' && item.data.channel_type === 'direct_message'
+        item.type === 'channel' &&
+        item.data.channel_type === ChannelTypeEnum.DirectMessage
       );
     case 'Documents':
       return (
@@ -558,7 +543,7 @@ export function CommandItemCard(props: CommandItemProps) {
 
   const CommandItemContainer = ({ children }: { children?: JSXElement }) => {
     const optionKeyPressed = createMemo(() => {
-      return pressedKeys().has('opt');
+      return pressedKeys().has('shift');
     });
     return (
       <div
@@ -596,7 +581,7 @@ export function CommandItemCard(props: CommandItemProps) {
 
             if (
               props.item.type === 'channel' &&
-              props.item.data.channel_type === 'direct_message'
+              props.item.data.channel_type === ChannelTypeEnum.DirectMessage
             ) {
               const participants = props.item.data.participants;
               if (participants && participants.length > 0) {
@@ -613,8 +598,11 @@ export function CommandItemCard(props: CommandItemProps) {
                     />
                   );
                 }
-                targetType = 'directMessage';
+                targetType = 'direct_message';
               }
+            }
+            if (props.item.type === 'channel' && props.item.data.channel_type) {
+              targetType = props.item.data.channel_type;
             }
             return <EntityIcon targetType={targetType} size="sm" />;
           }}
@@ -706,9 +694,7 @@ export function CommandItemCard(props: CommandItemProps) {
     const timestamp =
       props.item.type === 'email'
         ? props.item.data.timestamp
-        : props.item.updatedAt
-          ? new Date(props.item.updatedAt).toISOString()
-          : undefined;
+        : props.item.updatedAt;
 
     return (
       <Message
@@ -755,29 +741,5 @@ export function CommandItemCard(props: CommandItemProps) {
         {/* Other modes can go here in the future */}
       </Switch>
     </CommandItemContainer>
-  );
-}
-
-export function PinnedCommandItem(props: {
-  item: CommandItemCard;
-  itemAction: (item: CommandItemCard, action: ItemAction) => void;
-}) {
-  const type = () => getCommandItemBlockName(props.item, true);
-  const name = () => getCommandItemName(props.item);
-
-  return (
-    <div
-      onMouseDown={() => props.itemAction(props.item, 'open')}
-      class="flex items-center shrink-0 gap-1.5 px-2 py-1.5 rounded-md hover:bg-hover hover-transition-bg cursor-pointer w-[calc(25%-6px)]"
-      title={name()}
-      style={{
-        'padding-top': `${COMMAND_ITEM_PADDING}px`,
-        'padding-bottom': `${COMMAND_ITEM_PADDING}px`,
-      }}
-    >
-      <EntityIcon targetType={type()} size="sm" />
-      <span class="text-xs font-medium text-ink truncate">{name()}</span>
-      <PushPin class="w-3.5 h-3.5 text-ink-extra-muted shrink-0" />
-    </div>
   );
 }

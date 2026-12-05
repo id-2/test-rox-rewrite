@@ -1,12 +1,14 @@
 import WideChannel from '@macro-icons/wide/channel.svg';
-import WideEmail from '@macro-icons/wide/email.svg';
-import WideCode from '@macro-icons/wide/file-code.svg';
+import SignalIcon from '@macro-icons/wide/signal.svg';
+import WideFolder from '@macro-icons/wide/folder.svg';
 import WidePlus from '@macro-icons/wide/plus.svg';
 import WideTask from '@macro-icons/wide/task.svg';
-import type { Component, JSX } from 'solid-js';
+import { impactFeedback } from '@tauri-apps/plugin-haptics';
+import { batch, type Component, type JSX } from 'solid-js';
 import { setCreateMenuOpen } from '../Launcher';
 import { useSplitPanelOrThrow } from '../split-layout/layoutUtils';
-import { VIEWCONFIG_DEFAULTS_IDS_ENUM } from '../ViewConfig';
+import { useSoup } from '@app/component/next-soup/soup-context';
+import type { FilterID } from '@app/component/next-soup/filters/filters';
 
 type MobileDockButtonProps = {
   icon: Component<JSX.SvgSVGAttributes<SVGSVGElement>>;
@@ -18,7 +20,11 @@ type MobileDockButtonProps = {
 function MobileDockButton(props: MobileDockButtonProps) {
   return (
     <button
-      onClick={props.onClick}
+      type="button"
+      onClick={() => {
+        impactFeedback('light');
+        props.onClick();
+      }}
       class="flex flex-col items-center justify-center w-[20%] py-4"
       classList={{
         'text-ink-muted': !props.active,
@@ -33,66 +39,101 @@ function MobileDockButton(props: MobileDockButtonProps) {
 
 export function MobileDock() {
   const splitContext = useSplitPanelOrThrow();
-  const { selectedView, setSelectedView } = splitContext.soupContext;
+  const soup = useSoup();
+
+  const splitContent = () => splitContext.handle.content();
+
+  const splitIsUnifiedList = () => {
+    const id = splitContent().id;
+    const type = splitContent().type;
+
+    return type === 'component' && id === 'unified-list';
+  };
 
   const ensureUnifiedList = () => {
-    const content = splitContext.handle.content();
-    if (content.type === 'component' && content.id === 'unified-list') return;
+    if (splitIsUnifiedList()) return;
     splitContext.handle.replace({
       next: { type: 'component', id: 'unified-list' },
     });
   };
 
-  const focusSearchInput = (viewId: string) => {
-    setTimeout(() => {
-      const el = document.getElementById(
-        `search-input-${splitContext.handle.id}-${viewId}`
-      );
-      if (el instanceof HTMLInputElement) {
-        el.focus();
-      } else {
-        (el as HTMLElement | null)?.focus?.();
-      }
-    }, 0);
+  const isInboxActive = () =>
+    soup.filters.isActive('signal') && splitIsUnifiedList();
+  const isPeopleTeamsActive = () =>
+    soup.filters.isActive('channels') && splitIsUnifiedList();
+  const isTasksActive = () =>
+    soup.filters.isActive('task') && splitIsUnifiedList();
+  const isAllActive = () =>
+    !isInboxActive() &&
+    !isPeopleTeamsActive() &&
+    !isTasksActive() &&
+    splitIsUnifiedList();
+
+  const activateFilter = (filter: FilterID) => {
+    soup.filters.activate(filter);
+  };
+
+  const toggleSignalFilter = (value: boolean) => {
+    // If we're going to be removing the signal filter,
+    // we should replace it with the explicit-noise filter
+    if (!value) {
+      activateFilter('explicit-noise');
+      soup.filters.deactivate('not-done');
+    } else {
+      activateFilter('signal');
+      activateFilter('not-done');
+    }
+  };
+
+  const clearSearchFilters = () => {
+    soup.filters.clear();
   };
 
   return (
     <div class="flex flex-row justify-between bg-linear-to-t from-page to-panel border-t border-edge-muted">
       <MobileDockButton
-        icon={WideCode}
-        label="Search"
-        active={selectedView() === VIEWCONFIG_DEFAULTS_IDS_ENUM.all}
+        icon={WideFolder}
+        label="All"
+        active={isAllActive()}
         onClick={() => {
           ensureUnifiedList();
-          setSelectedView(VIEWCONFIG_DEFAULTS_IDS_ENUM.all);
-          focusSearchInput(VIEWCONFIG_DEFAULTS_IDS_ENUM.all);
+          clearSearchFilters();
         }}
       />
       <MobileDockButton
-        icon={WideEmail}
+        icon={SignalIcon}
         label="Inbox"
-        active={selectedView() === VIEWCONFIG_DEFAULTS_IDS_ENUM.signal}
+        active={isInboxActive()}
         onClick={() => {
           ensureUnifiedList();
-          setSelectedView(VIEWCONFIG_DEFAULTS_IDS_ENUM.signal);
+          batch(() => {
+            clearSearchFilters();
+            toggleSignalFilter(true);
+          });
         }}
       />
       <MobileDockButton
         icon={WideChannel}
         label="People"
-        active={selectedView() === VIEWCONFIG_DEFAULTS_IDS_ENUM.people}
+        active={isPeopleTeamsActive()}
         onClick={() => {
           ensureUnifiedList();
-          setSelectedView(VIEWCONFIG_DEFAULTS_IDS_ENUM.people);
+          batch(() => {
+            toggleSignalFilter(false);
+            activateFilter('channels');
+          });
         }}
       />
       <MobileDockButton
         icon={WideTask}
         label="Tasks"
-        active={selectedView() === VIEWCONFIG_DEFAULTS_IDS_ENUM.tasks}
+        active={isTasksActive()}
         onClick={() => {
           ensureUnifiedList();
-          setSelectedView(VIEWCONFIG_DEFAULTS_IDS_ENUM.tasks);
+          batch(() => {
+            toggleSignalFilter(false);
+            activateFilter('task');
+          });
         }}
       />
       <MobileDockButton

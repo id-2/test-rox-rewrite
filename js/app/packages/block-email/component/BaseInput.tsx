@@ -19,8 +19,8 @@ import { RecipientSelector } from '@core/component/RecipientSelector';
 import { toast } from '@core/component/Toast/Toast';
 import { Tooltip } from '@core/component/Tooltip';
 import { fileFolderDrop } from '@core/directive/fileFolderDrop';
+import { observedSize } from '@core/directive/observedSize';
 import { TOKENS } from '@core/hotkey/tokens';
-import { isMobileWidth } from '@core/mobile/mobileWidth';
 import { trackMention } from '@core/signal/mention';
 import { tryMacroId, useDisplayName } from '@core/user';
 import { handleFileFolderDrop } from '@core/util/upload';
@@ -30,7 +30,7 @@ import ReplyAll from '@icon/regular/arrow-bend-double-up-left.svg';
 import Reply from '@icon/regular/arrow-bend-up-left.svg';
 import Forward from '@icon/regular/arrow-bend-up-right.svg';
 import Plus from '@icon/regular/plus.svg';
-import Quotes from '@icon/regular/quotes.svg';
+import Quotes from '@icon/bold/quotes-bold.svg';
 import TextAa from '@icon/regular/text-aa.svg';
 import Trash from '@icon/regular/trash.svg';
 import { DropdownMenu } from '@kobalte/core/dropdown-menu';
@@ -41,14 +41,16 @@ import {
 } from '@lexical-core';
 import { logger } from '@observability';
 import { useEmailLinksQuery } from '@queries/email/link';
-import { useSendMessageMutation } from '@queries/email/thread';
+import {
+  useScheduleMessageMutation,
+  useSendMessageMutation,
+  useUnscheduleMessageMutation,
+} from '@queries/email/thread';
 import type {
-  AttachmentMacro,
   MessageToSendDbId,
   MessageWithBodyReplyless,
 } from '@service-email/generated/schemas';
-import { useEmail, useUserId } from '@service-gql/client';
-import { BrightJoins } from '@ui/components/BrightJoins';
+import { useEmail, useUserId } from '@core/context/user';
 import { Button } from '@ui/components/Button';
 import {
   defaultSelectionData,
@@ -81,7 +83,10 @@ import {
   untrack,
 } from 'solid-js';
 import { createStore } from 'solid-js/store';
-import { deleteEmailDraft, saveEmailDraft } from '../signal/emailDraft';
+import {
+  useDeleteDraftMutation,
+  useSaveDraftMutation,
+} from '@queries/email/draft';
 import { makeAttachmentPublic } from '../util/makeAttachmentPublic';
 import { getFirstName } from '../util/name';
 import {
@@ -93,18 +98,31 @@ import {
 } from '../util/prepareEmailBody';
 import { convertEmailRecipientToContactInfo } from '../util/recipientConversion';
 import { getReplyTypeFromDraft } from '../util/replyType';
-import { type EmailRecipient, useEmailContext } from './EmailContext';
+import {
+  type EmailRecipient,
+  markThreadDraftSaved,
+  useEmailContext,
+} from './EmailContext';
 import { getOrInitEmailFormContext } from './EmailFormContext';
 import {
+  useAddForwardedAttachmentsMutation,
   useRemoveDraftAttachmentMutation,
+  useRemoveForwardedAttachmentMutation,
   useUploadDraftAttachmentsMutation,
 } from '@queries/email/attachment';
 import { EmailAttachmentPill } from '@block-email/component/AttachmentPill';
 import type { DraftFormAttachment } from '@block-email/component/createEmailFormState';
 import { plural } from '@core/util/string';
+import { EmailDateSelector } from '@block-email/component/email-date-selector';
+import { isMobile } from '@core/mobile/isMobile';
+import { queryClient } from '@queries/client';
+import { emailKeys } from '@queries/email/keys';
+import { stickyGate } from '@core/util/debounce';
+import { ENABLE_EMAIL_SCHEDULED_SEND } from '@core/constant/featureFlags';
 
 false && fileFolderDrop;
 false && fileSelector;
+false && observedSize;
 
 const getRecipientDisplayName = (item: EmailRecipient): string => {
   switch (item.kind) {
@@ -116,50 +134,217 @@ const getRecipientDisplayName = (item: EmailRecipient): string => {
   }
 };
 
-function RecipientList(props: {
-  recipients: EmailRecipient[];
-  showTrailingComma: boolean;
+// Shared constants for recipient display - used in both measurement and rendering
+const RECIPIENT_SEPARATOR = ',\u00A0'; // comma + non-breaking space
+const MORE_SUFFIX_TEMPLATE = '+99 more'; // worst-case for measurement
+
+// Build the display text for a recipient (used for measurement)
+const buildRecipientText = (
+  prefix: string,
+  displayName: string,
+  showSeparator: boolean
+): string => {
+  return prefix + displayName + (showSeparator ? RECIPIENT_SEPARATOR : '');
+};
+
+function TruncatedRecipientList(props: {
+  toRecipients: EmailRecipient[];
+  ccRecipients: EmailRecipient[];
+  bccRecipients: EmailRecipient[];
+  onClick: () => void;
 }) {
+  let measureRef: HTMLSpanElement | undefined;
+
+  const [visibleCount, setVisibleCount] = createSignal<number>(0);
+  const [containerRect, setContainerRect] = createSignal<DOMRect | undefined>();
+
+  // Combine all recipients into a flat list with group info for display
+  const allRecipients = createMemo(() => {
+    const result: { recipient: EmailRecipient; prefix: string }[] = [];
+
+    // Add "to" recipients
+    props.toRecipients.forEach((r, i) => {
+      const prefix = i === 0 ? 'to ' : '';
+      result.push({ recipient: r, prefix });
+    });
+
+    // Add "cc" recipients (show "cc" prefix only if no "to" recipients)
+    props.ccRecipients.forEach((r, i) => {
+      const prefix = i === 0 && props.toRecipients.length === 0 ? 'cc ' : '';
+      result.push({ recipient: r, prefix });
+    });
+
+    // Add "bcc" recipients with label
+    props.bccRecipients.forEach((r, i) => {
+      const prefix = i === 0 ? 'bcc ' : '';
+      result.push({ recipient: r, prefix });
+    });
+
+    return result;
+  });
+
+  const totalCount = createMemo(() => allRecipients().length);
+
+  // Measure text width using hidden element
+  const measureText = (text: string): number => {
+    if (!measureRef) return 0;
+    measureRef.textContent = text;
+    return measureRef.offsetWidth;
+  };
+
+  // Calculate how many recipients fit in the container
+  const calculateVisibleCount = () => {
+    const width = containerRect()?.width ?? 0;
+    if (width <= 0 || !measureRef) return;
+
+    const recipients = allRecipients();
+    if (recipients.length === 0) {
+      setVisibleCount(0);
+      return;
+    }
+
+    // Reserve space for "+N more" suffix
+    const moreTextWidth = measureText(MORE_SUFFIX_TEMPLATE);
+    const availableWidth = width - moreTextWidth;
+
+    let usedWidth = 0;
+    let count = 0;
+
+    for (let i = 0; i < recipients.length; i++) {
+      const { recipient, prefix } = recipients[i];
+      const displayName = getRecipientDisplayName(recipient);
+      // Show separator if not the last recipient OR if there will be hidden recipients
+      const showSeparator = i < recipients.length - 1;
+      const text = buildRecipientText(prefix, displayName, showSeparator);
+      const textWidth = measureText(text);
+
+      // Check if this recipient fits (always show at least one)
+      if (usedWidth + textWidth <= availableWidth || i === 0) {
+        usedWidth += textWidth;
+        count++;
+      } else {
+        break;
+      }
+    }
+
+    setVisibleCount(count);
+  };
+
+  // Recalculate visible count when size or recipients change
+  createEffect(() => {
+    // Track dependencies
+    containerRect();
+    allRecipients();
+    // Use requestAnimationFrame to ensure measurement element is ready
+    requestAnimationFrame(() => {
+      calculateVisibleCount();
+    });
+  });
+
+  const visibleRecipients = createMemo(() => {
+    return allRecipients().slice(0, visibleCount());
+  });
+
+  const hiddenCount = createMemo(() => {
+    return totalCount() - visibleCount();
+  });
+
   return (
-    <For each={props.recipients}>
-      {(recipient, index) => (
-        <Tooltip
-          tooltip={
-            <div class="text-xs select-text cursor-text">
-              {recipient.data.email}
-            </div>
-          }
-          class="inline"
-        >
-          <span>
-            {getRecipientDisplayName(recipient) +
-              (index() < props.recipients.length - 1 || props.showTrailingComma
-                ? ', '
-                : '')}
-            &emsp;
-          </span>
-        </Tooltip>
-      )}
-    </For>
+    <div
+      use:observedSize={{ setSize: setContainerRect }}
+      class="flex items-center text-sm overflow-hidden whitespace-nowrap mt-1 min-w-0 flex-1 cursor-pointer"
+      onclick={props.onClick}
+    >
+      {/* Hidden measurement element - must have same font styles */}
+      <span
+        ref={measureRef}
+        class="absolute invisible whitespace-nowrap text-sm"
+        aria-hidden="true"
+      />
+
+      <Show
+        when={totalCount() > 0}
+        fallback={<span class="text-failure-ink">Recipients required</span>}
+      >
+        <For each={visibleRecipients()}>
+          {(item, index) => (
+            <>
+              <Tooltip
+                tooltip={
+                  <div class="text-xs select-text cursor-text">
+                    {item.recipient.data.email}
+                  </div>
+                }
+                class="inline shrink-0"
+              >
+                <span class="shrink-0">
+                  {item.prefix}
+                  {getRecipientDisplayName(item.recipient)}
+                </span>
+              </Tooltip>
+              <Show
+                when={
+                  index() < visibleRecipients().length - 1 || hiddenCount() > 0
+                }
+              >
+                <span>{RECIPIENT_SEPARATOR}</span>
+              </Show>
+            </>
+          )}
+        </For>
+        <Show when={hiddenCount() > 0}>
+          <span class="text-ink-muted shrink-0">+{hiddenCount()} more</span>
+        </Show>
+      </Show>
+    </div>
   );
 }
 
 export function BaseInput(props: {
-  replyingTo: Accessor<MessageWithBodyReplyless>;
+  replyingTo: Accessor<MessageWithBodyReplyless | undefined>;
+  // TODO: Remove `newMessage` props. It's not used...
   newMessage?: boolean;
+  isEditingExisting?: boolean;
   draft?: MessageWithBodyReplyless;
   preloadedBody?: string;
   preloadedHtml?: string;
-  preloadedAttachments?: AttachmentMacro[];
   sideEffectOnSend?: (newMessageId: MessageToSendDbId | null) => void;
   onMarkDone?: () => void;
   setShowReply?: Setter<boolean>;
   markdownDomRef?: (ref: HTMLDivElement) => void | HTMLDivElement;
 }) {
   const ctx = useEmailContext();
-  const form = createMemo(() =>
-    getOrInitEmailFormContext(props.replyingTo().db_id!)
-  );
+  const form = createMemo(() => {
+    const replyingTo = props.replyingTo();
+
+    // If neither `replyingTo` or `draft` exist, we'll have an empty
+    // initial state
+    if (!replyingTo && !props.draft) {
+      return getOrInitEmailFormContext();
+    }
+
+    // If we have `replyingTo`, we're going to be
+    // creating a reply to a message so we can derive our state
+    // from the `replyingTo` and a possible existing draft
+    if (replyingTo && replyingTo.db_id) {
+      return getOrInitEmailFormContext({
+        type: 'replying_to',
+        messageID: replyingTo.db_id,
+      });
+    }
+
+    // If we only have the draft available, then we're most likely
+    // editing a draft in a new thread with no other messages
+    if (props.draft && props.draft.db_id) {
+      return getOrInitEmailFormContext({
+        type: 'draft',
+        messageID: props.draft.db_id,
+      });
+    }
+
+    // Fallback to empty state
+    return getOrInitEmailFormContext();
+  });
   const blockId = useBlockId();
   const emailLinksQuery = useEmailLinksQuery();
 
@@ -167,7 +352,6 @@ export function BaseInput(props: {
   const [expandedRecipientsRef, setExpandedRecipientsRef] =
     createSignal<HTMLDivElement>();
   const [editor, setEditor] = createSignal<LexicalEditor>();
-  const [showSubject, _] = createSignal(props.newMessage ?? false);
   const [showExpandedRecipients, setShowExpandedRecipients] =
     createSignal<boolean>(false);
   const [isDragging, setIsDragging] = createSignal<boolean>();
@@ -197,7 +381,6 @@ export function BaseInput(props: {
         trackMention(blockId, 'document', mention.documentId);
       });
       pendingMentions = [];
-      await deleteDraftAndReset();
       refetchThreadMessages();
       props.sideEffectOnSend?.(message.db_id ?? null);
       if (shouldMarkDoneOnSuccess()) {
@@ -211,9 +394,15 @@ export function BaseInput(props: {
   });
 
   const uploadAttachmentMutation = useUploadDraftAttachmentsMutation();
+  const addForwardedAttachmentsMutation = useAddForwardedAttachmentsMutation();
+  const saveDraftMutation = useSaveDraftMutation();
+  const deleteDraftMutation = useDeleteDraftMutation();
 
   function refetchThreadMessages() {
-    ctx.query.refetch();
+    const threadId = ctx.thread()?.db_id;
+    if (threadId) {
+      markThreadDraftSaved(threadId);
+    }
   }
 
   // Attach side-effect handlers on mount; they replay against current state
@@ -294,7 +483,7 @@ export function BaseInput(props: {
     if (!draftToSave) {
       const draftId = savedDraftId();
       if (draftId) {
-        await deleteEmailDraft(draftId);
+        await deleteDraftMutation.mutateAsync({ draftId });
         refetchThreadMessages();
       }
       setSavedDraftId(undefined);
@@ -305,7 +494,7 @@ export function BaseInput(props: {
 
     if (!currentThread && !newMessage) {
       logger.error(new Error('Failed to save draft: thread not found'));
-      return false;
+      return;
     }
 
     if (newMessage && currentThread) {
@@ -314,38 +503,49 @@ export function BaseInput(props: {
           'Failed to save draft: new message and current thread cannot be provided together'
         )
       );
-      return false;
+      return;
     }
 
     let linkId: string | undefined = currentThread?.link_id;
     if (newMessage || !linkId) {
       if (emailLinksQuery.isPending) {
-        return false;
+        return;
       }
 
       if (emailLinksQuery.isError) {
         logger.error(
           new Error('Failed to save email draft: could not load email links')
         );
-        return false;
+        return;
       }
 
       const linksData = emailLinksQuery.data;
       if (!linksData || linksData.links.length === 0) {
         logger.error(new Error('Failed to save email draft: no links found'));
-        return false;
+        return;
       }
       linkId = linksData.links[0].id;
     }
 
-    const draftResponse = await saveEmailDraft({
-      ...draftToSave,
-      link_id: linkId!,
-      provider_thread_id: currentThread?.provider_id,
-      thread_db_id: currentThread?.db_id,
+    const existingDraft = savedDraftId() !== undefined;
+
+    // If there's an existing draft, we should send the sendTime so that the send time
+    // stays up to date and is not removed
+    const sendTime = existingDraft ? form().sendTime() : undefined;
+
+    const draftResponse = await saveDraftMutation.mutateAsync({
+      draft: {
+        ...draftToSave,
+        db_id: savedDraftId(),
+        link_id: linkId!,
+        provider_thread_id: currentThread?.provider_id,
+        thread_db_id: currentThread?.db_id,
+      },
+      sendTime,
     });
 
-    if (draftResponse) {
+    const draftId = draftResponse.draft.db_id;
+    if (draftId) {
       // If the email draft saved successfully, we want to upload the
       // attachments as well. We should grab only the attachments that
       // haven't been uploaded yet
@@ -356,21 +556,41 @@ export function BaseInput(props: {
         { type: 'local' }
       >[];
 
-      const uploaded = await uploadAttachmentMutation.mutateAsync({
-        draftID: draftResponse,
-        attachments: attachments.map((a) => a.file),
-      });
+      if (attachments.length) {
+        const uploaded = await uploadAttachmentMutation.mutateAsync({
+          draftID: draftId,
+          attachments: attachments.map((a) => a.file),
+        });
 
-      // Assign the attachment ids to attachments for later use
-      for (const attachment of uploaded.attachments) {
-        form().attachments.assignAttachmentID(
-          attachment.file,
-          attachment.attachmentID
-        );
+        // Assign the attachment ids to attachments for later use
+        for (const attachment of uploaded.attachments) {
+          form().attachments.assignAttachmentID(
+            attachment.file,
+            attachment.attachmentID
+          );
+        }
       }
 
-      setSavedDraftId(draftResponse);
+      // Sync forwarded attachments
+      const forwardedAttachments = form()
+        .attachments.list()
+        .filter((a) => a.type === 'forwarded') as Extract<
+        DraftFormAttachment,
+        { type: 'forwarded' }
+      >[];
+
+      if (forwardedAttachments.length) {
+        await addForwardedAttachmentsMutation.mutateAsync({
+          draftID: draftId,
+          attachments: forwardedAttachments.map((a) => ({
+            attachmentID: a.attachmentID,
+          })),
+        });
+      }
+
+      setSavedDraftId(draftId);
       refetchThreadMessages();
+      return draftId;
     }
   }
 
@@ -421,6 +641,23 @@ export function BaseInput(props: {
   const [attachComposeHotkeys, composeHotkeyScope] =
     useHotkeyDOMScope('compose-message');
   let composeContainerRef: HTMLDivElement | undefined;
+
+  const scheduleMessageMutation = useScheduleMessageMutation({
+    onSuccess: () => {
+      toast.success('Email scheduled');
+
+      const thread = ctx.thread();
+
+      if (!thread?.db_id) return;
+
+      queryClient.invalidateQueries({
+        queryKey: emailKeys.threadMessages(thread.db_id).queryKey,
+      });
+    },
+    onError: () => {
+      toast.failure('Failed to schedule email');
+    },
+  });
 
   const sendEmail = async (markDone = false) => {
     if (sendMutation.isPending || uploadAttachmentMutation.isPending) return;
@@ -481,10 +718,17 @@ export function BaseInput(props: {
       !hasPaidAccess() ? MACRO_EMAIL_SIGNATURE : undefined
     );
 
-    const prepared = prepareEmailBody(currentEditor, {
-      replyType: effectiveReplyType(),
-      replyingTo: props.replyingTo(),
-    });
+    const replyingTo = props.replyingTo();
+
+    const prepared = prepareEmailBody(
+      currentEditor,
+      replyingTo
+        ? {
+            replyType: effectiveReplyType(),
+            replyingTo,
+          }
+        : undefined
+    );
     if (!prepared) {
       return;
     }
@@ -495,6 +739,29 @@ export function BaseInput(props: {
     const processedMacroBody = prepareMacroBody(bodyMacro());
 
     const currentDraftID = savedDraftId();
+    if (draftSaveTimer) window.clearTimeout(draftSaveTimer);
+
+    const sendTime = form().sendTime();
+
+    if (sendTime) {
+      // Just in case, always get a fresh save of the draft so we don't miss any information
+      const draftID = await executeSaveDraft();
+
+      if (!draftID) {
+        console.error('No draft');
+        toast.failure('Failed to schedule message', 'Draft required');
+        cleanupWatermark();
+        return;
+      }
+
+      scheduleMessageMutation.mutate({
+        draftID,
+        sendTime,
+      });
+
+      cleanupWatermark();
+      return;
+    }
 
     sendMutation.mutate({
       message: {
@@ -514,6 +781,9 @@ export function BaseInput(props: {
       },
     });
 
+    resetState();
+    clearDraftState();
+
     cleanupWatermark();
   };
 
@@ -524,18 +794,22 @@ export function BaseInput(props: {
     form().reset();
   };
 
-  const deleteDraftAndReset = async () => {
-    const draftId = savedDraftId();
-    if (draftId) {
-      await deleteEmailDraft(draftId);
-      refetchThreadMessages();
-    }
+  const clearDraftState = () => {
     const replyingToId = props.replyingTo()?.db_id;
     if (replyingToId) {
       ctx.drafts.deleteDraftForMessage(replyingToId);
     }
-    resetState();
     props.setShowReply?.(false);
+  };
+
+  const deleteDraftAndReset = async () => {
+    const draftId = savedDraftId();
+    if (draftId) {
+      await deleteDraftMutation.mutateAsync({ draftId });
+      refetchThreadMessages();
+    }
+    resetState();
+    clearDraftState();
   };
 
   const handleUserMention = (mention: UserMentionRecord) => {
@@ -639,7 +913,7 @@ export function BaseInput(props: {
   // Focus when external shouldFocus signal is set to true
   createEffect(() => {
     if (form().shouldFocusInput()) {
-      if (!isMobileWidth()) {
+      if (!isMobile()) {
         requestAnimationFrame(() => {
           editor()?.focus();
           form().setShouldFocusInput(false);
@@ -687,10 +961,14 @@ export function BaseInput(props: {
   };
 
   const removeAttachmentMutation = useRemoveDraftAttachmentMutation();
+  const removeForwardedAttachmentMutation =
+    useRemoveForwardedAttachmentMutation();
 
   const handleRemoveAttachment = (attachment: DraftFormAttachment) => {
     if (attachment.type === 'local') {
       form().attachments.removeByFile(attachment.file);
+    } else if (attachment.type === 'forwarded') {
+      form().attachments.removeForwarded(attachment.attachmentID);
     } else {
       form().attachments.removeByID(attachment.attachmentID);
     }
@@ -699,11 +977,51 @@ export function BaseInput(props: {
 
     if (!currentDraftID || !attachment.attachmentID) return;
 
-    removeAttachmentMutation.mutate({
-      draftID: currentDraftID,
-      attachmentID: attachment.attachmentID,
-    });
+    if (attachment.type === 'forwarded') {
+      removeForwardedAttachmentMutation.mutate({
+        draftID: currentDraftID,
+        attachmentID: attachment.attachmentID,
+      });
+    } else {
+      removeAttachmentMutation.mutate({
+        draftID: currentDraftID,
+        attachmentID: attachment.attachmentID,
+      });
+    }
   };
+
+  const unscheduleMessageMutation = useUnscheduleMessageMutation({
+    onSuccess: () => {
+      toast.success('Email unscheduled');
+    },
+    onError: () => {
+      toast.failure('Failed to unschedule email');
+    },
+  });
+
+  const handleSendTimeChange = (date: Date | null) => {
+    const currentSendTime = form().sendTime();
+    const currentDraft = savedDraftId();
+
+    // If we unset the send time, we need to unschedule the message
+    if (!date && currentSendTime && currentDraft) {
+      unscheduleMessageMutation.mutate({
+        draftID: currentDraft,
+      });
+    }
+
+    form().setSendTime(date);
+    scheduleDraftSave();
+  };
+
+  const isDraftSaving = () => saveDraftMutation.isPending;
+
+  // Used to keep displaying draft status for some time
+  const debouncedIsDraftSaving = stickyGate(isDraftSaving, 2000);
+
+  // Used to keep displaying spinner for a short time before switching
+  // to saved state
+  const laggedIsDraftSaving = stickyGate(isDraftSaving, 250);
 
   return (
     <div
@@ -712,9 +1030,8 @@ export function BaseInput(props: {
       }}
       class="relative flex flex-col flex-1 bg-input border-t border-x border-edge-muted rounded-t-[5px] -mb-[7px] max-w-full"
     >
-      <BrightJoins dots={[false, false, true, true]} />
       {/* Top Bar */}
-      <div class="flex items-start gap-2 p-2">
+      <div class="relative flex items-start gap-2 p-2">
         <DropdownMenu>
           <DropdownMenu.Trigger>
             <div class="px-1">
@@ -765,59 +1082,29 @@ export function BaseInput(props: {
         <Show
           when={showExpandedRecipients()}
           fallback={
-            <div
-              class="flex flex-wrap items-center text-sm font-mono truncate overflow-hidden mt-1"
-              onclick={() => setShowExpandedRecipients(true)}
-            >
-              <Show
-                when={
-                  form().recipients().to.length +
-                    form().recipients().cc.length +
-                    form().recipients().bcc.length >
-                  0
-                }
-                fallback={
-                  <span class="text-failure-ink">Recipients required</span>
-                }
-              >
-                <Show
-                  when={
-                    form().recipients().to.length +
-                      form().recipients().cc.length >
-                    0
-                  }
-                >
-                  <span>to&nbsp;</span>
-                </Show>
-                <RecipientList
-                  recipients={form().recipients().to}
-                  showTrailingComma={form().recipients().cc.length > 0}
-                />
-                <RecipientList
-                  recipients={form().recipients().cc}
-                  showTrailingComma={false}
-                />
-                <Show when={form().recipients().bcc.length > 0}>, bcc: </Show>
-                <RecipientList
-                  recipients={form().recipients().bcc}
-                  showTrailingComma={false}
-                />
-              </Show>
-            </div>
+            <TruncatedRecipientList
+              toRecipients={form().recipients().to}
+              ccRecipients={form().recipients().cc}
+              bccRecipients={form().recipients().bcc}
+              onClick={() => setShowExpandedRecipients(true)}
+            />
           }
         >
-          <div ref={setExpandedRecipientsRef} class="w-full">
+          <div
+            ref={setExpandedRecipientsRef}
+            class="w-full text-sm text-ink-muted"
+          >
             {/* Expanded FROM */}
-            <div class="flex flex-row items-baseline font-mono">
-              <span class="text-sm text-ink-muted min-w-8">
-                from <span>{userName()} </span>
-                <span>&lt;{userEmail()}&gt;</span>
+            <div class="flex flex-row items-baseline py-0.5">
+              <div class="min-w-8">from</div>
+              <span class="ml-2">
+                {userName()} &lt;{userEmail()}&gt;
               </span>
             </div>
             {/* Expanded TO */}
 
-            <div class="flex flex-row items-baseline">
-              <div class="text-sm text-ink-muted min-w-8">to</div>
+            <div class="flex flex-row items-center -mt-0.5">
+              <div class="min-w-8">to</div>
               <RecipientSelector<EmailRecipient['kind']>
                 inputRef={setToRef}
                 options={ctx.recipientOptions}
@@ -829,8 +1116,8 @@ export function BaseInput(props: {
             </div>
             {/* Expanded CC */}
             <Show when={showCc() || form().recipients().cc.length > 0}>
-              <div class="flex flex-row items-start">
-                <div class="text-sm text-ink-muted min-w-8">cc</div>
+              <div class="flex flex-row items-center -mt-1.5">
+                <div class="min-w-8">cc</div>
                 <RecipientSelector<EmailRecipient['kind']>
                   inputRef={setCcRef}
                   options={ctx.recipientOptions}
@@ -843,8 +1130,8 @@ export function BaseInput(props: {
             </Show>
             {/* Expanded BCC */}
             <Show when={showBcc() || form().recipients().bcc.length > 0}>
-              <div class="flex flex-row items-start">
-                <div class="text-sm text-ink-muted min-w-8">bcc</div>
+              <div class="flex flex-row items-center -mt-1.5">
+                <div class="min-w-8">bcc</div>
                 <RecipientSelector<EmailRecipient['kind']>
                   inputRef={setBccRef}
                   options={ctx.recipientOptions}
@@ -886,15 +1173,29 @@ export function BaseInput(props: {
             </div>
           </div>
         </Show>
+        <Show when={debouncedIsDraftSaving()}>
+          <div class="absolute right-4 top-4 flex gap-1 items-center text-xs text-ink-muted">
+            <Show
+              when={laggedIsDraftSaving()}
+              fallback={<span>Draft saved</span>}
+            >
+              <Spinner class="size-4 animate-spin" />
+              <span>Saving draft</span>
+            </Show>
+          </div>
+        </Show>
       </div>
-      <div class={`${showSubject() ? 'flex' : 'hidden'} flex-row items-center`}>
-        <div class="text-xs min-w-16">Subject</div>
+      <div
+        class={`${props.isEditingExisting || props.newMessage ? 'flex' : 'hidden'} flex-row items-center`}
+      >
+        <div class="text-sm min-w-16 pl-4">Subject</div>
         <input
           type="text"
           class="flex-1 text-sm bg-transparent outline-none border-0 px-3 py-1"
           value={form().subject()}
           onInput={(e) => {
             form().setSubject(e.currentTarget.value);
+            scheduleDraftSave();
           }}
           placeholder="Subject"
         />
@@ -1019,6 +1320,18 @@ export function BaseInput(props: {
                       />
                     )}
                   </Match>
+                  <Match when={attachment.type === 'forwarded' && attachment}>
+                    {(attachment) => (
+                      <EmailAttachmentPill
+                        attachment={{
+                          fileName: attachment().fileName,
+                          mimeType: attachment().mimeType,
+                        }}
+                        removable
+                        onRemove={() => handleRemoveAttachment(attachment())}
+                      />
+                    )}
+                  </Match>
                 </Switch>
               )}
             </For>
@@ -1046,9 +1359,9 @@ export function BaseInput(props: {
                 setShowFormatRibbon(!showFormatRibbon());
               }}
               tooltip="Show formatting toolbar"
-              class="aspect-square *:h-5 p-1"
+              class="aspect-square p-1"
             >
-              <TextAa />
+              <TextAa class="h-5" />
             </Button>
 
             <Tooltip
@@ -1087,13 +1400,19 @@ export function BaseInput(props: {
                 </div>
               </KToggleButton>
             </Tooltip>
+            <Show when={ENABLE_EMAIL_SCHEDULED_SEND}>
+              <EmailDateSelector
+                sendTime={form().sendTime() ?? null}
+                onSendTimeChange={handleSendTimeChange}
+              />
+            </Show>
             <Show when={savedDraftId()}>
               <Button
                 onclick={deleteDraftAndReset}
                 tooltip="Delete draft"
-                class="aspect-square *:h-5 p-1"
+                class="aspect-square p-1"
               >
-                <Trash />
+                <Trash class="h-5" />
               </Button>
             </Show>
           </div>

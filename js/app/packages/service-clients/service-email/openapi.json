@@ -429,6 +429,214 @@
         }
       }
     },
+    "/email/drafts/scheduled": {
+      "get": {
+        "tags": ["Draft Scheduling"],
+        "summary": "List scheduled drafts.",
+        "operationId": "get_scheduled_messages",
+        "parameters": [
+          {
+            "name": "offset",
+            "in": "query",
+            "description": "The number of scheduled messages to skip.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "The maximum number of scheduled messages to return.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GetScheduledResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/email/drafts/scheduled/{id}": {
+      "put": {
+        "tags": ["Draft Scheduling"],
+        "summary": "Schedule or update a scheduled draft.",
+        "operationId": "upsert_scheduled_message",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The ID of the draft message to schedule",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpsertScheduledRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UpsertScheduledResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/email/drafts/scheduled/{message_id}": {
+      "delete": {
+        "tags": ["Draft Scheduling"],
+        "summary": "Remove the scheduled send from a draft.",
+        "operationId": "delete_scheduled_draft",
+        "parameters": [
+          {
+            "name": "message_id",
+            "in": "path",
+            "description": "The ID of the draft",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Scheduled send deleted successfully"
+          },
+          "400": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/email/drafts/{id}": {
       "delete": {
         "tags": ["Drafts"],
@@ -638,6 +846,121 @@
                 }
               }
             }
+          },
+          "404": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/email/drafts/{id}/forwarded-attachments": {
+      "post": {
+        "tags": ["Drafts"],
+        "summary": "Add a forwarded attachment to a draft.",
+        "operationId": "add_forwarded_attachment",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The ID of the draft to add the forwarded attachment to.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddForwardedAttachmentRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AddForwardedAttachmentResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/email/drafts/{id}/forwarded-attachments/{attachment_id}": {
+      "delete": {
+        "tags": ["Drafts"],
+        "summary": "Remove a forwarded attachment from a draft.",
+        "operationId": "remove_forwarded_attachment",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The ID of the draft to remove the forwarded attachment from.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "attachment_id",
+            "in": "path",
+            "description": "The ID of the forwarded attachment to remove.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": ""
           },
           "404": {
             "description": "",
@@ -1291,53 +1614,6 @@
       }
     },
     "/email/sync": {
-      "post": {
-        "tags": ["Sync"],
-        "summary": "Enables inbox syncing for user.",
-        "operationId": "enable_sync",
-        "responses": {
-          "201": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/EmptyResponse"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "500": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          }
-        }
-      },
       "delete": {
         "tags": ["Sync"],
         "summary": "Disables inbox syncing for user.",
@@ -1811,37 +2087,11 @@
   },
   "components": {
     "schemas": {
-      "APIEmailThreadPreviewMetadata": {
-        "type": "object",
-        "required": [
-          "known_sender",
-          "tabular",
-          "calendar_invite",
-          "generic_sender"
-        ],
-        "properties": {
-          "calendar_invite": {
-            "type": "boolean",
-            "description": "if any email contains a calendar invite"
-          },
-          "generic_sender": {
-            "type": "boolean",
-            "description": "if any sender in the thread is a generic email"
-          },
-          "known_sender": {
-            "type": "boolean",
-            "description": "if user has previously emailed any sender in the thread"
-          },
-          "tabular": {
-            "type": "boolean",
-            "description": "if any email contains a <table> html tag"
-          }
-        }
-      },
       "APIThread": {
         "type": "object",
         "description": "Thread object exposed to the FE in Get Threads Call",
         "required": [
+          "db_id",
           "link_id",
           "inbox_visible",
           "is_read",
@@ -1859,7 +2109,7 @@
             "format": "date-time"
           },
           "db_id": {
-            "type": ["string", "null"],
+            "type": "string",
             "format": "uuid"
           },
           "inbox_visible": {
@@ -1943,6 +2193,41 @@
           }
         }
       },
+      "AddForwardedAttachmentRequest": {
+        "type": "object",
+        "required": ["attachment_id"],
+        "properties": {
+          "attachment_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The ID of the original attachment to forward."
+          }
+        }
+      },
+      "AddForwardedAttachmentResponse": {
+        "type": "object",
+        "required": ["attachment_id"],
+        "properties": {
+          "attachment_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The ID of the original attachment."
+          },
+          "filename": {
+            "type": ["string", "null"],
+            "description": "Original file name of the attachment."
+          },
+          "mime_type": {
+            "type": ["string", "null"],
+            "description": "MIME type of the attachment."
+          },
+          "size_bytes": {
+            "type": ["integer", "null"],
+            "format": "int64",
+            "description": "File size in bytes."
+          }
+        }
+      },
       "ApiAttachment": {
         "type": "object",
         "required": ["id", "messageId", "createdAt"],
@@ -1951,8 +2236,8 @@
             "type": ["string", "null"]
           },
           "createdAt": {
-            "type": "integer",
-            "format": "int64"
+            "type": "string",
+            "format": "date-time"
           },
           "filename": {
             "type": ["string", "null"]
@@ -1974,27 +2259,6 @@
           "sizeBytes": {
             "type": ["integer", "null"],
             "format": "int64"
-          }
-        }
-      },
-      "ApiAttachmentMacro": {
-        "type": "object",
-        "required": ["dbId", "messageId", "itemId", "itemType"],
-        "properties": {
-          "dbId": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "itemId": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "itemType": {
-            "type": "string"
-          },
-          "messageId": {
-            "type": "string",
-            "format": "uuid"
           }
         }
       },
@@ -2102,13 +2366,7 @@
           },
           {
             "type": "object",
-            "required": [
-              "attachments",
-              "macroAttachments",
-              "contacts",
-              "labels",
-              "metadata"
-            ],
+            "required": ["attachments", "contacts", "labels"],
             "properties": {
               "attachments": {
                 "type": "array",
@@ -2131,15 +2389,6 @@
                 "items": {
                   "$ref": "#/components/schemas/ApiLabel"
                 }
-              },
-              "macroAttachments": {
-                "type": "array",
-                "items": {
-                  "$ref": "#/components/schemas/ApiAttachmentMacro"
-                }
-              },
-              "metadata": {
-                "$ref": "#/components/schemas/APIEmailThreadPreviewMetadata"
               }
             }
           }
@@ -2156,13 +2405,12 @@
           "isImportant",
           "sortTs",
           "createdAt",
-          "updatedAt",
-          "viewedAt"
+          "updatedAt"
         ],
         "properties": {
           "createdAt": {
-            "type": "integer",
-            "format": "int64"
+            "type": "string",
+            "format": "date-time"
           },
           "id": {
             "type": "string",
@@ -2202,16 +2450,16 @@
             "type": ["string", "null"]
           },
           "sortTs": {
-            "type": "integer",
-            "format": "int64"
+            "type": "string",
+            "format": "date-time"
           },
           "updatedAt": {
-            "type": "integer",
-            "format": "int64"
+            "type": "string",
+            "format": "date-time"
           },
           "viewedAt": {
-            "type": ["integer", "null"],
-            "format": "int64"
+            "type": ["string", "null"],
+            "format": "date-time"
           }
         }
       },
@@ -2227,6 +2475,7 @@
       "Attachment": {
         "type": "object",
         "description": "Attachments of a message, as sent to us by the provider.",
+        "required": ["db_id"],
         "properties": {
           "content_id": {
             "type": ["string", "null"]
@@ -2235,7 +2484,7 @@
             "type": ["string", "null"]
           },
           "db_id": {
-            "type": ["string", "null"],
+            "type": "string",
             "format": "uuid"
           },
           "filename": {
@@ -2302,25 +2551,41 @@
           }
         }
       },
-      "AttachmentMacro": {
+      "AttachmentForwarded": {
         "type": "object",
-        "description": "Attachments of a message created when sending a message/draft through Macro FE. references\na macro item (document, canvas, etc). These don't actually get sent to the provider when\nsending a message, but we store them so we can display the pills for the Macro objects in the FE\nwhen displaying the message.",
-        "required": ["item_id", "item_type"],
+        "description": "A forwarded attachment linking a draft to an original message's attachment.\nData is fetched from Gmail at send time rather than stored in S3.",
+        "required": ["attachment_id", "draft_id", "message_provider_id"],
         "properties": {
-          "db_id": {
-            "type": ["string", "null"],
-            "format": "uuid"
-          },
-          "item_id": {
+          "attachment_id": {
             "type": "string",
-            "format": "uuid"
+            "format": "uuid",
+            "description": "The UUID of the original attachment in email_attachments."
           },
-          "item_type": {
-            "type": "string"
+          "draft_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The ID of the draft message this forwarded attachment belongs to."
           },
-          "message_id": {
+          "filename": {
             "type": ["string", "null"],
-            "format": "uuid"
+            "description": "Original file name of the attachment."
+          },
+          "message_provider_id": {
+            "type": "string",
+            "description": "The Gmail message ID of the original message containing the attachment."
+          },
+          "mime_type": {
+            "type": ["string", "null"],
+            "description": "MIME type of the attachment."
+          },
+          "provider_attachment_id": {
+            "type": ["string", "null"],
+            "description": "The Gmail attachment ID for fetching data from Gmail API."
+          },
+          "size_bytes": {
+            "type": ["integer", "null"],
+            "format": "int64",
+            "description": "File size in bytes."
           }
         }
       },
@@ -2409,13 +2674,13 @@
       },
       "Contact": {
         "type": "object",
-        "required": ["link_id"],
+        "required": ["id", "link_id"],
         "properties": {
           "email_address": {
             "type": ["string", "null"]
           },
           "id": {
-            "type": ["string", "null"],
+            "type": "string",
             "format": "uuid"
           },
           "link_id": {
@@ -2490,6 +2755,10 @@
         "properties": {
           "draft": {
             "$ref": "#/components/schemas/MessageToSend"
+          },
+          "send_time": {
+            "type": ["string", "null"],
+            "format": "date-time"
           }
         }
       },
@@ -2601,6 +2870,18 @@
                 "description": "Sort method. Options are viewed_at, created_at, updated_at, viewed_updated. Defaults to viewed_updated."
               }
             ]
+          }
+        }
+      },
+      "GetScheduledResponse": {
+        "type": "object",
+        "required": ["messages"],
+        "properties": {
+          "messages": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Message"
+            }
           }
         }
       },
@@ -2801,6 +3082,8 @@
       "Message": {
         "type": "object",
         "required": [
+          "db_id",
+          "thread_db_id",
           "link_id",
           "is_read",
           "is_starred",
@@ -2812,8 +3095,8 @@
           "bcc",
           "labels",
           "attachments",
-          "attachments_macro",
           "attachments_draft",
+          "attachments_forwarded",
           "created_at",
           "updated_at"
         ],
@@ -2831,11 +3114,12 @@
             },
             "description": "Uploaded file attachments for the message, if it is a draft"
           },
-          "attachments_macro": {
+          "attachments_forwarded": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/AttachmentMacro"
-            }
+              "$ref": "#/components/schemas/AttachmentForwarded"
+            },
+            "description": "Forwarded attachments from original messages, if it is a draft"
           },
           "bcc": {
             "type": "array",
@@ -2863,7 +3147,7 @@
             "format": "date-time"
           },
           "db_id": {
-            "type": ["string", "null"],
+            "type": "string",
             "format": "uuid"
           },
           "from": {
@@ -2951,7 +3235,7 @@
             "type": ["string", "null"]
           },
           "thread_db_id": {
-            "type": ["string", "null"],
+            "type": "string",
             "format": "uuid"
           },
           "to": {
@@ -2978,12 +3262,6 @@
             "type": ["array", "null"],
             "items": {
               "$ref": "#/components/schemas/AttachmentToSend"
-            }
-          },
-          "attachments_macro": {
-            "type": ["array", "null"],
-            "items": {
-              "$ref": "#/components/schemas/AttachmentMacro"
             }
           },
           "bcc": {
@@ -3220,6 +3498,7 @@
       "Thread": {
         "type": "object",
         "required": [
+          "db_id",
           "link_id",
           "inbox_visible",
           "is_read",
@@ -3233,7 +3512,7 @@
             "format": "date-time"
           },
           "db_id": {
-            "type": ["string", "null"],
+            "type": "string",
             "format": "uuid"
           },
           "inbox_visible": {
@@ -3299,12 +3578,10 @@
           "isDraft",
           "isImportant",
           "attachments",
-          "attachmentsMacro",
           "participants",
           "sortTs",
           "createdAt",
-          "updatedAt",
-          "viewedAt"
+          "updatedAt"
         ],
         "properties": {
           "attachments": {
@@ -3313,15 +3590,9 @@
               "$ref": "#/components/schemas/Attachment"
             }
           },
-          "attachmentsMacro": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/AttachmentMacro"
-            }
-          },
           "createdAt": {
-            "type": "integer",
-            "format": "int64"
+            "type": "string",
+            "format": "date-time"
           },
           "id": {
             "type": "string",
@@ -3367,16 +3638,16 @@
             "type": ["string", "null"]
           },
           "sortTs": {
-            "type": "integer",
-            "format": "int64"
+            "type": "string",
+            "format": "date-time"
           },
           "updatedAt": {
-            "type": "integer",
-            "format": "int64"
+            "type": "string",
+            "format": "date-time"
           },
           "viewedAt": {
-            "type": ["integer", "null"],
-            "format": "int64"
+            "type": ["string", "null"],
+            "format": "date-time"
           }
         }
       },
@@ -3433,6 +3704,31 @@
               "type": "string",
               "format": "uuid"
             }
+          }
+        }
+      },
+      "UpsertScheduledRequest": {
+        "type": "object",
+        "required": ["send_time"],
+        "properties": {
+          "send_time": {
+            "type": "string",
+            "format": "date-time",
+            "description": "The time to send the message (ISO 8601 format)"
+          }
+        }
+      },
+      "UpsertScheduledResponse": {
+        "type": "object",
+        "required": ["message_id", "send_time"],
+        "properties": {
+          "message_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "send_time": {
+            "type": "string",
+            "format": "date-time"
           }
         }
       },

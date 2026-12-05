@@ -1,4 +1,4 @@
-import { useChannelsContext } from '@core/component/ChannelsProvider';
+import { useChannelsContext } from '@core/context/channels';
 import { ClippedPanel } from '@core/component/ClippedPanel';
 import { DialogWrapper } from '@core/component/DialogWrapper';
 import { StaticMarkdownContext } from '@core/component/LexicalMarkdown/component/core/StaticMarkdown';
@@ -22,11 +22,11 @@ import { VList } from 'virtua/solid';
 import { beveledCorners } from '../../../block-theme/signals/themeSignals';
 import { KonsoleFilter } from './KonsoleFilter';
 import {
+  type ChannelLookup,
   COMMAND_ITEM_HEIGHT,
   COMMAND_ITEM_MARGIN,
   COMMAND_ITEM_PADDING,
   CommandItemCard,
-  createChannelLookup,
   filterItemByCategory,
   hydrateChannel,
   setCommandCategoryIndex,
@@ -135,13 +135,16 @@ export function KommandMenuInner(props: {
       fuzzyWeight: hasQuery ? 0.7 : 0.1,
       timeWeight: hasQuery ? 0.3 : 0.9,
       minFuzzyThreshold: hasQuery ? 0.1 : 0,
+      commaSeparatedChannelMatch: true,
     };
   });
 
   const searchItems = createMemo(() => {
     const freshSearch = createFreshSearch<CommandItemCard>(
       freshSearchConfig(),
-      (item) => item.data.name
+      (item) => item.data.name,
+      (item) => item.type === 'channel',
+      (_item) => ({})
     );
     return freshSearch(allItems(), debouncedLocalQuery()).map(
       (result) => result.item
@@ -161,7 +164,7 @@ export function KommandMenuInner(props: {
   });
 
   const paginatedSearch = usePaginatedSearchItems(fullTextQueryOrBlank);
-  const channelLookup = createChannelLookup(channelsContext);
+  const channelLookup = () => channelsContext!.channelsById() as ChannelLookup;
 
   const handleLoadMore = async () => {
     const loadMoreIndex = filteredItems().length - 1; // Position of "Load More" button
@@ -235,7 +238,7 @@ export function KommandMenuInner(props: {
   });
 
   registerHotkey({
-    hotkey: 'opt+enter',
+    hotkey: 'shift+enter',
     scopeId: konsoleHotkeyScopeId,
     description: 'Open in new split',
     keyDownHandler: () => {

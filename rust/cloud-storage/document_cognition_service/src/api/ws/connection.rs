@@ -1,4 +1,5 @@
 use super::chat_permissions;
+use ai::types::AiError;
 use anyhow::Result;
 use axum::extract::State;
 use axum::{
@@ -9,7 +10,7 @@ use axum::{
     response::IntoResponse,
 };
 use dashmap::DashMap;
-use macro_user_id::user_id::MacroUserId;
+use macro_user_id::user_id::{MacroUserId, MacroUserIdStr};
 use model::{chat::AttachmentType, user::UserContext};
 use models_permissions::share_permission::access_level::AccessLevel;
 use std::sync::Arc;
@@ -28,7 +29,7 @@ use crate::{
             simple_completion::handle_simple_completion,
         },
     },
-    model::ws::{FromWebSocketMessage, StreamError, ToWebSocketMessage, WebSocketError},
+    model::ws::{ChatStream, StreamError, ToWebSocketMessage, WebSocketError},
 };
 
 use super::attachment_permissions::ensure_user_attachment_access;
@@ -40,7 +41,7 @@ pub static MESSAGE_ABORT_MAP: LazyLock<DashMap<String, bool>> =
     std::sync::LazyLock::new(DashMap::new);
 
 /// Maps a connection id to a websocket sender
-pub static CONNECTION_MAP: LazyLock<DashMap<String, WeakUnboundedSender<FromWebSocketMessage>>> =
+pub static CONNECTION_MAP: LazyLock<DashMap<String, WeakUnboundedSender<ChatStream>>> =
     std::sync::LazyLock::new(DashMap::new);
 
 #[utoipa::path(
@@ -66,7 +67,7 @@ pub async fn ws_handler(
 #[tracing::instrument()]
 async fn process_incoming_message(
     msg: &Message,
-    message_sender: &UnboundedSender<FromWebSocketMessage>,
+    message_sender: &UnboundedSender<ChatStream>,
 ) -> Result<Option<ToWebSocketMessage>> {
     // Need to make sure we properly handle Control Frames like Close, Ping, Pong
     match msg {
@@ -74,7 +75,7 @@ async fn process_incoming_message(
         Message::Text(text) => {
             // Handle heartbeat ping messages
             if text == "ping" {
-                ws_send(message_sender, FromWebSocketMessage::Pong);
+                ws_send(message_sender, ChatStream::Pong)?;
                 return Ok(None);
             }
 
@@ -114,7 +115,7 @@ async fn handle_websocket_connection(
 
     // message_sender handles sending messages between threads which are forwarded to the websocket
     // message_receiver handles receiving messages between threads which are forwarded to the websocket
-    let (message_sender, mut message_receiver) = mpsc::unbounded_channel::<FromWebSocketMessage>();
+    let (message_sender, mut message_receiver) = mpsc::unbounded_channel::<ChatStream>();
 
     // store a WeakUnboundedSender in the map
     // this ensures that the sender is not kept alive by the map
@@ -192,7 +193,7 @@ async fn handle_websocket_connection(
             if let Err(err) =
                 ensure_user_attachment_access(&ctx, user_context.clone(), attachments).await
             {
-                ws_send(&message_sender_clone, FromWebSocketMessage::Error(err));
+                ws_send(&message_sender_clone, ChatStream::Error(err)).ok();
                 continue;
             }
 
@@ -202,34 +203,46 @@ async fn handle_websocket_connection(
                         match e {
                             UserQuotaError::InvalidMacroUserId
                             | UserQuotaError::UnableToGetUserPermissions
-                            | UserQuotaError::UnableToGetUserQuota => {
-                                ws_send(
-                                    &message_sender_clone,
-                                    FromWebSocketMessage::Error(WebSocketError::StreamError(
-                                        StreamError::InternalError {
-                                            stream_id: payload.stream_id,
-                                        },
-                                    )),
-                                );
-                            }
-                            UserQuotaError::ExceededMaxChatMessages => {
-                                ws_send(
-                                    &message_sender_clone,
-                                    FromWebSocketMessage::Error(WebSocketError::StreamError(
-                                        StreamError::PaymentRequired {
-                                            stream_id: payload.stream_id,
-                                        },
-                                    )),
-                                );
-                            }
+                            | UserQuotaError::UnableToGetUserQuota => ws_send(
+                                &message_sender_clone,
+                                ChatStream::Error(WebSocketError::StreamError(
+                                    StreamError::InternalError {
+                                        stream_id: payload.stream_id,
+                                    },
+                                )),
+                            ),
+                            UserQuotaError::ExceededMaxChatMessages => ws_send(
+                                &message_sender_clone,
+                                ChatStream::Error(WebSocketError::StreamError(
+                                    StreamError::PaymentRequired {
+                                        stream_id: payload.stream_id,
+                                    },
+                                )),
+                            ),
                         }
+                        .ok();
                         continue;
                     }
 
-                    let user_id = user_context_clone.user_id.clone();
+                    let user_id = match MacroUserIdStr::try_from(user_context_clone.user_id.clone())
+                    {
+                        Ok(id) => Arc::new(id),
+                        Err(_) => {
+                            ws_send(
+                                &message_sender_clone,
+                                ChatStream::Error(WebSocketError::StreamError(
+                                    StreamError::InternalError {
+                                        stream_id: payload.stream_id.clone(),
+                                    },
+                                )),
+                            )
+                            .ok();
+                            continue;
+                        }
+                    };
                     let jwt_token = payload.jwt.token.clone();
                     let cancel_token = cancel_token.clone();
-                    tracing::debug!(user_id=?user_id, chat_id=?payload.chat_id, "handling chat message");
+                    tracing::debug!(user_id=?user_id.as_ref(), chat_id=?payload.chat_id, "handling chat message");
                     let ctx = ctx.clone();
                     match chat_permissions::chat_access(
                         &ctx,
@@ -240,19 +253,20 @@ async fn handle_websocket_connection(
                     .await
                     {
                         Err(e) => {
-                            ws_send(&message_sender_clone, FromWebSocketMessage::Error(e));
+                            ws_send(&message_sender_clone, ChatStream::Error(e)).ok();
                             continue;
                         }
                         Ok(access) => match access {
                             AccessLevel::View | AccessLevel::Comment => {
                                 ws_send(
                                     &message_sender_clone,
-                                    FromWebSocketMessage::Error(WebSocketError::StreamError(
+                                    ChatStream::Error(WebSocketError::StreamError(
                                         StreamError::Unauthorized {
                                             stream_id: payload.stream_id,
                                         },
                                     )),
-                                );
+                                )
+                                .ok();
                                 continue;
                             }
                             _ => (),
@@ -267,21 +281,36 @@ async fn handle_websocket_connection(
                                 ctx,
                                 message_id,
                                 payload,
-                                user_id.as_str(),
+                                user_id,
                                 &connection_id,
                                 &jwt_token
                             )) => {
                                 if let Err(err) = result {
-                                    ws_send(&message_sender_clone, FromWebSocketMessage::Error(err.into()))
+                                    ws_send(&message_sender_clone, ChatStream::Error(err.into())).ok();
                                 }
                             }
                         }
                     });
                 }
                 ToWebSocketMessage::EditChatMessage(payload) => {
-                    let user_id: String = user_context_clone.user_id.clone();
+                    let user_id = match MacroUserIdStr::try_from(user_context_clone.user_id.clone())
+                    {
+                        Ok(id) => Arc::new(id),
+                        Err(_) => {
+                            ws_send(
+                                &message_sender_clone,
+                                ChatStream::Error(WebSocketError::StreamError(
+                                    StreamError::InternalError {
+                                        stream_id: payload.stream_id.clone(),
+                                    },
+                                )),
+                            )
+                            .ok();
+                            continue;
+                        }
+                    };
                     let jwt_token = payload.jwt.token.clone();
-                    tracing::debug!(user_id=?user_id, chat_id=?payload.chat_id, "handling edit message");
+                    tracing::debug!(user_id=?user_id.as_ref(), chat_id=?payload.chat_id, "handling edit message");
                     let ctx = ctx.clone();
 
                     match chat_permissions::chat_access(
@@ -293,39 +322,37 @@ async fn handle_websocket_connection(
                     .await
                     {
                         Err(e) => {
-                            ws_send(&message_sender_clone, FromWebSocketMessage::Error(e));
+                            ws_send(&message_sender_clone, ChatStream::Error(e)).ok();
                             continue;
                         }
                         Ok(access) => match access {
                             AccessLevel::View | AccessLevel::Comment => {
                                 ws_send(
                                     &message_sender_clone,
-                                    FromWebSocketMessage::Error(WebSocketError::StreamError(
+                                    ChatStream::Error(WebSocketError::StreamError(
                                         StreamError::Unauthorized {
                                             stream_id: payload.stream_id,
                                         },
                                     )),
-                                );
+                                )
+                                .ok();
                                 continue;
                             }
                             _ => (),
                         },
                     };
                     tokio::spawn(async move {
-                        let result = handle_edit_last_user_message(
+                        if let Err(err) = handle_edit_last_user_message(
                             ctx,
                             &message_sender_clone,
                             payload,
-                            user_id.as_str(),
+                            user_id,
                             &connection_id,
                             &jwt_token,
                         )
-                        .await;
-                        if let Err(err) = result {
-                            ws_send(
-                                &message_sender_clone,
-                                FromWebSocketMessage::Error(err.into()),
-                            )
+                        .await
+                        {
+                            ws_send(&message_sender_clone, ChatStream::Error(err.into())).ok();
                         }
                     });
                 }
@@ -341,7 +368,7 @@ async fn handle_websocket_connection(
                                 details: Some(err.to_string()),
                             })
                     {
-                        ws_send(&message_sender_clone, FromWebSocketMessage::Error(err));
+                        ws_send(&message_sender_clone, ChatStream::Error(err)).ok();
                     }
                 }
                 ToWebSocketMessage::ExtractionStatus(payload) => {
@@ -355,7 +382,7 @@ async fn handle_websocket_connection(
                     .await
                     .map_err(|_err| WebSocketError::ExtractionStatusFailed { attachment_id })
                     {
-                        ws_send(&message_sender_clone, FromWebSocketMessage::Error(err))
+                        ws_send(&message_sender_clone, ChatStream::Error(err)).ok();
                     }
                 }
                 ToWebSocketMessage::SendCompletion(payload) => {
@@ -368,20 +395,20 @@ async fn handle_websocket_connection(
                     )
                     .await
                     {
-                        ws_send(&message_sender_clone, FromWebSocketMessage::Error(err))
+                        ws_send(&message_sender_clone, ChatStream::Error(err)).ok();
                     }
                 }
                 ToWebSocketMessage::GetSimpleCompletionStream(payload) => {
                     let user_id = &user_context_clone.user_id;
-                    let response = handle_simple_completion(
+                    if let Err(err) = handle_simple_completion(
                         ctx_clone.clone(),
                         &message_sender_clone,
                         &payload,
                         user_id,
                     )
-                    .await;
-                    if let Err(err) = response {
-                        ws_send(&message_sender_clone, FromWebSocketMessage::Error(err));
+                    .await
+                    {
+                        ws_send(&message_sender_clone, ChatStream::Error(err)).ok();
                     }
                 }
             };
@@ -407,10 +434,24 @@ async fn handle_websocket_connection(
     CONNECTION_MAP.remove(&connection_id);
 }
 
-pub fn ws_send(sender: &UnboundedSender<FromWebSocketMessage>, message: FromWebSocketMessage) {
-    if let Err(e) = sender.send(message) {
-        tracing::error!(error=%e, "failed to send message to channel");
+/// Error returned when failing to send a websocket message
+#[derive(Debug, thiserror::Error)]
+#[error("failed to send websocket message: channel closed")]
+pub struct WsSendError;
+
+impl From<WsSendError> for AiError {
+    fn from(err: WsSendError) -> Self {
+        AiError::Generic(err.into())
     }
+}
+
+/// Sends a message over the websocket channel
+#[tracing::instrument(skip(sender), err)]
+pub fn ws_send(
+    sender: &UnboundedSender<ChatStream>,
+    message: ChatStream,
+) -> Result<(), WsSendError> {
+    sender.send(message).map_err(|_| WsSendError)
 }
 
 /// Errors that can occur when checking the user quota
