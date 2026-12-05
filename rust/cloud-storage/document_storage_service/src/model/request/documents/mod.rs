@@ -1,5 +1,3 @@
-pub mod copy;
-pub mod edit;
 pub mod get_user_documents;
 pub mod location;
 pub mod preview;

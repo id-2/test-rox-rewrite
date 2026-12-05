@@ -1,6 +1,9 @@
+import CheckSquare from '@icon/regular/check-square.svg';
 import CodeBlock from '@icon/regular/code-block.svg';
+import VideoIcon from '@icon/regular/file-video.svg';
 import MathIcon from '@icon/regular/function.svg';
 import TableIcon from '@icon/regular/grid-four.svg';
+import ImageIcon from '@icon/regular/image.svg';
 import LinkIcon from '@icon/regular/link.svg';
 import ListBullets from '@icon/regular/list-bullets.svg';
 import ListChecks from '@icon/regular/list-checks.svg';
@@ -11,34 +14,35 @@ import TextH1 from '@icon/regular/text-h-one.svg';
 import TextH3 from '@icon/regular/text-h-three.svg';
 import TextH2 from '@icon/regular/text-h-two.svg';
 import TextT from '@icon/regular/text-t.svg';
-import { INSERT_TABLE_COMMAND } from '@lexical/table';
+import { INSERT_TABLE_COMMAND, TableNode } from '@lexical/table';
 import type { LexicalEditor } from 'lexical';
-import type { Component } from 'solid-js';
 import { INSERT_HORIZONTAL_RULE_COMMAND } from '..';
+import {
+  INSERT_AWAIT_NODE_COMMAND,
+  REPLACE_AWAIT_NODE_COMMAND,
+} from '../await';
 import { TRY_INSERT_EQUATION_COMMAND } from '../katex';
 import { TRY_INSERT_LINK_COMMAND } from '../links';
+import { TRY_INSERT_MEDIA_UPLOAD_COMMAND } from '../media';
+import { INSERT_DOCUMENT_MENTION_COMMAND } from '../mentions/mentionsPlugin';
 import { NODE_TRANSFORM } from '../node-transform';
-
-export type ActionIcon = string;
-
-export type Action = {
-  id: string;
-  name: string;
-  keywords: string[];
-  icon: Component<{ class: string }>;
-  category: string;
-  action: (editor: LexicalEditor) => void;
-  shortcut?: string;
-};
-
-// TODO (seamus): Actaully oragnize the items based on category.
-export enum ActionCategory {
-  BASIC = 'Basic',
-  FORMAT = 'Formatting',
-  ELEMENT = 'Elements',
-  MEDIA = 'Media',
-  ADVANCED = 'Advanced',
-}
+import { HeadingNode, QuoteNode } from '@lexical/rich-text';
+import {
+  $createDocumentMentionNode,
+  AwaitNode,
+  CustomCodeNode,
+  DocumentMentionNode,
+  EquationNode,
+  HorizontalRuleNode,
+  ImageNode,
+  VideoNode,
+} from '@lexical-core';
+import { nanoid } from 'nanoid';
+import { ListNode } from '@lexical/list';
+import { LinkNode } from '@lexical/link';
+import { globalSplitManager } from '@app/signal/splitLayout';
+import type { ComposeTaskSuccess } from '@block-md/component/ComposeTask';
+import { type Action, ActionCategory } from './types';
 
 export const ACTIONS: Action[] = [
   {
@@ -61,6 +65,7 @@ export const ACTIONS: Action[] = [
     action: (editor: LexicalEditor) => {
       editor.dispatchCommand(NODE_TRANSFORM, 'heading1');
     },
+    dependencies: [HeadingNode],
   },
   {
     id: 'heading2',
@@ -72,6 +77,7 @@ export const ACTIONS: Action[] = [
     action: (editor: LexicalEditor) => {
       editor.dispatchCommand(NODE_TRANSFORM, 'heading2');
     },
+    dependencies: [HeadingNode],
   },
   {
     id: 'heading3',
@@ -83,6 +89,7 @@ export const ACTIONS: Action[] = [
     action: (editor: LexicalEditor) => {
       editor.dispatchCommand(NODE_TRANSFORM, 'heading3');
     },
+    dependencies: [HeadingNode],
   },
   {
     id: 'quote',
@@ -94,6 +101,7 @@ export const ACTIONS: Action[] = [
     action: (editor: LexicalEditor) => {
       editor.dispatchCommand(NODE_TRANSFORM, 'quote');
     },
+    dependencies: [QuoteNode],
   },
   {
     id: 'code',
@@ -105,6 +113,7 @@ export const ACTIONS: Action[] = [
     action: (editor: LexicalEditor) => {
       editor.dispatchCommand(NODE_TRANSFORM, 'code');
     },
+    dependencies: [CustomCodeNode],
   },
   {
     id: 'list-bullet',
@@ -116,6 +125,7 @@ export const ACTIONS: Action[] = [
     action: (editor: LexicalEditor) => {
       editor.dispatchCommand(NODE_TRANSFORM, 'list-bullet');
     },
+    dependencies: [ListNode],
   },
   {
     id: 'list-number',
@@ -127,6 +137,7 @@ export const ACTIONS: Action[] = [
     action: (editor: LexicalEditor) => {
       editor.dispatchCommand(NODE_TRANSFORM, 'list-number');
     },
+    dependencies: [ListNode],
   },
   {
     id: 'list-check',
@@ -138,17 +149,108 @@ export const ACTIONS: Action[] = [
     action: (editor: LexicalEditor) => {
       editor.dispatchCommand(NODE_TRANSFORM, 'list-check');
     },
+    dependencies: [ListNode],
   },
-  // {
-  //   id: 'image',
-  //   name: 'Image',
-  //   keywords: ['picture', 'photo', 'img'],
-  //   category: ActionCategory.MEDIA,
-  //   icon: Image,
-  //   action: (editor: LexicalEditor) => {
-  //     console.log('Insert image');
-  //   },
-  // },
+  {
+    id: 'task',
+    name: 'Task',
+    keywords: ['task', 'todo', 'create'],
+    category: ActionCategory.ELEMENT,
+    icon: CheckSquare,
+    action: (editor: LexicalEditor) => {
+      const splitManager = globalSplitManager();
+      if (!splitManager) return;
+      const awaitId = nanoid(21);
+      let placeholderInserted = false;
+      console.log('[task-action] opening compose, awaitId=', awaitId);
+      splitManager.createPopoverSplit({
+        content: {
+          type: 'component',
+          id: 'task-compose',
+          params: {
+            onCreateStart: ({ title }: { title: string }) => {
+              console.log('[task-action] onCreateStart fired, title=', title);
+              const handled = editor.dispatchCommand(
+                INSERT_AWAIT_NODE_COMMAND,
+                {
+                  awaitId,
+                  text: `Creating ${title}`,
+                }
+              );
+              console.log(
+                '[task-action] INSERT_AWAIT_NODE_COMMAND handled=',
+                handled
+              );
+              placeholderInserted = true;
+            },
+            onCreateFailure: () => {
+              console.log(
+                '[task-action] onCreateFailure, placeholderInserted=',
+                placeholderInserted
+              );
+              if (!placeholderInserted) return;
+              editor.dispatchCommand(REPLACE_AWAIT_NODE_COMMAND, { awaitId });
+              placeholderInserted = false;
+            },
+            onSuccess: (result: ComposeTaskSuccess) => {
+              console.log(
+                '[task-action] onSuccess, placeholderInserted=',
+                placeholderInserted,
+                'documentId=',
+                result.documentId
+              );
+              if (placeholderInserted) {
+                editor.dispatchCommand(REPLACE_AWAIT_NODE_COMMAND, {
+                  awaitId,
+                  $createReplacement: () =>
+                    $createDocumentMentionNode({
+                      documentId: result.documentId,
+                      documentName: result.title,
+                      blockName: 'task',
+                      createdAt: Date.now(),
+                    }),
+                });
+                placeholderInserted = false;
+                return;
+              }
+              editor.dispatchCommand(INSERT_DOCUMENT_MENTION_COMMAND, {
+                documentId: result.documentId,
+                documentName: result.title,
+                blockName: 'task',
+              });
+            },
+          },
+        },
+      });
+    },
+    dependencies: [DocumentMentionNode, AwaitNode],
+  },
+  {
+    id: 'image',
+    name: 'Image',
+    keywords: ['picture', 'photo', 'img', 'upload'],
+    category: ActionCategory.MEDIA,
+    icon: ImageIcon,
+    action: (editor: LexicalEditor) => {
+      queueMicrotask(() => {
+        editor.dispatchCommand(TRY_INSERT_MEDIA_UPLOAD_COMMAND, 'all');
+      });
+    },
+    dependencies: [ImageNode, VideoNode],
+  },
+  {
+    id: 'video',
+    name: 'Video',
+    keywords: ['video', 'movie', 'film', 'upload'],
+    category: ActionCategory.MEDIA,
+    icon: VideoIcon,
+    action: (editor: LexicalEditor) => {
+      queueMicrotask(() => {
+        editor.dispatchCommand(TRY_INSERT_MEDIA_UPLOAD_COMMAND, 'all');
+      });
+    },
+    dependencies: [ImageNode, VideoNode],
+  },
   {
     id: 'link',
     name: 'Link',
@@ -160,6 +262,7 @@ export const ACTIONS: Action[] = [
         editor.dispatchCommand(TRY_INSERT_LINK_COMMAND, undefined);
       });
     },
+    dependencies: [LinkNode],
   },
   {
     id: 'latex',
@@ -172,6 +275,7 @@ export const ACTIONS: Action[] = [
         editor.dispatchCommand(TRY_INSERT_EQUATION_COMMAND, undefined);
       });
     },
+    dependencies: [EquationNode],
   },
   {
     id: 'table',
@@ -188,6 +292,7 @@ export const ACTIONS: Action[] = [
         });
       });
     },
+    dependencies: [TableNode],
   },
   {
     id: 'hr',
@@ -199,5 +304,6 @@ export const ACTIONS: Action[] = [
     action: (editor: LexicalEditor) => {
       editor.dispatchCommand(INSERT_HORIZONTAL_RULE_COMMAND, undefined);
     },
+    dependencies: [HorizontalRuleNode],
   },
 ];

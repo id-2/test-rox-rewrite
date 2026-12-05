@@ -198,39 +198,29 @@
         }
       }
     },
-    "/annotations/anchors/document/:document_id": {
-      "post": {
-        "tags": ["annotations::create_anchor"],
-        "summary": "Creates an unthreaded anchor for a document\nIf you need to create a threaded anchor, see the create comment handler",
-        "operationId": "create_anchor",
+    "/annotations/anchors/document/{document_id}": {
+      "get": {
+        "tags": ["annotations::get"],
+        "summary": "Gets a set of comment anchors for a document",
+        "operationId": "get_document_anchors",
         "parameters": [
           {
             "name": "document_id",
             "in": "path",
-            "description": "The document id",
+            "description": "Document ID",
             "required": true,
             "schema": {
               "type": "string"
             }
           }
         ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/CreateUnthreadedAnchorRequest"
-              }
-            }
-          },
-          "required": true
-        },
         "responses": {
           "200": {
             "description": "",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/CreateUnthreadedAnchorResponse"
+                  "$ref": "#/components/schemas/AnchorResponse"
                 }
               }
             }
@@ -266,31 +256,39 @@
             }
           }
         }
-      }
-    },
-    "/annotations/anchors/document/{document_id}": {
-      "get": {
-        "tags": ["annotations::get"],
-        "summary": "Gets a set of comment anchors for a document",
-        "operationId": "get_document_anchors",
+      },
+      "post": {
+        "tags": ["annotations::create_anchor"],
+        "summary": "Creates an unthreaded anchor for a document\nIf you need to create a threaded anchor, see the create comment handler",
+        "operationId": "create_anchor",
         "parameters": [
           {
             "name": "document_id",
             "in": "path",
-            "description": "Document ID",
+            "description": "The document id",
             "required": true,
             "schema": {
               "type": "string"
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateUnthreadedAnchorRequest"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "200": {
             "description": "",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/AnchorResponse"
+                  "$ref": "#/components/schemas/CreateUnthreadedAnchorResponse"
                 }
               }
             }
@@ -468,7 +466,65 @@
         }
       }
     },
-    "/annotations/comments/document/:document_id": {
+    "/annotations/comments/document/{document_id}": {
+      "get": {
+        "tags": ["annotations::get"],
+        "summary": "Gets a set of comment threads for a document",
+        "operationId": "get_document_comments",
+        "parameters": [
+          {
+            "name": "document_id",
+            "in": "path",
+            "description": "Document ID",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ThreadResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
       "post": {
         "tags": ["annotations::create_comment"],
         "summary": "Creates a single comment for a document\nOptionally creates a new thread/anchor if one does not exist",
@@ -538,17 +594,679 @@
         }
       }
     },
-    "/annotations/comments/document/{document_id}": {
+    "/call/record/preview": {
+      "post": {
+        "tags": ["call::inbound::axum_router"],
+        "summary": "Handler for `POST /call/record/preview`.",
+        "description": "Batch-fetches lightweight previews for a list of call ids. Mirrors the\n`POST /documents/preview` endpoint: no per-id access checks, duplicate\nids are deduplicated server-side, and missing ids come back as\n`CallRecordPreview::DoesNotExist` rather than producing an error.",
+        "operationId": "get_batch_call_record_preview",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GetBatchCallRecordPreviewRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GetBatchCallRecordPreviewResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "call_ids exceeds MAX_BATCH_CALL_IDS",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/call/record/{call_id}": {
       "get": {
-        "tags": ["annotations::get"],
-        "summary": "Gets a set of comment threads for a document",
-        "operationId": "get_document_comments",
+        "tags": ["call::inbound::axum_router"],
+        "summary": "Handler for `GET /call/record/{call_id}`.",
+        "description": "Returns the full [`CallRecord`] (metadata + participants + transcript)\nfor a call identified by its own id. Covers both active and archived calls.\nAccess is validated via channel membership (MemberParticipantRole).",
+        "operationId": "get_call_record",
         "parameters": [
           {
-            "name": "document_id",
+            "name": "call_id",
             "in": "path",
-            "description": "Document ID",
+            "description": "Call ID",
             "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CallRecord"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": ["call::inbound::axum_router"],
+        "summary": "Handler for `DELETE /call/record/{call_id}`.",
+        "description": "Deletes a call record (and its participants/transcripts via cascade).\nAccess is validated via channel membership (MemberParticipantRole).",
+        "operationId": "delete_call_record",
+        "parameters": [
+          {
+            "name": "call_id",
+            "in": "path",
+            "description": "Call ID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Call record deleted"
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": ["call::inbound::axum_router"],
+        "summary": "Handler for `PATCH /call/record/{call_id}`.",
+        "description": "Edits a call record — currently supports updating the record's share\npermissions. Access is validated via channel membership",
+        "operationId": "edit_call_record",
+        "parameters": [
+          {
+            "name": "call_id",
+            "in": "path",
+            "description": "Call ID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EditCallRecordRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Call record updated"
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/call/record/{call_id}/share-with-team/toggle": {
+      "post": {
+        "tags": ["call::inbound::axum_router"],
+        "summary": "Handler for `POST /call/record/{call_id}/share-with-team/toggle`.",
+        "description": "Toggles the `share_with_team` flag on the active call. Returns the new\nvalue as the JSON body.",
+        "operationId": "toggle_share_with_team",
+        "parameters": [
+          {
+            "name": "call_id",
+            "in": "path",
+            "description": "Call ID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "New value of share_with_team after toggle",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "boolean"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/call/record/{call_id}/transcript": {
+      "patch": {
+        "tags": ["call::inbound::axum_router"],
+        "summary": "Handler for `PATCH /call/record/{call_id}/transcript`.",
+        "description": "Applies per-diarized-speaker `custom_speaker` overrides to the call's\narchived transcript rows. Auth uses the same `EditAccessLevel` extractor\nas `edit_call_record_handler`.",
+        "operationId": "edit_call_transcript",
+        "parameters": [
+          {
+            "name": "call_id",
+            "in": "path",
+            "description": "Call ID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EditCallTranscriptRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Transcript updated"
+          },
+          "400": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/call/webhook": {
+      "post": {
+        "tags": ["call::inbound::axum_router"],
+        "summary": "Handler for `POST /call/webhook`.",
+        "description": "Receives webhook events from the RTC provider (e.g. LiveKit).\nThe `Authorization` header contains the webhook auth token\nand the body contains the raw event payload.",
+        "operationId": "call_webhook",
+        "responses": {
+          "200": {
+            "description": "Event processed"
+          },
+          "401": {
+            "description": "Invalid webhook signature"
+          },
+          "500": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/call/{channel_id}": {
+      "get": {
+        "tags": ["call::inbound::axum_router"],
+        "summary": "Handler for `GET /call/{channel_id}`.",
+        "description": "Gets or creates a call for the channel. If a call already exists, joins it;\notherwise creates a new one. Always returns a join token.",
+        "operationId": "get_or_create_call",
+        "parameters": [
+          {
+            "name": "channel_id",
+            "in": "path",
+            "description": "Channel ID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CallTokenResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": ["call::inbound::axum_router"],
+        "summary": "Handler for `DELETE /call/{channel_id}`.",
+        "operationId": "leave_or_end_call",
+        "parameters": [
+          {
+            "name": "channel_id",
+            "in": "path",
+            "description": "Channel ID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LeaveCallResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No active call",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/call/{channel_id}/active": {
+      "get": {
+        "tags": ["call::inbound::axum_router"],
+        "summary": "Handler for `GET /call/{channel_id}/active`.",
+        "description": "Returns 200 with call info if an active call exists, or 204 No Content if not.",
+        "operationId": "check_active_call",
+        "parameters": [
+          {
+            "name": "channel_id",
+            "in": "path",
+            "description": "Channel ID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CallActiveResponse"
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "No active call"
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/call/{channel_id}/transcript": {
+      "post": {
+        "tags": ["call::inbound::axum_router"],
+        "summary": "Handler for `POST /call/{channel_id}/transcript`.",
+        "description": "Receives transcript segments from the transcription agent.\nAuthenticated via the `x-macro-internal-call` shared secret.\nDuplicate segments (same `segment_id`) are ignored.",
+        "operationId": "ingest_transcript",
+        "parameters": [
+          {
+            "name": "channel_id",
+            "in": "path",
+            "description": "Channel ID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TranscriptSegmentRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Segment ingested"
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No active call",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/channels/{channel_id}/attachments": {
+      "get": {
+        "tags": ["channels::inbound::axum_router"],
+        "summary": "Handler for `GET /channels/{channel_id}/attachments`.",
+        "operationId": "get_channel_attachments",
+        "parameters": [
+          {
+            "name": "channel_id",
+            "in": "path",
+            "description": "Channel ID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Page size (1-500, default 50)",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "Base64 encoded cursor value",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "attachment_type",
+            "in": "query",
+            "description": "Filter by type: 'static' for images/videos, 'dss' for documents",
+            "required": false,
             "schema": {
               "type": "string"
             }
@@ -560,7 +1278,444 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ThreadResponse"
+                  "$ref": "#/components/schemas/ApiChannelAttachmentsPage"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/channels/{channel_id}/messages": {
+      "get": {
+        "tags": ["channels::inbound::axum_router"],
+        "summary": "Handler for `GET /channels/{channel_id}/messages`.",
+        "operationId": "get_channel_messages",
+        "parameters": [
+          {
+            "name": "channel_id",
+            "in": "path",
+            "description": "Channel ID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Page size (1-100, default 50)",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "Base64 encoded cursor value for older messages",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "previous_cursor",
+            "in": "query",
+            "description": "Base64 encoded cursor value for newer messages",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "load_around_message_id",
+            "in": "query",
+            "description": "Return a centered window around this message ID",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiChannelMessagesPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": ["channels::inbound::axum_router"],
+        "summary": "Handler for `POST /channels/{channel_id}/messages`.",
+        "operationId": "post_channel_messages",
+        "parameters": [
+          {
+            "name": "channel_id",
+            "in": "path",
+            "description": "Channel ID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Page size (1-100, default 50)",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "Base64 encoded cursor value for older messages",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "previous_cursor",
+            "in": "query",
+            "description": "Base64 encoded cursor value for newer messages",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "load_around_message_id",
+            "in": "query",
+            "description": "Return a centered window around this message ID",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChannelMessageFilters"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiChannelMessagesPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/channels/{channel_id}/messages/{message_id}/replies": {
+      "get": {
+        "tags": ["channels::inbound::axum_router"],
+        "summary": "Handler for `GET /channels/{channel_id}/messages/{message_id}/replies`.",
+        "operationId": "get_thread_replies",
+        "parameters": [
+          {
+            "name": "channel_id",
+            "in": "path",
+            "description": "Channel ID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "message_id",
+            "in": "path",
+            "description": "Message ID (thread parent or reply id)",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ApiThreadReply"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/channels/{channel_id}/messages/{message_id}/resolve": {
+      "get": {
+        "tags": ["channels::inbound::axum_router"],
+        "summary": "Handler for `GET /channels/{channel_id}/messages/{message_id}/resolve`.",
+        "operationId": "resolve_channel_message",
+        "parameters": [
+          {
+            "name": "channel_id",
+            "in": "path",
+            "description": "Channel ID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "message_id",
+            "in": "path",
+            "description": "Message ID to resolve",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResolvedChannelMessage"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/channels/{channel_id}/participants": {
+      "get": {
+        "tags": ["channels::inbound::axum_router"],
+        "summary": "Handler for `GET /channels/{channel_id}/participants`.",
+        "operationId": "get_channel_participants",
+        "parameters": [
+          {
+            "name": "channel_id",
+            "in": "path",
+            "description": "Channel ID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ApiChannelParticipant"
+                  }
                 }
               }
             }
@@ -679,8 +1834,9 @@
       },
       "post": {
         "tags": ["document"],
-        "summary": "Handles creating a document",
-        "operationId": "create_document_handler",
+        "summary": "Handler for `POST /documents`.",
+        "description": "Creates a new document, generates an S3 presigned upload URL, and returns\nthe document metadata with the URL for the client to upload to.",
+        "operationId": "create_document",
         "requestBody": {
           "content": {
             "application/json": {
@@ -740,7 +1896,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/GenericErrorResponse"
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
@@ -750,17 +1906,17 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/GenericErrorResponse"
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
           },
-          "403": {
+          "409": {
             "description": "",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/GenericErrorResponse"
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
@@ -770,7 +1926,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/GenericErrorResponse"
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
@@ -782,7 +1938,7 @@
       "post": {
         "tags": ["document"],
         "summary": "Creates a task document with properties in a single call.",
-        "description": "This endpoint creates task metadata and sets properties atomically.\nTask content should be set separately via the sync service.\n\nNOTE: Ideally content initialization would happen here on the backend, but that requires\nadding Loro/Lexical support to initialize sync service documents server-side. Deferring\nfor now — client must call `syncServiceClient.initializeFromSnapshot()` after this returns.",
+        "description": "This endpoint creates task metadata and sets properties atomically.\nTask content should be set separately via the sync service.",
         "operationId": "create_task_handler",
         "requestBody": {
           "content": {
@@ -801,12 +1957,12 @@
               "application/json": {
                 "schema": {
                   "type": "object",
-                  "description": "Response for create_task",
+                  "description": "Response for creating a task.",
                   "required": ["documentId"],
                   "properties": {
                     "documentId": {
                       "type": "string",
-                      "description": "The document id of the created task"
+                      "description": "The document ID of the created task."
                     }
                   }
                 }
@@ -824,16 +1980,6 @@
             }
           },
           "401": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "403": {
             "description": "",
             "content": {
               "application/json": {
@@ -1204,7 +2350,8 @@
     "/documents/{document_id}": {
       "get": {
         "tags": ["document"],
-        "summary": "Gets a particular document by its id",
+        "summary": "Handler for `GET /documents/{document_id}`.",
+        "description": "Returns document metadata, user access level, and view location.",
         "operationId": "get_document",
         "parameters": [
           {
@@ -1233,7 +2380,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/GenericErrorResponse"
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
@@ -1243,7 +2390,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/GenericErrorResponse"
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
@@ -1253,7 +2400,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/GenericErrorResponse"
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
@@ -1340,8 +2487,9 @@
       },
       "delete": {
         "tags": ["document"],
-        "summary": "Deletes a specific document.\nThe document will be soft deleted and appear in the user's trash for 30 days.",
-        "operationId": "delete_document_handler",
+        "summary": "Handler for `DELETE /documents/{document_id}`.",
+        "description": "Soft-deletes a document (only owners can delete).",
+        "operationId": "delete_document",
         "parameters": [
           {
             "name": "document_id",
@@ -1359,7 +2507,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/SuccessResponse"
+                  "$ref": "#/components/schemas/GenericSuccessResponse"
                 }
               }
             }
@@ -1369,7 +2517,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/GenericErrorResponse"
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
@@ -1379,7 +2527,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/GenericErrorResponse"
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
@@ -1389,7 +2537,86 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/GenericErrorResponse"
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": ["document"],
+        "summary": "Handler for `PATCH /documents/{document_id}`.",
+        "description": "Edits document metadata such as name or project, and modifies\nthe document's share permissions. Requires edit access to the document,\nand edit access to the target project if moving the document.",
+        "operationId": "edit_document",
+        "parameters": [
+          {
+            "name": "document_id",
+            "in": "path",
+            "description": "Document ID",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EditDocumentServiceArgs"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EditDocumentResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
@@ -1400,8 +2627,9 @@
     "/documents/{document_id}/copy": {
       "post": {
         "tags": ["document"],
-        "summary": "Handles copying a given document. This is the similar to\ncreate_document_handler where you provide the branched_from_id,\nbranched_from_version_id and document_family_id in the request body. Except\nthis will not require you to re-upload the document when it's made saving\ntime and resources.",
-        "operationId": "copy_document_handler",
+        "summary": "Handler for `POST /documents/{document_id}/copy`.",
+        "description": "Copies an existing document, creating a new document with the same content.\nDoes not require re-uploading the document file.",
+        "operationId": "copy_document",
         "parameters": [
           {
             "name": "document_id",
@@ -1439,7 +2667,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/GetDocumentResponse"
+                  "$ref": "#/components/schemas/CopyDocumentResponse"
                 }
               }
             }
@@ -1449,7 +2677,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/GenericErrorResponse"
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
@@ -1459,17 +2687,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/GenericErrorResponse"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/GenericErrorResponse"
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
@@ -1479,7 +2697,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/GenericErrorResponse"
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
@@ -1489,7 +2707,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/GenericErrorResponse"
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
@@ -1649,6 +2867,89 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/GenericErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/documents/{document_id}/location_v3": {
+      "get": {
+        "tags": ["document"],
+        "summary": "Handler for `GET /documents/{document_id}/location_v3`.",
+        "description": "Returns a presigned URL or sync service content for accessing the document.",
+        "operationId": "get_document_location_v3",
+        "parameters": [
+          {
+            "name": "document_id",
+            "in": "path",
+            "description": "Document ID",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "document_version_id",
+            "in": "query",
+            "description": "A specific document version id to get the location for.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "get_converted_docx_url",
+            "in": "query",
+            "description": "If true, this will return the converted docx url.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
@@ -1905,6 +3206,67 @@
         }
       }
     },
+    "/documents/{document_id}/short_id": {
+      "get": {
+        "tags": ["document"],
+        "summary": "Handler for `GET /documents/{document_id}/short_id`.",
+        "description": "Returns the short UUID for a document.",
+        "operationId": "get_document_short_id",
+        "parameters": [
+          {
+            "name": "document_id",
+            "in": "path",
+            "description": "Document ID",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/documents/{document_id}/simple_save": {
       "put": {
         "tags": ["document"],
@@ -2091,6 +3453,66 @@
                 }
               }
             }
+          }
+        }
+      }
+    },
+    "/entity/{entity_type}/{entity_id}/permissions": {
+      "get": {
+        "tags": ["entity::get_entity_permission"],
+        "summary": "Get the current user's permission for a given entity.",
+        "operationId": "get_entity_permission",
+        "parameters": [
+          {
+            "name": "entity_type",
+            "in": "path",
+            "description": "Entity type (document, chat, project, thread, email_thread, channel)",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "entity_id",
+            "in": "path",
+            "description": "Entity ID",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EntityPermissionResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request"
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "404": {
+            "description": "Entity not found"
+          }
+        }
+      }
+    },
+    "/github/install-sync": {
+      "get": {
+        "tags": ["github::inbound::github_sync_router"],
+        "summary": "Redirects the user to the github sync app installation page.",
+        "operationId": "install_sync",
+        "responses": {
+          "307": {
+            "description": "Redirects to the github sync app installation page"
           }
         }
       }
@@ -2502,6 +3924,56 @@
         }
       }
     },
+    "/items/soup/ast": {
+      "post": {
+        "tags": ["soup::inbound::axum_router"],
+        "summary": "Gets the items the user has access to using AST filters",
+        "operationId": "post_items_soup_ast",
+        "parameters": [
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "Base64 encoded cursor value.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PostSoupAstRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SoupPage"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/pins": {
       "get": {
         "tags": ["pins::get_pins"],
@@ -2601,7 +4073,7 @@
         }
       }
     },
-    "/pins/:pinned_item_id": {
+    "/pins/{pinned_item_id}": {
       "post": {
         "tags": ["pins::add_pin"],
         "summary": "Pins the item for the user",
@@ -3665,46 +5137,6 @@
             }
           }
         }
-      },
-      "delete": {
-        "tags": ["saved_views"],
-        "operationId": "delete_view_handler",
-        "parameters": [
-          {
-            "name": "saved_view_id",
-            "in": "path",
-            "description": "The id of the saved view to delete",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": ""
-          },
-          "401": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "500": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          }
-        }
       }
     },
     "/saved_views/exclude_default": {
@@ -3749,6 +5181,46 @@
       }
     },
     "/saved_views/{saved_view_id}": {
+      "delete": {
+        "tags": ["saved_views"],
+        "operationId": "delete_view_handler",
+        "parameters": [
+          {
+            "name": "saved_view_id",
+            "in": "path",
+            "description": "The id of the saved view to delete",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
       "patch": {
         "tags": ["saved_views"],
         "operationId": "patch_view_handler",
@@ -3793,6 +5265,100 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/sync_service/wakeup": {
+      "post": {
+        "tags": ["sync_service"],
+        "operationId": "bulk_wakeup_sync_service_documents",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BulkWakeupRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "Wakeups accepted for fire-and-forget dispatch",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BulkWakeupResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed request or missing internal auth header"
+          },
+          "401": {
+            "description": "Invalid internal auth header"
+          }
+        }
+      }
+    },
+    "/threads/{thread_id}": {
+      "patch": {
+        "tags": ["threads"],
+        "summary": "Edits the share permissions of a thread.",
+        "operationId": "edit_thread_v2",
+        "parameters": [
+          {
+            "name": "thread_id",
+            "in": "path",
+            "description": "thread ID",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PatchThreadRequestV2"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GenericErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GenericErrorResponse"
                 }
               }
             }
@@ -3971,76 +5537,6 @@
         }
       }
     },
-    "/v2/documents/{document_id}": {
-      "patch": {
-        "tags": ["document"],
-        "summary": "Edit document v2\nEdits traits of a document such as owner, or name as well as modify the documents share\npermissions.",
-        "operationId": "edit_document_v2",
-        "parameters": [
-          {
-            "name": "document_id",
-            "in": "path",
-            "description": "Document ID",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/EditDocumentRequestV2"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SuccessResponse"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/GenericErrorResponse"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/GenericErrorResponse"
-                }
-              }
-            }
-          },
-          "500": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/GenericErrorResponse"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/v2/documents/{document_id}/permissions": {
       "get": {
         "tags": ["document"],
@@ -4112,66 +5608,6 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/PatchProjectRequestV2"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SuccessResponse"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/GenericErrorResponse"
-                }
-              }
-            }
-          },
-          "500": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/GenericErrorResponse"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v2/threads/{thread_id}": {
-      "patch": {
-        "tags": ["threads"],
-        "summary": "Edits the share permissions of a thread.",
-        "operationId": "edit_thread_v2",
-        "parameters": [
-          {
-            "name": "thread_id",
-            "in": "path",
-            "description": "thread ID",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/PatchThreadRequestV2"
               }
             }
           },
@@ -4471,17 +5907,385 @@
           }
         ]
       },
-      "BasicDocument": {
+      "ApiChannelAttachment": {
         "type": "object",
+        "description": "A channel-level attachment.",
         "required": [
           "id",
-          "documentVersionId",
-          "owner",
-          "name",
-          "createdAt",
-          "updatedAt",
-          "deletedAt"
+          "channel_id",
+          "message_id",
+          "sender_id",
+          "entity_type",
+          "entity_id",
+          "created_at"
         ],
+        "properties": {
+          "channel_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Channel id."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the attachment was created."
+          },
+          "entity_id": {
+            "type": "string",
+            "description": "Entity id."
+          },
+          "entity_type": {
+            "type": "string",
+            "description": "Type of entity."
+          },
+          "height": {
+            "type": ["integer", "null"],
+            "format": "int32",
+            "description": "Height (for images)."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Attachment id."
+          },
+          "message_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Message id this attachment belongs to."
+          },
+          "sender_id": {
+            "type": "string",
+            "description": "The user who sent the message containing this attachment."
+          },
+          "width": {
+            "type": ["integer", "null"],
+            "format": "int32",
+            "description": "Width (for images)."
+          }
+        }
+      },
+      "ApiChannelAttachmentsPage": {
+        "type": "object",
+        "description": "Paginated response of channel attachments.",
+        "required": ["items"],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ApiChannelAttachment"
+            },
+            "description": "Attachments on this page."
+          },
+          "next_cursor": {
+            "type": ["string", "null"],
+            "description": "Cursor for the next page, null if no more pages."
+          }
+        }
+      },
+      "ApiChannelMessage": {
+        "type": "object",
+        "description": "A top-level channel message with thread info.",
+        "required": [
+          "id",
+          "channel_id",
+          "sender_id",
+          "content",
+          "created_at",
+          "updated_at",
+          "thread",
+          "reactions",
+          "attachments"
+        ],
+        "properties": {
+          "attachments": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ApiMessageAttachment"
+            },
+            "description": "Attachments on this message."
+          },
+          "channel_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Channel id."
+          },
+          "content": {
+            "type": "string",
+            "description": "Message content."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the message was created."
+          },
+          "deleted_at": {
+            "type": ["string", "null"],
+            "format": "date-time",
+            "description": "When the message was soft-deleted."
+          },
+          "edited_at": {
+            "type": ["string", "null"],
+            "format": "date-time",
+            "description": "When the message was edited."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Message id."
+          },
+          "reactions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ApiCountedReaction"
+            },
+            "description": "Reactions on this message."
+          },
+          "sender_id": {
+            "type": "string",
+            "description": "Sender user id."
+          },
+          "thread": {
+            "$ref": "#/components/schemas/ApiThreadInfo",
+            "description": "Thread metadata and preview."
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the message was last updated."
+          }
+        }
+      },
+      "ApiChannelMessageKind": {
+        "type": "string",
+        "description": "Position of a message in the channel/thread model.",
+        "enum": ["topLevelMessage", "threadReply"]
+      },
+      "ApiChannelMessagesPage": {
+        "type": "object",
+        "description": "Paginated response of channel messages.",
+        "required": ["items"],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ApiChannelMessage"
+            },
+            "description": "Messages on this page."
+          },
+          "next_cursor": {
+            "type": ["string", "null"],
+            "description": "Cursor for the next page, null if no more pages."
+          },
+          "previous_cursor": {
+            "type": ["string", "null"],
+            "description": "Cursor for the previous page, null if no newer page exists."
+          }
+        }
+      },
+      "ApiChannelParticipant": {
+        "type": "object",
+        "description": "A channel participant.",
+        "required": ["channel_id", "user_id", "role", "joined_at"],
+        "properties": {
+          "channel_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Channel id."
+          },
+          "joined_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the user joined."
+          },
+          "role": {
+            "$ref": "#/components/schemas/ApiParticipantRole",
+            "description": "Role in the channel."
+          },
+          "user_id": {
+            "type": "string",
+            "description": "User id."
+          }
+        }
+      },
+      "ApiCountedReaction": {
+        "type": "object",
+        "description": "A reaction with emoji and user list.",
+        "required": ["emoji", "users"],
+        "properties": {
+          "emoji": {
+            "type": "string",
+            "description": "The emoji string."
+          },
+          "users": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "User ids who added this reaction."
+          }
+        }
+      },
+      "ApiMessageAttachment": {
+        "type": "object",
+        "description": "An attachment on a message.",
+        "required": ["id", "entity_type", "entity_id", "created_at"],
+        "properties": {
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the attachment was created."
+          },
+          "entity_id": {
+            "type": "string",
+            "description": "Entity id."
+          },
+          "entity_type": {
+            "type": "string",
+            "description": "Type of entity."
+          },
+          "height": {
+            "type": ["integer", "null"],
+            "format": "int32",
+            "description": "Height (for images)."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Attachment id."
+          },
+          "width": {
+            "type": ["integer", "null"],
+            "format": "int32",
+            "description": "Width (for images)."
+          }
+        }
+      },
+      "ApiParticipantRole": {
+        "type": "string",
+        "description": "Participant role in a channel.",
+        "enum": ["owner", "admin", "member"]
+      },
+      "ApiResolvedChannelMessage": {
+        "type": "object",
+        "description": "Resolution metadata for any channel message id.",
+        "required": [
+          "message_id",
+          "channel_id",
+          "kind",
+          "thread_id",
+          "created_at"
+        ],
+        "properties": {
+          "channel_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Channel this message belongs to."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the requested message was created."
+          },
+          "kind": {
+            "$ref": "#/components/schemas/ApiChannelMessageKind",
+            "description": "Whether the message is top-level or a thread reply."
+          },
+          "message_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The requested message id."
+          },
+          "thread_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The top-level parent/thread id. Equals message_id for top-level messages."
+          }
+        }
+      },
+      "ApiThreadInfo": {
+        "type": "object",
+        "description": "Thread metadata and preview replies.",
+        "required": ["reply_count", "preview"],
+        "properties": {
+          "latest_reply_at": {
+            "type": ["string", "null"],
+            "format": "date-time",
+            "description": "Timestamp of the latest reply."
+          },
+          "preview": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ApiThreadReply"
+            },
+            "description": "Last N replies for thread preview."
+          },
+          "reply_count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Total reply count."
+          }
+        }
+      },
+      "ApiThreadReply": {
+        "type": "object",
+        "description": "A thread reply shown in preview.",
+        "required": [
+          "id",
+          "sender_id",
+          "content",
+          "created_at",
+          "updated_at",
+          "reactions",
+          "attachments"
+        ],
+        "properties": {
+          "attachments": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ApiMessageAttachment"
+            },
+            "description": "Attachments on this reply."
+          },
+          "content": {
+            "type": "string",
+            "description": "Reply content."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the reply was created."
+          },
+          "edited_at": {
+            "type": ["string", "null"],
+            "format": "date-time",
+            "description": "When the reply was edited."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Reply id."
+          },
+          "reactions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ApiCountedReaction"
+            },
+            "description": "Reactions on this reply."
+          },
+          "sender_id": {
+            "type": "string",
+            "description": "Sender user id."
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the reply was last updated."
+          }
+        }
+      },
+      "BasicDocument": {
+        "type": "object",
+        "required": ["id", "documentVersionId", "owner", "name"],
         "properties": {
           "branchedFromId": {
             "type": ["string", "null"],
@@ -4493,13 +6297,13 @@
             "description": "The id of the version this document branched from\nThis could be either DocumentInstance or DocumentBom id depending on\nthe file type"
           },
           "createdAt": {
-            "type": "integer",
-            "format": "int64",
+            "type": ["string", "null"],
+            "format": "date-time",
             "description": "The time the document was created"
           },
           "deletedAt": {
-            "type": ["integer", "null"],
-            "format": "int64",
+            "type": ["string", "null"],
+            "format": "date-time",
             "description": "The time the document was deleted"
           },
           "documentFamilyId": {
@@ -4548,8 +6352,8 @@
             ]
           },
           "updatedAt": {
-            "type": "integer",
-            "format": "int64",
+            "type": ["string", "null"],
+            "format": "date-time",
             "description": "The time the document instance / document BOM was updated"
           }
         }
@@ -4592,6 +6396,350 @@
           }
         }
       },
+      "BulkWakeupRequest": {
+        "type": "object",
+        "required": ["document_ids"],
+        "properties": {
+          "document_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "BulkWakeupResponse": {
+        "type": "object",
+        "required": ["dispatched"],
+        "properties": {
+          "dispatched": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "CallActiveResponse": {
+        "type": "object",
+        "description": "Response indicating whether an active call exists for a channel.",
+        "required": ["callId", "channelId", "createdBy", "createdAt"],
+        "properties": {
+          "callId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The call identifier."
+          },
+          "channelId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The channel this call belongs to."
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the call was created."
+          },
+          "createdBy": {
+            "type": "string",
+            "description": "User who created the call."
+          }
+        }
+      },
+      "CallFilters": {
+        "type": "object",
+        "description": "Filters for call records.",
+        "properties": {
+          "attended": {
+            "type": ["boolean", "null"],
+            "description": "Filter by whether the requesting user attended the call.\n`None` = no filter, `Some(true)` = only calls the user joined,\n`Some(false)` = only calls the user did not join."
+          },
+          "call_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Call record IDs to filter by. Empty to include all calls."
+          },
+          "channel_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Channel IDs to filter calls by. Empty to include all calls."
+          },
+          "speaker_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Speaker macro user ids. Empty to include all."
+          }
+        }
+      },
+      "CallRecord": {
+        "type": "object",
+        "description": "Full record of a call, unifying rows from `calls` (active) and\n`call_records` (archived) into a single response shape.",
+        "required": [
+          "callId",
+          "channelId",
+          "roomName",
+          "createdBy",
+          "startedAt",
+          "isActive",
+          "participants",
+          "transcript"
+        ],
+        "properties": {
+          "callId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The call identifier."
+          },
+          "channelId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The channel this call belongs to."
+          },
+          "channelName": {
+            "type": ["string", "null"],
+            "description": "Resolved display name for the channel."
+          },
+          "createdBy": {
+            "type": "string",
+            "description": "User who created the call."
+          },
+          "customName": {
+            "type": ["string", "null"],
+            "description": "User-supplied or AI-generated display name for the call. Only set on\narchived `call_records`; active calls always return `None`."
+          },
+          "durationMs": {
+            "type": ["integer", "null"],
+            "format": "int64",
+            "description": "Call duration in milliseconds (None if still active)."
+          },
+          "egressId": {
+            "type": ["string", "null"],
+            "description": "Recording egress ID, if any."
+          },
+          "endedAt": {
+            "type": ["string", "null"],
+            "format": "date-time",
+            "description": "When the call ended (None if still active)."
+          },
+          "isActive": {
+            "type": "boolean",
+            "description": "Whether the call is currently active (from `calls` table)."
+          },
+          "participants": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CallRecordParticipant"
+            },
+            "description": "Participants (both active and historic)."
+          },
+          "recordingStartedAt": {
+            "type": ["string", "null"],
+            "format": "date-time",
+            "description": "When the egress recording actually began. `None` until the\n`egress_started` webhook arrives (typically a few seconds after\n`started_at`). Frontend should anchor transcript-to-audio sync to\nthis value when present, falling back to `started_at` otherwise."
+          },
+          "recordingUrl": {
+            "type": ["string", "null"],
+            "description": "Presigned URL for the call recording, if available."
+          },
+          "roomName": {
+            "type": "string",
+            "description": "The RTC room name."
+          },
+          "startedAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the call started (created_at for active, started_at for archived)."
+          },
+          "summary": {
+            "type": ["string", "null"],
+            "description": "AI-generated summary of the call. Only set on archived `call_records`\nonce summarization has run; active calls always return `None`."
+          },
+          "transcript": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CallRecordTranscriptSegment"
+            },
+            "description": "Transcript segments ordered by `sequence_num`."
+          }
+        }
+      },
+      "CallRecordParticipant": {
+        "type": "object",
+        "description": "A participant as returned in a [`CallRecord`] (historic — includes `left_at`).",
+        "required": ["userId", "joinedAt"],
+        "properties": {
+          "joinedAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the user joined the call."
+          },
+          "leftAt": {
+            "type": ["string", "null"],
+            "format": "date-time",
+            "description": "When the user left (None if still in an active call)."
+          },
+          "userId": {
+            "type": "string",
+            "description": "The user id."
+          }
+        }
+      },
+      "CallRecordPreview": {
+        "oneOf": [
+          {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/CallRecordPreviewData",
+                "description": "The call exists (in either the active or archived table)."
+              },
+              {
+                "type": "object",
+                "required": ["type"],
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "enum": ["exists"]
+                  }
+                }
+              }
+            ],
+            "description": "The call exists (in either the active or archived table)."
+          },
+          {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/WithCallId",
+                "description": "No call with this id exists in either the active or archived tables."
+              },
+              {
+                "type": "object",
+                "required": ["type"],
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "enum": ["does_not_exist"]
+                  }
+                }
+              }
+            ],
+            "description": "No call with this id exists in either the active or archived tables."
+          }
+        ],
+        "description": "Lightweight preview of a call record, returned by the batch preview endpoint.\n\nEach requested id resolves to one of two outcomes: the call exists\n(`Exists`) or it does not (`DoesNotExist`). The endpoint does not perform\naccess checks, so there is no separate \"not authorized\" variant."
+      },
+      "CallRecordPreviewData": {
+        "type": "object",
+        "description": "Preview payload returned for each found call id.",
+        "required": ["callId", "channelId", "startedAt"],
+        "properties": {
+          "callId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The call identifier."
+          },
+          "channelId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The channel this call belongs to."
+          },
+          "channelName": {
+            "type": ["string", "null"],
+            "description": "Resolved display name for the channel."
+          },
+          "endedAt": {
+            "type": ["string", "null"],
+            "format": "date-time",
+            "description": "When the call ended (None if still active)."
+          },
+          "startedAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the call started (created_at for active, started_at for archived)."
+          }
+        }
+      },
+      "CallRecordTranscriptSegment": {
+        "type": "object",
+        "description": "A transcript segment as returned in a [`CallRecord`].",
+        "required": [
+          "transcriptId",
+          "speakerId",
+          "content",
+          "startedAt",
+          "sequenceNum"
+        ],
+        "properties": {
+          "content": {
+            "type": "string",
+            "description": "The transcribed text content."
+          },
+          "diarizedSpeakerId": {
+            "type": ["string", "null"],
+            "description": "Stable per-speaker identifier produced by the STT provider's diarization\npass. Unique across tracks in the call. `None` when the provider didn't\nreturn a speaker label."
+          },
+          "endedAt": {
+            "type": ["string", "null"],
+            "format": "date-time",
+            "description": "When the speaker stopped (if known)."
+          },
+          "segmentId": {
+            "type": ["string", "null"],
+            "description": "LiveKit segment ID (nullable for archived records)."
+          },
+          "sequenceNum": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Ordering within the call."
+          },
+          "speakerId": {
+            "type": "string",
+            "description": "The speaker's user ID."
+          },
+          "startedAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the speaker started this segment."
+          },
+          "transcriptId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Stable DB-row id for the segment."
+          }
+        }
+      },
+      "CallTokenResponse": {
+        "type": "object",
+        "description": "Response returned when creating or joining a call.",
+        "required": ["callId", "channelId", "token", "roomName", "serverUrl"],
+        "properties": {
+          "callId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The call identifier."
+          },
+          "channelId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The channel this call is associated with."
+          },
+          "roomName": {
+            "type": "string",
+            "description": "The RTC room name."
+          },
+          "serverUrl": {
+            "type": "string",
+            "description": "The RTC server URL for the frontend SDK to connect to."
+          },
+          "token": {
+            "type": "string",
+            "description": "The RTC token for connecting to the room."
+          }
+        }
+      },
       "Channel": {
         "type": "object",
         "required": [
@@ -4624,6 +6772,10 @@
           "owner_id": {
             "type": "string"
           },
+          "team_id": {
+            "type": ["string", "null"],
+            "format": "uuid"
+          },
           "updated_at": {
             "type": "string",
             "format": "date-time"
@@ -4641,12 +6793,27 @@
             },
             "description": "Channel IDs to search within. Examples: ['general']. Empty to search all accessible channels."
           },
+          "channel_types": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Channel types to filter by. Examples: ['public'], ['direct_message', 'private']. Empty to search all channel types."
+          },
+          "importance": {
+            "type": ["boolean", "null"],
+            "description": "Filter by channel importance. None to ignore, true to pass through (no clause), false to short-circuit and return nothing."
+          },
           "mentions": {
             "type": "array",
             "items": {
               "type": "string"
             },
             "description": "Channel user mentions to search for. Examples: ['@username']. Empty if not filtering by mentions."
+          },
+          "notification_filters": {
+            "$ref": "#/components/schemas/NotificationFilters",
+            "description": "Filter by channel notification state."
           },
           "org_id": {
             "type": ["integer", "null"],
@@ -4659,6 +6826,10 @@
               "type": "string"
             },
             "description": "Sender IDs to search within. Examples: ['user1']. Empty to search all accessible senders."
+          },
+          "team_id": {
+            "type": ["string", "null"],
+            "description": "Channel team ID to search within. Empty to ignore team filtering."
           },
           "thread_ids": {
             "type": "array",
@@ -4715,6 +6886,44 @@
           }
         }
       },
+      "ChannelMessageFilters": {
+        "type": "object",
+        "description": "Filters for channel message queries.",
+        "properties": {
+          "activity_after": {
+            "type": ["string", "null"],
+            "format": "date-time",
+            "description": "When set, only return top-level messages with channel activity at or after\nthis timestamp. Activity means either the message itself was created after\nthis time, or a thread reply was created after this time.\n\nAccepts the legacy JSON field `last_activity` for backwards compatibility."
+          },
+          "activity_before": {
+            "type": ["string", "null"],
+            "format": "date-time",
+            "description": "When set, only return top-level messages with channel activity before this\ntimestamp. Activity means either the parent message or at least one thread\nreply falls in the requested activity window."
+          },
+          "created_after": {
+            "type": ["string", "null"],
+            "format": "date-time",
+            "description": "When set, only return top-level messages created at or after this timestamp."
+          },
+          "created_before": {
+            "type": ["string", "null"],
+            "format": "date-time",
+            "description": "When set, only return top-level messages created before this timestamp."
+          },
+          "message_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "When non-empty, only return messages with these IDs."
+          },
+          "notification_filters": {
+            "$ref": "#/components/schemas/NotificationFilters",
+            "description": "When set, only return top-level messages where the message itself or\nany active thread reply has a notification for the requesting user that\nmatches these notification state constraints."
+          }
+        }
+      },
       "ChannelParticipant": {
         "type": "object",
         "required": ["channel_id", "user_id", "role", "joined_at"],
@@ -4756,7 +6965,7 @@
       },
       "ChannelType": {
         "type": "string",
-        "enum": ["public", "organization", "private", "direct_message"]
+        "enum": ["public", "organization", "private", "direct_message", "team"]
       },
       "ChannelWithParticipants": {
         "type": "object",
@@ -4775,24 +6984,16 @@
       },
       "Chat": {
         "type": "object",
-        "required": [
-          "id",
-          "name",
-          "userId",
-          "createdAt",
-          "updatedAt",
-          "isPersistent",
-          "deletedAt"
-        ],
+        "required": ["id", "name", "userId", "isPersistent"],
         "properties": {
           "createdAt": {
-            "type": "integer",
-            "format": "int64",
+            "type": ["string", "null"],
+            "format": "date-time",
             "description": "The time the chat was created"
           },
           "deletedAt": {
-            "type": ["integer", "null"],
-            "format": "int64",
+            "type": ["string", "null"],
+            "format": "date-time",
             "description": "The time the chat was deleted"
           },
           "id": {
@@ -4819,8 +7020,8 @@
             "format": "int64"
           },
           "updatedAt": {
-            "type": "integer",
-            "format": "int64",
+            "type": ["string", "null"],
+            "format": "date-time",
             "description": "The time the chat was last updated"
           },
           "userId": {
@@ -4839,6 +7040,14 @@
               "type": "string"
             },
             "description": "Chat ids to search over. Examples: ['chat1'], ['chat1', 'chat2']. When provided, chat search will only match results on these chats. Empty to search all accessible chats."
+          },
+          "importance": {
+            "type": ["boolean", "null"],
+            "description": "Filter by chat importance. None to ignore, true to pass through (no clause), false to short-circuit and return nothing."
+          },
+          "notification_filters": {
+            "$ref": "#/components/schemas/NotificationFilters",
+            "description": "Filter by chat notification state."
           },
           "owners": {
             "type": "array",
@@ -4869,27 +7078,19 @@
       },
       "Comment": {
         "type": "object",
-        "required": [
-          "commentId",
-          "threadId",
-          "owner",
-          "text",
-          "createdAt",
-          "updatedAt",
-          "deletedAt"
-        ],
+        "required": ["commentId", "threadId", "owner", "text"],
         "properties": {
           "commentId": {
             "type": "integer",
             "format": "int64"
           },
           "createdAt": {
-            "type": "integer",
-            "format": "int64"
+            "type": ["string", "null"],
+            "format": "date-time"
           },
           "deletedAt": {
-            "type": ["integer", "null"],
-            "format": "int64"
+            "type": ["string", "null"],
+            "format": "date-time"
           },
           "metadata": {},
           "order": {
@@ -4910,8 +7111,8 @@
             "format": "int64"
           },
           "updatedAt": {
-            "type": "integer",
-            "format": "int64"
+            "type": ["string", "null"],
+            "format": "date-time"
           }
         }
       },
@@ -4932,21 +7133,23 @@
       },
       "CopyDocumentQueryParams": {
         "type": "object",
+        "description": "Query parameters for the copy document endpoint.",
         "properties": {
           "version_id": {
             "type": ["integer", "null"],
             "format": "int64",
-            "description": "The version id of the document to copy. Defaults to copying the latest version of the document."
+            "description": "The DB version id of the document to copy. Defaults to latest."
           }
         }
       },
       "CopyDocumentRequest": {
         "type": "object",
+        "description": "Request body for copying a document.",
         "required": ["documentName"],
         "properties": {
           "documentName": {
             "type": "string",
-            "description": "The name of the document without extension."
+            "description": "The name of the new document (without extension)."
           },
           "versionId": {
             "oneOf": [
@@ -4954,9 +7157,25 @@
                 "type": "null"
               },
               {
-                "$ref": "#/components/schemas/SyncServiceVersionID"
+                "$ref": "#/components/schemas/SyncServiceVersionID",
+                "description": "Optional sync service version ID for MD documents."
               }
             ]
+          }
+        }
+      },
+      "CopyDocumentResponse": {
+        "type": "object",
+        "description": "Response wrapper for the copy document endpoint.",
+        "required": ["error", "data"],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/DocumentResponse",
+            "description": "The copied document data."
+          },
+          "error": {
+            "type": "boolean",
+            "description": "Indicates if an error occurred."
           }
         }
       },
@@ -5108,6 +7327,7 @@
           },
           "id": {
             "type": ["string", "null"],
+            "format": "uuid",
             "description": "The id of the document in the database"
           },
           "isTask": {
@@ -5123,11 +7343,16 @@
             "description": "The content type of the document (currently only used for logging matches against file type)."
           },
           "projectId": {
-            "type": ["string", "null"]
+            "type": ["string", "null"],
+            "format": "uuid"
           },
           "sha": {
             "type": "string",
             "description": "The sha of the document."
+          },
+          "skipHistory": {
+            "type": "boolean",
+            "description": "Whether to add a viewed_at record for this document upon creation."
           }
         }
       },
@@ -5171,6 +7396,7 @@
           },
           "projectParentId": {
             "type": ["string", "null"],
+            "format": "uuid",
             "description": "The project that the new project will belong to."
           }
         }
@@ -5191,34 +7417,39 @@
       },
       "CreateTaskRequest": {
         "type": "object",
-        "description": "Request body for create_task",
+        "description": "Request body for creating a task.",
         "required": ["taskName"],
         "properties": {
           "projectId": {
             "type": ["string", "null"],
-            "description": "Optional project id to associate the task with"
+            "format": "uuid",
+            "description": "Optional project ID to associate the task with."
           },
           "propertyValues": {
             "type": ["array", "null"],
             "items": {
               "$ref": "#/components/schemas/PropertyInput"
             },
-            "description": "Optional property values to set on the task"
+            "description": "Optional property values to set on the task."
+          },
+          "shareWithTeam": {
+            "type": "boolean",
+            "description": "Whether to share the task with your team or not\nDefaults to true"
           },
           "taskName": {
             "type": "string",
-            "description": "The name of the task"
+            "description": "The name of the task."
           }
         }
       },
       "CreateTaskResponse": {
         "type": "object",
-        "description": "Response for create_task",
+        "description": "Response for creating a task.",
         "required": ["documentId"],
         "properties": {
           "documentId": {
             "type": "string",
-            "description": "The document id of the created task"
+            "description": "The document ID of the created task."
           }
         }
       },
@@ -5289,6 +7520,35 @@
             "type": "string"
           }
         }
+      },
+      "CustomSpeakerAssignment": {
+        "type": "object",
+        "description": "One per-diarized-speaker override, used in [`EditCallTranscriptRequest`].\n\n`custom_speaker = None` clears any existing override for this\n`diarized_speaker_id`; `Some(macro_user_id)` sets it. The string is\nexpected to parse as a `MacroUserId` (e.g. `macro|alice@example.com`);\nthe service layer rejects malformed values with `400 Bad Request`.",
+        "required": ["diarizedSpeakerId", "customSpeaker"],
+        "properties": {
+          "customSpeaker": {
+            "type": "string",
+            "description": "Macro user id to attribute matching rows to, or `None` to clear."
+          },
+          "diarizedSpeakerId": {
+            "type": "string",
+            "description": "The diarization label whose rows this assignment targets."
+          }
+        }
+      },
+      "DataType": {
+        "type": "string",
+        "description": "Data type for property values, determining storage and validation.",
+        "enum": [
+          "BOOLEAN",
+          "DATE",
+          "NUMBER",
+          "STRING",
+          "SELECT_NUMBER",
+          "SELECT_STRING",
+          "ENTITY",
+          "LINK"
+        ]
       },
       "DeleteAnchorInfo": {
         "allOf": [
@@ -5431,6 +7691,18 @@
             },
             "description": "Document file types to search. Examples: ['pdf'], ['md', 'txt']. Empty to search all file types."
           },
+          "importance": {
+            "type": ["boolean", "null"],
+            "description": "Filter by document importance. None to ignore, true to pass through (no clause), false to short-circuit and return nothing."
+          },
+          "is_email_attachment": {
+            "type": ["boolean", "null"],
+            "description": "Filter by email attachment status. true = only email attachments, false = only non-email attachments, None = both."
+          },
+          "notification_filters": {
+            "$ref": "#/components/schemas/NotificationFilters",
+            "description": "Filter by document notification state."
+          },
           "owners": {
             "type": "array",
             "items": {
@@ -5444,6 +7716,17 @@
               "type": "string"
             },
             "description": "A list of project ids to search within. Examples: ['project1'].\nfiltering. Empty to ignore project filtering."
+          },
+          "sub_types": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Filter by document sub type. Examples: ['task']. Empty to search all sub types."
+          },
+          "task_filters": {
+            "$ref": "#/components/schemas/TaskFilters",
+            "description": "Task-specific filters that only apply to task subtype documents."
           }
         }
       },
@@ -5453,9 +7736,7 @@
           "documentId",
           "documentVersionId",
           "owner",
-          "documentName",
-          "createdAt",
-          "updatedAt"
+          "documentName"
         ],
         "properties": {
           "branchedFromId": {
@@ -5468,9 +7749,14 @@
             "description": "The id of the version this document branched from\nThis could be either DocumentInstance or DocumentBom id depending on\nthe file type"
           },
           "createdAt": {
-            "type": "integer",
-            "format": "int64",
+            "type": ["string", "null"],
+            "format": "date-time",
             "description": "The time the document was created"
+          },
+          "deletedAt": {
+            "type": ["string", "null"],
+            "format": "date-time",
+            "description": "The time the document was deleted"
           },
           "documentBom": {
             "type": ["array", "null"],
@@ -5532,8 +7818,8 @@
             ]
           },
           "updatedAt": {
-            "type": "integer",
-            "format": "int64",
+            "type": ["string", "null"],
+            "format": "date-time",
             "description": "The time the document instance / document BOM was updated"
           }
         }
@@ -5642,7 +7928,7 @@
       },
       "DocumentPreviewData": {
         "type": "object",
-        "required": ["document_id", "document_name", "owner", "updated_at"],
+        "required": ["document_id", "document_name", "owner"],
         "properties": {
           "document_id": {
             "type": "string",
@@ -5672,8 +7958,8 @@
             ]
           },
           "updated_at": {
-            "type": "integer",
-            "format": "int64",
+            "type": ["string", "null"],
+            "format": "date-time",
             "description": "The time the document was last updated"
           }
         }
@@ -5716,9 +8002,7 @@
           "documentId",
           "documentVersionId",
           "owner",
-          "documentName",
-          "createdAt",
-          "updatedAt"
+          "documentName"
         ],
         "properties": {
           "branchedFromId": {
@@ -5731,8 +8015,8 @@
             "description": "The id of the version this document branched from\nThis could be either DocumentInstance or DocumentBom id depending on\nthe file type"
           },
           "createdAt": {
-            "type": "integer",
-            "format": "int64",
+            "type": ["string", "null"],
+            "format": "date-time",
             "description": "The time the document was created"
           },
           "documentBom": {
@@ -5787,8 +8071,8 @@
             ]
           },
           "updatedAt": {
-            "type": "integer",
-            "format": "int64",
+            "type": ["string", "null"],
+            "format": "date-time",
             "description": "The time the document instance / document BOM was updated"
           }
         }
@@ -5839,6 +8123,45 @@
           }
         ]
       },
+      "EditCallRecordRequest": {
+        "type": "object",
+        "description": "Edit call request",
+        "properties": {
+          "customName": {
+            "type": ["string", "null"],
+            "description": "Updated user-supplied display name for the call. `None` is a no-op;\n`Some(\"\")` clears `call_records.custom_name`; any other `Some(s)`\noverwrites it with `s`. Only the archived `call_records` row carries\nthis column — patching while the call is still active is a no-op for\nthis field."
+          },
+          "sharePermission": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/UpdateSharePermissionRequestV2",
+                "description": "Updated share permissions."
+              }
+            ]
+          },
+          "shareWithTeam": {
+            "type": ["boolean", "null"],
+            "description": "If `Some(true)`, grant the creator's team View access on the call.\nIf `Some(false)`, revoke the creator's team's access. `None` is a no-op.\nThe team is resolved from the call's `created_by`, not the acting user."
+          }
+        }
+      },
+      "EditCallTranscriptRequest": {
+        "type": "object",
+        "description": "Body of `PATCH /call/record/{call_id}/transcript`.\n\nEach entry in `assignments` sets (or clears, when `custom_speaker` is\n`None`) the `custom_speaker` override for every transcript row in the\ncall whose `diarized_speaker_id` matches. Diarized speakers not listed\nare left untouched. Empty `assignments` is a 204 no-op.",
+        "required": ["assignments"],
+        "properties": {
+          "assignments": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CustomSpeakerAssignment"
+            },
+            "description": "The set of per-diarized-speaker overrides to apply."
+          }
+        }
+      },
       "EditCommentRequest": {
         "type": "object",
         "required": ["threadId"],
@@ -5888,16 +8211,43 @@
           }
         ]
       },
-      "EditDocumentRequestV2": {
+      "EditDocumentResponse": {
         "type": "object",
+        "description": "Edit document response.",
+        "required": ["error", "data"],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/GenericSuccessResponse",
+            "description": "The response data."
+          },
+          "error": {
+            "type": "boolean",
+            "description": "Whether an error occurred."
+          }
+        }
+      },
+      "EditDocumentServiceArgs": {
+        "type": "object",
+        "description": "Arguments for the edit_document service call.",
         "properties": {
           "documentName": {
             "type": ["string", "null"],
-            "description": "The name of the document"
+            "description": "The name of the document."
+          },
+          "fileType": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/FileTypeUpdate",
+                "description": "The new file type for the document (null to clear)."
+              }
+            ]
           },
           "projectId": {
             "type": ["string", "null"],
-            "description": "The new project id of the document.\nThis will also update the documents permissions to match the project it is going into"
+            "description": "The new project id of the document."
           },
           "sharePermission": {
             "oneOf": [
@@ -5996,12 +8346,52 @@
             },
             "description": "Email BCC addresses to filter by. Examples: ['user@example.com']. Empty if not filtering by BCC."
           },
+          "calendar_only": {
+            "type": ["boolean", "null"],
+            "description": "When `Some(true)`, only include threads that have at least one message\nwith an iCalendar attachment (`.ics` filename or `application/ics` mime\ntype). `Some(false)` and `None` apply no constraint."
+          },
           "cc": {
             "type": "array",
             "items": {
               "type": "string"
             },
             "description": "Email CC addresses to filter by. Examples: ['user@example.com']. Empty if not filtering by CC."
+          },
+          "email_thread_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Email thread IDs to filter by. Examples: ['thread-uuid-1']. Empty to search all threads."
+          },
+          "exclude_labels": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Exclude emails that have any of these labels. Supports both Gmail system labels (e.g. \"CATEGORY_PROMOTIONS\") and user-created labels. Empty to not exclude any labels.\nNote: SPAM and TRASH emails are not indexed in OpenSearch, so they are already excluded by default."
+          },
+          "importance": {
+            "type": ["boolean", "null"],
+            "description": "Filter by email importance. None to not filter. True to show only important emails\n(drafts, personal, sent, or uncategorized). False to show only unimportant emails\n(those categorized as promotions, social, updates, or forums)."
+          },
+          "include_labels": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Only include emails that have at least one of these labels. Supports both Gmail system labels (e.g. \"INBOX\", \"CATEGORY_PROMOTIONS\") and user-created labels (e.g. \"github\"). Empty to not filter by included labels.\nNote: SPAM and TRASH emails are not indexed in OpenSearch, so they will never appear in results regardless of this filter."
+          },
+          "notification_filters": {
+            "$ref": "#/components/schemas/NotificationFilters",
+            "description": "Filter by email notification state."
+          },
+          "project_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "A list of project ids to search within. Empty to ignore project filtering."
           },
           "recipients": {
             "type": "array",
@@ -6016,6 +8406,10 @@
               "type": "string"
             },
             "description": "Email sender addresses to filter by. Examples: ['user@example.com']. Empty to search all senders."
+          },
+          "shared": {
+            "$ref": "#/components/schemas/SharedEmailFilter",
+            "description": "Controls whether shared email threads are included in results.\nDefaults to \"exclude\" (only the user's own threads)."
           }
         }
       },
@@ -6023,10 +8417,41 @@
         "type": "object",
         "description": "Empty response is required due to custom fetch forcing `response.json()`"
       },
+      "EntityFilterAst": {
+        "type": "object",
+        "description": "Describes a bundle of filters that should be applied across different entity types",
+        "properties": {
+          "callf": {
+            "description": "the filters that should be applied to the call entity"
+          },
+          "cf": {
+            "description": "the filters that should be applied to the chat entity"
+          },
+          "chanf": {
+            "description": "the filters that should be applied to the channel entity"
+          },
+          "df": {
+            "description": "the filters that should be applied to the document entity"
+          },
+          "ef": {
+            "description": "the filters that should be applied to the email entity"
+          },
+          "pf": {
+            "description": "the filters that should be applied to the project entity"
+          },
+          "propf": {
+            "description": "the filters that should be applied based on entity properties"
+          }
+        }
+      },
       "EntityFilters": {
         "type": "object",
         "description": "a bundle of all of the filters for each entity type",
         "properties": {
+          "call_filters": {
+            "$ref": "#/components/schemas/CallFilters",
+            "description": "the bundled [CallFilters]"
+          },
           "channel_filters": {
             "$ref": "#/components/schemas/ChannelFilters",
             "description": "the bundled [ChannelFilters]"
@@ -6046,8 +8471,78 @@
           "project_filters": {
             "$ref": "#/components/schemas/ProjectFilters",
             "description": "the bundled [ProjectFilters]"
+          },
+          "property_filters": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PropertyFilter"
+            },
+            "description": "property-based filters applied across entity types"
           }
         }
+      },
+      "EntityPermission": {
+        "oneOf": [
+          {
+            "type": "object",
+            "description": "Permission for item-based entities (document, chat, project, thread).",
+            "required": ["access_level", "type"],
+            "properties": {
+              "access_level": {
+                "$ref": "#/components/schemas/AccessLevel",
+                "description": "The access level the user has."
+              },
+              "type": {
+                "type": "string",
+                "enum": ["access_level"]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Permission for channel-based entities.",
+            "required": ["role", "type"],
+            "properties": {
+              "role": {
+                "$ref": "#/components/schemas/ParticipantRole",
+                "description": "The role the user has in the channel."
+              },
+              "type": {
+                "type": "string",
+                "enum": ["channel_role"]
+              }
+            }
+          }
+        ],
+        "description": "A user's permission for an entity, discriminated by entity kind.\n\nItems (documents, chats, projects, threads) use access levels.\nChannels use participant roles."
+      },
+      "EntityPermissionResponse": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": ["permission", "status"],
+            "properties": {
+              "permission": {
+                "$ref": "#/components/schemas/EntityPermission"
+              },
+              "status": {
+                "type": "string",
+                "enum": ["access"]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": ["status"],
+            "properties": {
+              "status": {
+                "type": "string",
+                "enum": ["no_access"]
+              }
+            }
+          }
+        ],
+        "description": "API response envelope for entity permissions."
       },
       "EntityReference": {
         "type": "object",
@@ -6598,6 +9093,27 @@
           "swf"
         ]
       },
+      "FileTypeUpdate": {
+        "oneOf": [
+          {
+            "type": "object",
+            "description": "Set the file type to a specific value.",
+            "required": ["set"],
+            "properties": {
+              "set": {
+                "$ref": "#/components/schemas/FileType",
+                "description": "Set the file type to a specific value."
+              }
+            }
+          },
+          {
+            "type": "string",
+            "description": "Clear the file type (set to null).",
+            "enum": ["clear"]
+          }
+        ],
+        "description": "Represents a file type update: either set to a specific type or clear to null."
+      },
       "FolderItem": {
         "type": "object",
         "required": ["name", "fullName", "relativePath", "sha"],
@@ -6694,6 +9210,35 @@
         },
         "deprecated": true
       },
+      "GetBatchCallRecordPreviewRequest": {
+        "type": "object",
+        "description": "Request body for `POST /call/record/preview`.\n\nThe `call_ids` list is bounded at [`MAX_BATCH_CALL_IDS`]; the handler\nrejects anything larger with a 400 before touching the database.",
+        "required": ["callIds"],
+        "properties": {
+          "callIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "The call ids to preview. Duplicate ids are deduplicated server-side.\nCapped at [`MAX_BATCH_CALL_IDS`] entries."
+          }
+        }
+      },
+      "GetBatchCallRecordPreviewResponse": {
+        "type": "object",
+        "description": "Response body for `POST /call/record/preview`.",
+        "required": ["previews"],
+        "properties": {
+          "previews": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CallRecordPreview"
+            },
+            "description": "One entry per deduplicated input id."
+          }
+        }
+      },
       "GetBatchPreviewRequest": {
         "type": "object",
         "required": ["document_ids"],
@@ -6768,13 +9313,7 @@
       },
       "GetDocumentListResult": {
         "type": "object",
-        "required": [
-          "documentId",
-          "documentVersionId",
-          "documentName",
-          "createdAt",
-          "updatedAt"
-        ],
+        "required": ["documentId", "documentVersionId", "documentName"],
         "properties": {
           "branchedFromId": {
             "type": ["string", "null"],
@@ -6786,8 +9325,8 @@
             "description": "The id of the version this document branched from\nThis could be either DocumentInstance or DocumentBom id depending on\nthe file type"
           },
           "createdAt": {
-            "type": "integer",
-            "format": "int64",
+            "type": ["string", "null"],
+            "format": "date-time",
             "description": "The time the document was created"
           },
           "documentFamilyId": {
@@ -6813,8 +9352,8 @@
             "description": "The file type of the document"
           },
           "updatedAt": {
-            "type": "integer",
-            "format": "int64",
+            "type": ["string", "null"],
+            "format": "date-time",
             "description": "The time the document instance / document BOM was updated"
           }
         }
@@ -7162,6 +9701,17 @@
           }
         }
       },
+      "LeaveCallResponse": {
+        "type": "object",
+        "description": "Response for the leave/end call operation.",
+        "required": ["callEnded"],
+        "properties": {
+          "callEnded": {
+            "type": "boolean",
+            "description": "Whether the entire call was ended (room deleted)."
+          }
+        }
+      },
       "LocationResponseData": {
         "oneOf": [
           {
@@ -7206,6 +9756,20 @@
           }
         }
       },
+      "NotificationFilters": {
+        "type": "object",
+        "description": "Notification state filters for channel message queries.",
+        "properties": {
+          "done": {
+            "type": ["boolean", "null"],
+            "description": "Filter by notification done state. `Some(true)` selects done\nnotifications; `Some(false)` selects not-done notifications."
+          },
+          "seen": {
+            "type": ["boolean", "null"],
+            "description": "Filter by notification seen state. `Some(true)` selects seen\nnotifications; `Some(false)` selects not-seen notifications."
+          }
+        }
+      },
       "Params": {
         "type": "object",
         "properties": {
@@ -7234,6 +9798,7 @@
       },
       "ParticipantRole": {
         "type": "string",
+        "description": "The role a user has within a channel.",
         "enum": ["owner", "admin", "member"]
       },
       "PatchProjectRequestV2": {
@@ -7420,9 +9985,6 @@
           "text",
           "pageViewportWidth",
           "pageViewportHeight",
-          "createdAt",
-          "updatedAt",
-          "deletedAt",
           "highlightRects"
         ],
         "properties": {
@@ -7435,12 +9997,12 @@
             "format": "int32"
           },
           "createdAt": {
-            "type": "integer",
-            "format": "int64"
+            "type": ["string", "null"],
+            "format": "date-time"
           },
           "deletedAt": {
-            "type": ["integer", "null"],
-            "format": "int64"
+            "type": ["string", "null"],
+            "format": "date-time"
           },
           "documentId": {
             "type": "string"
@@ -7485,8 +10047,8 @@
             "format": "int64"
           },
           "updatedAt": {
-            "type": "integer",
-            "format": "int64"
+            "type": ["string", "null"],
+            "format": "date-time"
           },
           "uuid": {
             "type": "string",
@@ -7774,6 +10336,25 @@
           }
         }
       },
+      "PostSoupAstRequest": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/EntityFilterAst"
+          },
+          {
+            "$ref": "#/components/schemas/Params"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "emailView": {
+                "type": "string",
+                "description": "the view of specific emails to display"
+              }
+            }
+          }
+        ]
+      },
       "PostSoupRequest": {
         "allOf": [
           {
@@ -7849,23 +10430,16 @@
       },
       "Project": {
         "type": "object",
-        "required": [
-          "id",
-          "name",
-          "userId",
-          "createdAt",
-          "updatedAt",
-          "deletedAt"
-        ],
+        "required": ["id", "name", "userId"],
         "properties": {
           "createdAt": {
-            "type": "integer",
-            "format": "int64",
+            "type": ["string", "null"],
+            "format": "date-time",
             "description": "The time the project was created"
           },
           "deletedAt": {
-            "type": ["integer", "null"],
-            "format": "int64"
+            "type": ["string", "null"],
+            "format": "date-time"
           },
           "id": {
             "type": "string",
@@ -7880,8 +10454,8 @@
             "description": "The parent project id"
           },
           "updatedAt": {
-            "type": "integer",
-            "format": "int64",
+            "type": ["string", "null"],
+            "format": "date-time",
             "description": "The time the project was updated"
           },
           "userId": {
@@ -7933,6 +10507,14 @@
         "type": "object",
         "description": "The project filters used to filter down what projects you search over.",
         "properties": {
+          "importance": {
+            "type": ["boolean", "null"],
+            "description": "Filter by project importance. None to ignore, true to pass through (no clause), false to short-circuit and return nothing."
+          },
+          "notification_filters": {
+            "$ref": "#/components/schemas/NotificationFilters",
+            "description": "Filter by project notification state."
+          },
           "owners": {
             "type": "array",
             "items": {
@@ -8006,7 +10588,7 @@
       },
       "ProjectPreviewData": {
         "type": "object",
-        "required": ["id", "name", "owner", "path", "updatedAt"],
+        "required": ["id", "name", "owner", "path"],
         "properties": {
           "id": {
             "type": "string"
@@ -8024,25 +10606,298 @@
             }
           },
           "updatedAt": {
-            "type": "integer",
-            "format": "int64"
+            "type": ["string", "null"],
+            "format": "date-time"
+          }
+        }
+      },
+      "PropertyDefinition": {
+        "type": "object",
+        "description": "Property definition model (service representation).",
+        "required": [
+          "id",
+          "owner",
+          "display_name",
+          "data_type",
+          "is_multi_select",
+          "created_at",
+          "updated_at",
+          "is_system",
+          "is_metadata"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "data_type": {
+            "$ref": "#/components/schemas/DataType"
+          },
+          "display_name": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "is_metadata": {
+            "type": "boolean",
+            "description": "Flag to indicate if this is a system-generated metadata property.\nNot stored in database - computed at service layer."
+          },
+          "is_multi_select": {
+            "type": "boolean"
+          },
+          "is_system": {
+            "type": "boolean",
+            "description": "Flag to indicate if this is a system property (stored in DB)."
+          },
+          "owner": {
+            "$ref": "#/components/schemas/PropertyOwner"
+          },
+          "specific_entity_type": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/EntityType"
+              }
+            ]
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "PropertyFilter": {
+        "type": "object",
+        "description": "A single property-based filter condition.\n\nEach filter targets a specific property definition on entities of a given type,\nmatching against select option UUIDs or entity reference IDs.\nMultiple values within a single filter are OR'd together.\nMultiple filters are AND'd together.",
+        "required": ["property_definition_id"],
+        "properties": {
+          "entity_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Entity reference IDs to match. Multiple values are OR'd together."
+          },
+          "entity_type": {
+            "type": ["string", "null"],
+            "description": "The entity type for the property lookup (e.g., \"TASK\", \"DOCUMENT\", \"PROJECT\").\nWhen None, matches across all entity types."
+          },
+          "option_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Select option UUIDs to match. Multiple values are OR'd together."
+          },
+          "property_definition_id": {
+            "type": "string",
+            "description": "The UUID of the property definition to filter on."
           }
         }
       },
       "PropertyInput": {
         "type": "object",
-        "description": "Property input for setting a property value on the task",
+        "description": "Property input for setting a property value on a task.",
         "required": ["propertyId", "value"],
         "properties": {
           "propertyId": {
             "type": "string",
-            "description": "The property definition ID"
+            "description": "The property definition ID."
           },
           "value": {
             "$ref": "#/components/schemas/SetPropertyValue",
-            "description": "The value to set for the property"
+            "description": "The value to set for the property."
           }
         }
+      },
+      "PropertyOwner": {
+        "oneOf": [
+          {
+            "type": "object",
+            "description": "User-scoped property only",
+            "required": ["user_id", "scope"],
+            "properties": {
+              "scope": {
+                "type": "string",
+                "enum": ["user"]
+              },
+              "user_id": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Organization-scoped property only",
+            "required": ["organization_id", "scope"],
+            "properties": {
+              "organization_id": {
+                "type": "integer",
+                "format": "int32"
+              },
+              "scope": {
+                "type": "string",
+                "enum": ["organization"]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Both user and organization-scoped",
+            "required": ["user_id", "organization_id", "scope"],
+            "properties": {
+              "organization_id": {
+                "type": "integer",
+                "format": "int32"
+              },
+              "scope": {
+                "type": "string",
+                "enum": ["user_and_organization"]
+              },
+              "user_id": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "System-owned property (no user or org owner)",
+            "required": ["scope"],
+            "properties": {
+              "scope": {
+                "type": "string",
+                "enum": ["system"]
+              }
+            }
+          }
+        ],
+        "description": "Defines who owns a property - user-scoped, org-scoped, system, or both user and org."
+      },
+      "PropertyValue": {
+        "oneOf": [
+          {
+            "type": "object",
+            "description": "Boolean value\nSerializes as: {\"type\": \"Boolean\", \"value\": true}",
+            "required": ["value", "type"],
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": ["Boolean"]
+              },
+              "value": {
+                "type": "boolean",
+                "description": "Boolean value\nSerializes as: {\"type\": \"Boolean\", \"value\": true}"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Numeric value\nSerializes as: {\"type\": \"Number\", \"value\": 42.5}",
+            "required": ["value", "type"],
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": ["Number"]
+              },
+              "value": {
+                "type": "number",
+                "format": "double",
+                "description": "Numeric value\nSerializes as: {\"type\": \"Number\", \"value\": 42.5}"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "String value\nSerializes as: {\"type\": \"String\", \"value\": \"text\"}",
+            "required": ["value", "type"],
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": ["String"]
+              },
+              "value": {
+                "type": "string",
+                "description": "String value\nSerializes as: {\"type\": \"String\", \"value\": \"text\"}"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Date/timestamp value\nSerializes as: {\"type\": \"Date\", \"value\": \"2025-01-01T00:00:00Z\"}",
+            "required": ["value", "type"],
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": ["Date"]
+              },
+              "value": {
+                "type": "string",
+                "format": "date-time",
+                "description": "Date/timestamp value\nSerializes as: {\"type\": \"Date\", \"value\": \"2025-01-01T00:00:00Z\"}"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Select option(s) - always an array (check is_multi_select to determine if single or multi)\nSingle-select: {\"type\": \"SelectOption\", \"value\": [\"uuid\"]} (length 0 or 1)\nMulti-select: {\"type\": \"SelectOption\", \"value\": [\"uuid1\", \"uuid2\", ...]} (length 0+)",
+            "required": ["value", "type"],
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": ["SelectOption"]
+              },
+              "value": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "description": "Select option(s) - always an array (check is_multi_select to determine if single or multi)\nSingle-select: {\"type\": \"SelectOption\", \"value\": [\"uuid\"]} (length 0 or 1)\nMulti-select: {\"type\": \"SelectOption\", \"value\": [\"uuid1\", \"uuid2\", ...]} (length 0+)"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Entity reference(s) - always an array (check is_multi_select to determine if single or multi)\nSingle-select: {\"type\": \"EntityReference\", \"value\": [{...}]} (length 0 or 1)\nMulti-select: {\"type\": \"EntityReference\", \"value\": [{...}, {...}, ...]} (length 0+)",
+            "required": ["value", "type"],
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": ["EntityReference"]
+              },
+              "value": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/EntityReference"
+                },
+                "description": "Entity reference(s) - always an array (check is_multi_select to determine if single or multi)\nSingle-select: {\"type\": \"EntityReference\", \"value\": [{...}]} (length 0 or 1)\nMulti-select: {\"type\": \"EntityReference\", \"value\": [{...}, {...}, ...]} (length 0+)"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Link value(s) - always an array (check is_multi_select to determine if single or multi)\nSingle-select: {\"type\": \"Link\", \"value\": [\"https://example.com\"]} (length 0 or 1)\nMulti-select: {\"type\": \"Link\", \"value\": [\"https://example.com\", \"https://other.com\"]} (length 0+)",
+            "required": ["value", "type"],
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": ["Link"]
+              },
+              "value": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Link value(s) - always an array (check is_multi_select to determine if single or multi)\nSingle-select: {\"type\": \"Link\", \"value\": [\"https://example.com\"]} (length 0 or 1)\nMulti-select: {\"type\": \"Link\", \"value\": [\"https://example.com\", \"https://other.com\"]} (length 0+)"
+              }
+            }
+          }
+        ],
+        "description": "Property value (service representation).\n\nRepresents the actual value stored for an entity property.\nThis is serialized to/from JSONB in the database."
       },
       "RecentlyDeletedResponseData": {
         "type": "object",
@@ -8343,6 +11198,22 @@
           }
         }
       },
+      "SharedEmailFilter": {
+        "type": "string",
+        "description": "Controls whether shared email threads are included in results.",
+        "enum": ["exclude", "include", "only"]
+      },
+      "ShortIdResponse": {
+        "type": "object",
+        "description": "Short ID response.",
+        "required": ["shortId"],
+        "properties": {
+          "shortId": {
+            "type": "string",
+            "description": "The short id of the document."
+          }
+        }
+      },
       "SoupApiItem": {
         "allOf": [
           {
@@ -8378,8 +11249,8 @@
             "type": ["string", "null"]
           },
           "createdAt": {
-            "type": "integer",
-            "format": "int64"
+            "type": "string",
+            "format": "date-time"
           },
           "filename": {
             "type": ["string", "null"]
@@ -8401,6 +11272,98 @@
           "sizeBytes": {
             "type": ["integer", "null"],
             "format": "int64"
+          }
+        }
+      },
+      "SoupCallRecord": {
+        "type": "object",
+        "description": "A call record as displayed in Soup. Excludes room_name, egress_id,\nand transcript — fields that are irrelevant for the soup feed.",
+        "required": [
+          "callId",
+          "channelId",
+          "createdBy",
+          "startedAt",
+          "isActive",
+          "attended",
+          "participants"
+        ],
+        "properties": {
+          "attended": {
+            "type": "boolean",
+            "description": "Whether the requesting user attended this call (i.e. appears in the\n`call_participants` / `call_record_participants` table)."
+          },
+          "callId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The call identifier."
+          },
+          "channelId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The channel this call belongs to."
+          },
+          "channelName": {
+            "type": ["string", "null"],
+            "description": "Resolved display name for the channel."
+          },
+          "createdBy": {
+            "type": "string",
+            "description": "User who created the call."
+          },
+          "customName": {
+            "type": ["string", "null"],
+            "description": "User-supplied or AI-generated display name for the call."
+          },
+          "durationMs": {
+            "type": ["integer", "null"],
+            "format": "int64",
+            "description": "Call duration in milliseconds (None if still active)."
+          },
+          "endedAt": {
+            "type": ["string", "null"],
+            "format": "date-time",
+            "description": "When the call ended (None if still active)."
+          },
+          "isActive": {
+            "type": "boolean",
+            "description": "Whether the call is currently active."
+          },
+          "participants": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SoupCallRecordParticipant"
+            },
+            "description": "Participants in the call."
+          },
+          "startedAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the call started."
+          },
+          "summary": {
+            "type": ["string", "null"],
+            "description": "AI-generated summary of the call. Only set on archived\n`call_records` once summarization has run; active calls always\nreturn `None`."
+          }
+        }
+      },
+      "SoupCallRecordParticipant": {
+        "type": "object",
+        "description": "A participant in a call record, as displayed in Soup.",
+        "required": ["userId", "joinedAt"],
+        "properties": {
+          "joinedAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the user joined the call."
+          },
+          "leftAt": {
+            "type": ["string", "null"],
+            "format": "date-time",
+            "description": "When the user left (None if still in an active call)."
+          },
+          "userId": {
+            "type": "string",
+            "description": "The user id."
           }
         }
       },
@@ -8436,13 +11399,18 @@
           "isPersistent",
           "createdAt",
           "updatedAt",
-          "viewedAt"
+          "properties"
         ],
         "properties": {
           "createdAt": {
-            "type": "integer",
-            "format": "int64",
+            "type": "string",
+            "format": "date-time",
             "description": "The time the chat was created"
+          },
+          "deletedAt": {
+            "type": ["string", "null"],
+            "format": "date-time",
+            "description": "The time the chat was deleted"
           },
           "id": {
             "type": "string",
@@ -8466,14 +11434,21 @@
             "format": "uuid",
             "description": "The project id of the chat"
           },
+          "properties": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SoupProperty"
+            },
+            "description": "Properties"
+          },
           "updatedAt": {
-            "type": "integer",
-            "format": "int64",
+            "type": "string",
+            "format": "date-time",
             "description": "The time the chat was last updated"
           },
           "viewedAt": {
-            "type": ["integer", "null"],
-            "format": "int64",
+            "type": ["string", "null"],
+            "format": "date-time",
             "description": "The time the chat was last viewed"
           }
         }
@@ -8510,7 +11485,7 @@
           "name",
           "createdAt",
           "updatedAt",
-          "viewedAt"
+          "properties"
         ],
         "properties": {
           "branchedFromId": {
@@ -8524,9 +11499,14 @@
             "description": "The id of the version this document branched from\nThis could be either DocumentInstance or DocumentBom id depending on the file type"
           },
           "createdAt": {
-            "type": "integer",
-            "format": "int64",
+            "type": "string",
+            "format": "date-time",
             "description": "The time the document was created"
+          },
+          "deletedAt": {
+            "type": ["string", "null"],
+            "format": "date-time",
+            "description": "The time the document was deleted"
           },
           "documentFamilyId": {
             "type": ["integer", "null"],
@@ -8560,6 +11540,13 @@
             "format": "uuid",
             "description": "The id of the project that this document belongs to"
           },
+          "properties": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SoupProperty"
+            },
+            "description": "Properties"
+          },
           "sha": {
             "type": ["string", "null"],
             "description": "If the document is a PDF, this is the SHA of the pdf\nIf the document is a DOCX, this will not be present"
@@ -8576,13 +11563,13 @@
             ]
           },
           "updatedAt": {
-            "type": "integer",
-            "format": "int64",
+            "type": "string",
+            "format": "date-time",
             "description": "The time the document instance / document BOM was updated"
           },
           "viewedAt": {
-            "type": ["integer", "null"],
-            "format": "int64",
+            "type": ["string", "null"],
+            "format": "date-time",
             "description": "The time the document was last viewed"
           }
         }
@@ -8618,13 +11605,12 @@
           "isImportant",
           "sortTs",
           "createdAt",
-          "updatedAt",
-          "viewedAt"
+          "updatedAt"
         ],
         "properties": {
           "createdAt": {
-            "type": "integer",
-            "format": "int64"
+            "type": "string",
+            "format": "date-time"
           },
           "id": {
             "type": "string",
@@ -8648,6 +11634,9 @@
           "ownerId": {
             "type": "string"
           },
+          "projectId": {
+            "type": ["string", "null"]
+          },
           "providerId": {
             "type": ["string", "null"]
           },
@@ -8664,43 +11653,16 @@
             "type": ["string", "null"]
           },
           "sortTs": {
-            "type": "integer",
-            "format": "int64"
+            "type": "string",
+            "format": "date-time"
           },
           "updatedAt": {
-            "type": "integer",
-            "format": "int64"
+            "type": "string",
+            "format": "date-time"
           },
           "viewedAt": {
-            "type": ["integer", "null"],
-            "format": "int64"
-          }
-        }
-      },
-      "SoupEmailThreadPreviewMetadata": {
-        "type": "object",
-        "required": [
-          "knownSender",
-          "tabular",
-          "calendarInvite",
-          "genericSender"
-        ],
-        "properties": {
-          "calendarInvite": {
-            "type": "boolean",
-            "description": "if any email contains a calendar invite"
-          },
-          "genericSender": {
-            "type": "boolean",
-            "description": "if any sender is a generic email"
-          },
-          "knownSender": {
-            "type": "boolean",
-            "description": "if user has previously emailed any sender"
-          },
-          "tabular": {
-            "type": "boolean",
-            "description": "if any email contains a <table> html tag"
+            "type": ["string", "null"],
+            "format": "date-time"
           }
         }
       },
@@ -8711,24 +11673,12 @@
           },
           {
             "type": "object",
-            "required": [
-              "attachments",
-              "attachmentsMacro",
-              "participants",
-              "metadata",
-              "labels"
-            ],
+            "required": ["attachments", "participants", "labels", "properties"],
             "properties": {
               "attachments": {
                 "type": "array",
                 "items": {
                   "$ref": "#/components/schemas/SoupAttachment"
-                }
-              },
-              "attachmentsMacro": {
-                "type": "array",
-                "items": {
-                  "$ref": "#/components/schemas/SoupMacroAttachment"
                 }
               },
               "labels": {
@@ -8737,13 +11687,16 @@
                   "$ref": "#/components/schemas/SoupLabel"
                 }
               },
-              "metadata": {
-                "$ref": "#/components/schemas/SoupEmailThreadPreviewMetadata"
-              },
               "participants": {
                 "type": "array",
                 "items": {
                   "$ref": "#/components/schemas/SoupContact"
+                }
+              },
+              "properties": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/SoupProperty"
                 }
               }
             }
@@ -8816,6 +11769,19 @@
                 "enum": ["channel"]
               }
             }
+          },
+          {
+            "type": "object",
+            "required": ["data", "tag"],
+            "properties": {
+              "data": {
+                "$ref": "#/components/schemas/SoupCallRecord"
+              },
+              "tag": {
+                "type": "string",
+                "enum": ["call"]
+              }
+            }
           }
         ]
       },
@@ -8869,31 +11835,6 @@
         "type": "string",
         "enum": ["system", "user"]
       },
-      "SoupMacroAttachment": {
-        "type": "object",
-        "required": ["threadId", "dbId", "messageId", "itemId", "itemType"],
-        "properties": {
-          "dbId": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "itemId": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "itemType": {
-            "type": "string"
-          },
-          "messageId": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "threadId": {
-            "type": "string",
-            "format": "uuid"
-          }
-        }
-      },
       "SoupMessageListVisibility": {
         "type": "string",
         "enum": ["show", "hide"]
@@ -8921,13 +11862,18 @@
           "ownerId",
           "createdAt",
           "updatedAt",
-          "viewedAt"
+          "properties"
         ],
         "properties": {
           "createdAt": {
-            "type": "integer",
-            "format": "int64",
+            "type": "string",
+            "format": "date-time",
             "description": "The time the project was created"
+          },
+          "deletedAt": {
+            "type": ["string", "null"],
+            "format": "date-time",
+            "description": "The time the project was deleted"
           },
           "id": {
             "type": "string",
@@ -8947,15 +11893,44 @@
             "format": "uuid",
             "description": "The parent project id"
           },
+          "properties": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SoupProperty"
+            },
+            "description": "Properties"
+          },
           "updatedAt": {
-            "type": "integer",
-            "format": "int64",
+            "type": "string",
+            "format": "date-time",
             "description": "The time the project was updated"
           },
           "viewedAt": {
-            "type": ["integer", "null"],
-            "format": "int64",
+            "type": ["string", "null"],
+            "format": "date-time",
             "description": "The time the document was last viewed"
+          }
+        }
+      },
+      "SoupProperty": {
+        "type": "object",
+        "description": "A property attached to a Soup item.\n\nThis is a simplified representation that includes only the definition and value,\nomitting the entity property assignment metadata and options.",
+        "required": ["definition"],
+        "properties": {
+          "definition": {
+            "$ref": "#/components/schemas/PropertyDefinition",
+            "description": "The property definition"
+          },
+          "value": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/PropertyValue",
+                "description": "The property value, if set"
+              }
+            ]
           }
         }
       },
@@ -8986,25 +11961,27 @@
           }
         }
       },
+      "TaskFilters": {
+        "type": "object",
+        "description": "Task-only filters nested under document filters.",
+        "properties": {
+          "include_cbm_atm_nc": {
+            "type": ["boolean", "null"],
+            "description": "Include tasks that are created by me, assigned to me, and not completed,\neven when they do not match other document filters."
+          }
+        }
+      },
       "Thread": {
         "type": "object",
-        "required": [
-          "threadId",
-          "owner",
-          "resolved",
-          "documentId",
-          "createdAt",
-          "updatedAt",
-          "deletedAt"
-        ],
+        "required": ["threadId", "owner", "resolved", "documentId"],
         "properties": {
           "createdAt": {
-            "type": "integer",
-            "format": "int64"
+            "type": ["string", "null"],
+            "format": "date-time"
           },
           "deletedAt": {
-            "type": ["integer", "null"],
-            "format": "int64"
+            "type": ["string", "null"],
+            "format": "date-time"
           },
           "documentId": {
             "type": "string"
@@ -9021,8 +11998,8 @@
             "format": "int64"
           },
           "updatedAt": {
-            "type": "integer",
-            "format": "int64"
+            "type": ["string", "null"],
+            "format": "date-time"
           }
         }
       },
@@ -9035,6 +12012,54 @@
             "items": {
               "$ref": "#/components/schemas/CommentThread"
             }
+          }
+        }
+      },
+      "TranscriptSegmentRequest": {
+        "type": "object",
+        "description": "A transcript segment from LiveKit Inference STT.",
+        "required": [
+          "segmentId",
+          "speakerId",
+          "content",
+          "startedAt",
+          "isFinal"
+        ],
+        "properties": {
+          "content": {
+            "type": "string",
+            "description": "The transcribed text content."
+          },
+          "diarizedSpeakerId": {
+            "type": ["string", "null"],
+            "description": "Stable per-speaker identifier produced by the STT provider's diarization\npass. Namespaced upstream by audio track so values are unique across all\ntracks in a call. `None` when the provider didn't return a speaker label."
+          },
+          "endedAt": {
+            "type": ["string", "null"],
+            "format": "date-time",
+            "description": "When the speaker stopped talking for this segment."
+          },
+          "isFinal": {
+            "type": "boolean",
+            "description": "Whether this is a final transcription (not interim)."
+          },
+          "segmentId": {
+            "type": "string",
+            "description": "LiveKit segment ID (used for deduplication across multiple submitters)."
+          },
+          "speakerId": {
+            "type": "string",
+            "description": "The speaker's user ID (from `lk.transcribed_track_id`)."
+          },
+          "startedAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the speaker started talking for this segment."
+          },
+          "streamStartedAt": {
+            "type": ["string", "null"],
+            "format": "date-time",
+            "description": "Wall-clock when the transcriber's STT stream first received audio\nfor this participant. The server takes the earliest non-null value\nacross all participants and uses it to overwrite the\n`egress_started`-derived `recording_started_at`, which is too early\n(it stamps egress bootstrap, not first audio frame)."
           }
         }
       },
@@ -9353,6 +12378,18 @@
             "items": {
               "$ref": "#/components/schemas/View"
             }
+          }
+        }
+      },
+      "WithCallId": {
+        "type": "object",
+        "description": "Wrapper carrying just a call id. Used by the [`CallRecordPreview::DoesNotExist`]\nvariant.",
+        "required": ["callId"],
+        "properties": {
+          "callId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The call identifier."
           }
         }
       },

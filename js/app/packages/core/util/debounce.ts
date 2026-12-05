@@ -1,4 +1,8 @@
-import { debounce as solidDebounce } from '@solid-primitives/scheduled';
+import {
+  debounce as solidDebounce,
+  leadingAndTrailing,
+  throttle as solidThrottle,
+} from '@solid-primitives/scheduled';
 import { createEffect, createSignal, onCleanup } from 'solid-js';
 
 export function debounce<T extends (...args: any[]) => any>(
@@ -20,6 +24,23 @@ export function debouncedDependent<T>(source: () => T, delay = 300): () => T {
 }
 
 /**
+ * Create a throttled view of a signal. Updates immediately on the first change,
+ * then skips intermediate values during the cooldown period, catching the last
+ * value at the trailing edge.
+ */
+export function throttledDependent<T>(source: () => T, delay = 150): () => T {
+  const [throttled, setThrottled] = createSignal(source());
+  const schedule = leadingAndTrailing(
+    solidThrottle,
+    (v: T) => setThrottled(() => v),
+    delay
+  );
+  createEffect(() => schedule(source()));
+  onCleanup(() => schedule.clear());
+  return throttled;
+}
+
+/**
  * Create a lagged-on-true signal. A debounced view that is only debounced on
  * the leading edge. In the examples below (_) is the false state and (#) is the
  * true state. Signal B is a laggedGate on Signal A.
@@ -37,6 +58,37 @@ export function laggedGate(source: () => boolean, delay = 300): () => boolean {
   createEffect(() => {
     const s = source();
     if (s) {
+      up();
+    } else {
+      up.clear();
+      setFollow(false);
+    }
+  });
+  return follow;
+}
+
+/**
+ * Create a cold-start lagged gate. Like {@link laggedGate} but always starts
+ * `false`, even when the source is already `true` at creation time. The gate
+ * opens only after the source has been continuously `true` for `delay` ms.
+ * If the owning scope is disposed (e.g. component unmounts) before the delay
+ * elapses the pending timer is cancelled and the gate never opens.
+ *
+ * Signal A ##############__________######
+ * Signal B _______#######________________
+ *
+ * @param source a boolean signal
+ * @param delay the delay time in ms
+ * @returns a derived signal
+ */
+export function deferredGate(
+  source: () => boolean,
+  delay = 300
+): () => boolean {
+  const [follow, setFollow] = createSignal(false);
+  const up = solidDebounce(() => setFollow(true), delay);
+  createEffect(() => {
+    if (source()) {
       up();
     } else {
       up.clear();

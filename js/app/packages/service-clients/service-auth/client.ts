@@ -1,11 +1,11 @@
 import { ENABLE_BEARER_TOKEN_AUTH } from '@core/constant/featureFlags';
 import { SERVER_HOSTS } from '@core/constant/servers';
-import { cache } from '@core/util/cache';
 import { fetchWithToken } from '@core/util/fetchWithToken';
 import {
   isOk,
   mapOk,
   type ObjectLike,
+  ok,
   resultError,
 } from '@core/util/maybeResult';
 import { registerClient } from '@core/util/mockClient';
@@ -14,14 +14,23 @@ import { logger } from '@observability';
 import { makePersisted } from '@solid-primitives/storage';
 import { createSignal } from 'solid-js';
 import { fetchWithAuth as _fetchWithAuth } from './fetch';
-import type { PatchUserTutorialRequest, UserQuota } from './generated/schemas';
+import type {
+  InitGithubLinkResponse,
+  PatchSubscriptionTierRequest,
+  PatchUserTutorialRequest,
+  SendMobileWelcomeEmailResponse,
+  UserQuota,
+} from './generated/schemas';
 import type { AppleLoginRequest } from './generated/schemas/appleLoginRequest';
 import type { EmptyResponse } from './generated/schemas/emptyResponse';
 import type { GenericSuccessResponse } from './generated/schemas/genericSuccessResponse';
+import type { GetLegacyUserPermissionsResponse } from './generated/schemas/getLegacyUserPermissionsResponse';
 import type { GetProfilePicturesRequestBody } from './generated/schemas/getProfilePicturesRequestBody';
 import type { GetUserInfo } from './generated/schemas/getUserInfo';
 import type { MacroApiTokenResponse } from './generated/schemas/macroApiTokenResponse';
 import type { PasswordRequest } from './generated/schemas/passwordRequest';
+import type { PatchUserGroupRequest } from './generated/schemas/patchUserGroupRequest';
+import type { PatchUserOnboardingRequest } from './generated/schemas/patchUserOnboardingRequest';
 import type { PostGetNamesRequestBody } from './generated/schemas/postGetNamesRequestBody';
 import type { ProfilePictures } from './generated/schemas/profilePictures';
 import type { PutProfilePictureParams } from './generated/schemas/putProfilePictureParams';
@@ -29,7 +38,15 @@ import type { PutUserNameQueryParams } from './generated/schemas/putUserNameQuer
 import type { UserLinkResponse } from './generated/schemas/userLinkResponse';
 import type { UserName } from './generated/schemas/userName';
 import type { UserNames } from './generated/schemas/userNames';
+import type { UserOrganizationResponse } from './generated/schemas/userOrganizationResponse';
 import type { UserTokensResponse } from './generated/schemas/userTokensResponse';
+import type { CreateTeamRequest } from './generated/schemas/createTeamRequest';
+import type { InviteToTeamRequest } from './generated/schemas/inviteToTeamRequest';
+import type { PatchTeamRequest } from './generated/schemas/patchTeamRequest';
+import type { PatchTeamUserTierRequest } from './generated/schemas/patchTeamUserTierRequest';
+import type { Team } from './generated/schemas/team';
+import type { TeamInvitesResponse } from './generated/schemas/teamInvitesResponse';
+import type { TeamWithMembers } from './generated/schemas/teamWithMembers';
 
 const authHost = SERVER_HOSTS['auth-service'];
 
@@ -117,6 +134,14 @@ export async function getAccessToken(): Promise<string | null> {
   return accessToken;
 }
 
+export type { GetLegacyUserPermissionsResponse, UserOrganizationResponse };
+
+export type PatchSubscriptionTierErrorCode =
+  | 'TIER_UNCHANGED'
+  | 'USER_IN_TEAM'
+  | 'NO_SUBSCRIPTION'
+  | 'UPDATE_IN_PROGRESS';
+
 export const authServiceClient = {
   async logout() {
     setAccessTokenData(null);
@@ -125,24 +150,19 @@ export const authServiceClient = {
       (result) => result
     );
   },
-  getUserInfo: cache(
-    async function getUserInfo() {
-      return mapOk(
-        await fetchWithAuth<Partial<GetUserInfo>>(`${authHost}/user/me`, {
-          method: 'GET',
-        }),
-        (data) => ({
-          authenticated: !!data.user_id,
-          permissions: data.permissions || [],
-          userId: data.user_id,
-          organizationId: data.organization_id ?? undefined,
-        })
-      );
-    },
-    {
-      minutes: 15,
-    }
-  ),
+  async getUserInfo() {
+    return mapOk(
+      await fetchWithAuth<Partial<GetUserInfo>>(`${authHost}/user/me`, {
+        method: 'GET',
+      }),
+      (data) => ({
+        authenticated: !!data.user_id,
+        permissions: data.permissions || [],
+        userId: data.user_id,
+        organizationId: data.organization_id ?? undefined,
+      })
+    );
+  },
   async sessionLogin(args: { session_code: string }) {
     const maybeResult = await authApiFetch<UserTokensResponse>(
       `/session/login/${args.session_code}`
@@ -201,11 +221,15 @@ export const authServiceClient = {
       },
     });
   },
-  async postProfilePictures(args: GetProfilePicturesRequestBody) {
+  async postProfilePictures(
+    args: GetProfilePicturesRequestBody,
+    init?: SafeFetchInit
+  ) {
     return mapOk(
       await fetchWithAuth<ProfilePictures>(
         `${authHost}/user/profile_pictures`,
         {
+          ...init,
           method: 'POST',
           body: JSON.stringify(args),
         }
@@ -291,7 +315,7 @@ export const authServiceClient = {
   async macroApiToken() {
     const accessToken = await getAccessToken();
     if (!accessToken) {
-      console.warn('No access token found, fetching with cookies');
+      logger.warn('No access token found, fetching with cookies');
       return authApiFetch<MacroApiTokenResponse>('/jwt/macro_api_token');
     }
 
@@ -318,6 +342,369 @@ export const authServiceClient = {
         body: JSON.stringify(args),
       }),
       (result) => result
+    );
+  },
+
+  async patchAiConsent(args: { aiDataConsent: boolean }) {
+    return mapOk(
+      await fetchWithAuth<EmptyResponse>(`${authHost}/user/ai_consent`, {
+        method: 'PATCH',
+        body: JSON.stringify(args),
+      }),
+      (result) => result
+    );
+  },
+
+  // HTTP methods (migrated from RPC)
+  async getLegacyUserPermissions() {
+    const result = await fetchWithAuth<GetLegacyUserPermissionsResponse>(
+      `${authHost}/user/legacy_user_permissions`,
+      { method: 'GET' }
+    );
+
+    return mapOk(result, (data) => ({
+      id: data.userId,
+      permissions: data.permissions,
+      email: data.email,
+      name: data.name,
+      licenseStatus: data.licenseStatus,
+      tutorialComplete: data.tutorialComplete,
+      group: data.group,
+      hasChromeExt: data.hasChromeExt,
+      authenticated: !!data.userId,
+      userId: data.userId,
+      hasTrialed: data.hasTrialed,
+      aiDataConsent: data.aiDataConsent,
+      referralCode: data.referralCode,
+    }));
+  },
+
+  async getOrganization() {
+    const response = await fetchWithAuth<UserOrganizationResponse>(
+      `${authHost}/user/organization`,
+      { method: 'GET' }
+    );
+
+    // If the response is an error, treat as no organization (204 No Content or other errors)
+    if (!isOk(response)) {
+      return ok({
+        organizationId: undefined as string | undefined,
+        organizationName: undefined as string | undefined,
+      });
+    }
+
+    return ok({
+      organizationId: response[1].organizationId
+        ? String(response[1].organizationId)
+        : undefined,
+      organizationName: response[1].organizationName as string | undefined,
+    });
+  },
+
+  async completeOnboarding(args: PatchUserOnboardingRequest) {
+    return mapOk(
+      await fetchWithAuth<EmptyResponse>(`${authHost}/user/onboarding`, {
+        method: 'PATCH',
+        body: JSON.stringify(args),
+      }),
+      () => undefined
+    );
+  },
+
+  async setGroup(args: PatchUserGroupRequest) {
+    return mapOk(
+      await fetchWithAuth<EmptyResponse>(`${authHost}/user/group`, {
+        method: 'PATCH',
+        body: JSON.stringify(args),
+      }),
+      () => undefined
+    );
+  },
+
+  async sendReferralInvite(recipient: string) {
+    return mapOk(
+      await fetchWithAuth<EmptyResponse>(`${authHost}/referral/send`, {
+        method: 'POST',
+        body: JSON.stringify({ recipient }),
+      }),
+      () => undefined
+    );
+  },
+
+  // Stripe HTTP methods (replacing RPC calls)
+  async createCheckoutSession(args: {
+    successUrl: string;
+    cancelUrl: string;
+    discount?: string | null;
+    metadata?: {
+      gaClientId?: string | null;
+      fbp?: string | null;
+      fbc?: string | null;
+    };
+    tier?: string;
+  }) {
+    return mapOk(
+      await fetchWithAuth<{ url: string }>(`${authHost}/user/stripe/checkout`, {
+        method: 'POST',
+        body: JSON.stringify({
+          successUrl: args.successUrl,
+          cancelUrl: args.cancelUrl,
+          discount: args.discount ?? undefined,
+          metadata: args.metadata,
+          tier: args.tier ?? undefined,
+        }),
+      }),
+      (result) => result.url
+    );
+  },
+
+  async createPortalSession(args: { returnUrl: string }) {
+    return mapOk(
+      await fetchWithAuth<{ url: string }>(`${authHost}/user/stripe/portal`, {
+        method: 'POST',
+        body: JSON.stringify({
+          returnUrl: args.returnUrl,
+        }),
+      }),
+      (result) => result.url
+    );
+  },
+
+  /**
+   * Patches the current user's subscription tier. Backend swaps both the RBAC role and
+   * Stripe subscription line item; caller should invalidate user info afterwards so the
+   * new permissions are picked up.
+   *
+   * Maps each distinct backend failure (distinguished by HTTP status) to a semantic code
+   * the UI can switch on. Uses `_fetchWithAuth` directly so the `CustomErrorCode` generic
+   * survives the module-level `fetchWithAuth` cast.
+   */
+  async patchSubscriptionTier(args: PatchSubscriptionTierRequest) {
+    return _fetchWithAuth<{}, PatchSubscriptionTierErrorCode>(
+      `${authHost}/user/stripe/subscription`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify(args),
+        errorResponseHandler: async (response) => {
+          // Custom handler fully replaces fetchWithAuth's default mapping, so preserve
+          // the base cases we still want (401/500) alongside our endpoint-specific codes.
+          switch (response.status) {
+            case 400:
+              return {
+                code: 'TIER_UNCHANGED',
+                message: 'Subscription is already on the requested tier',
+              };
+            case 401:
+              return { code: 'UNAUTHORIZED', message: 'Unauthorized access' };
+            case 403:
+              return {
+                code: 'USER_IN_TEAM',
+                message:
+                  'User is a member of a team; tier is managed by the team owner',
+              };
+            case 404:
+              return {
+                code: 'NO_SUBSCRIPTION',
+                message: 'User does not have an active subscription',
+              };
+            case 409:
+              return {
+                code: 'UPDATE_IN_PROGRESS',
+                message:
+                  'Another subscription update is already in progress for this user',
+              };
+            case 500:
+              return {
+                code: 'SERVER_ERROR',
+                message: 'Internal server error',
+              };
+            default:
+              return {
+                code: 'HTTP_ERROR',
+                message: `HTTP error! status: ${response.status}`,
+              };
+          }
+        },
+      }
+    );
+  },
+
+  /**
+   * Initializes the github account link for the user.
+   * Returns the url you need to redirect user to to start the link.
+   */
+  async initGithubLink(originalUrl?: string) {
+    const url = originalUrl
+      ? `${authHost}/link/github?original_url=${encodeURIComponent(originalUrl)}`
+      : `${authHost}/link/github`;
+    return mapOk(
+      await fetchWithAuth<InitGithubLinkResponse>(url, {
+        method: 'POST',
+      }),
+      (result) => result.authorization_url
+    );
+  },
+
+  /**
+   * Deletes a github link for a user
+   * NOTE: this does not delete the github application from being installed on a teams repository
+   */
+  async deleteGithubLink() {
+    return mapOk(
+      await fetchWithAuth<{}>(`${authHost}/link/github`, {
+        method: 'DELETE',
+      }),
+      (_result) => {}
+    );
+  },
+
+  async sendMobileWelcomeEmail(email: string) {
+    return safeFetch<
+      SendMobileWelcomeEmailResponse,
+      'RATE_LIMITED' | 'INVALID_EMAIL'
+    >(
+      `${authHost}/mobile-welcome-email`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ email }),
+        credentials: 'include',
+      },
+      async (response) => {
+        if (response.status === 429) {
+          return { code: 'RATE_LIMITED', message: 'Rate limit exceeded' };
+        }
+        if (response.status === 400) {
+          return { code: 'INVALID_EMAIL', message: 'Invalid email address' };
+        }
+        return {
+          code: 'HTTP_ERROR',
+          message: `HTTP error! status: ${response.status}`,
+        };
+      }
+    );
+  },
+
+  async getUserTeams() {
+    return mapOk(
+      await fetchWithAuth<Team[]>(`${authHost}/team/user`, { method: 'GET' }),
+      (result) => result
+    );
+  },
+
+  async getUserInvites() {
+    return mapOk(
+      await fetchWithAuth<TeamInvitesResponse>(
+        `${authHost}/team/user/invites`,
+        {
+          method: 'GET',
+        }
+      ),
+      (result) => result
+    );
+  },
+
+  async getTeam(teamId: string) {
+    return mapOk(
+      await fetchWithAuth<TeamWithMembers>(`${authHost}/team/${teamId}`, {
+        method: 'GET',
+      }),
+      (result) => result
+    );
+  },
+
+  async getTeamInvites(teamId: string) {
+    return mapOk(
+      await fetchWithAuth<TeamInvitesResponse>(
+        `${authHost}/team/${teamId}/invites`,
+        { method: 'GET' }
+      ),
+      (result) => result
+    );
+  },
+
+  async createTeam(args: CreateTeamRequest) {
+    return mapOk(
+      await fetchWithAuth<Team>(`${authHost}/team`, {
+        method: 'POST',
+        body: JSON.stringify(args),
+      }),
+      (result) => result
+    );
+  },
+
+  async joinTeam(teamInviteId: string) {
+    return mapOk(
+      await fetchWithAuth<{}>(`${authHost}/team/join/${teamInviteId}`, {
+        method: 'GET',
+      }),
+      () => undefined
+    );
+  },
+
+  async rejectInvitation(teamInviteId: string) {
+    return mapOk(
+      await fetchWithAuth<{}>(`${authHost}/team/join/${teamInviteId}`, {
+        method: 'DELETE',
+      }),
+      () => undefined
+    );
+  },
+
+  async patchTeam(teamId: string, args: PatchTeamRequest) {
+    return mapOk(
+      await fetchWithAuth<{}>(`${authHost}/team/${teamId}`, {
+        method: 'PATCH',
+        body: JSON.stringify(args),
+      }),
+      () => undefined
+    );
+  },
+
+  async patchTeamUserTier(teamId: string, args: PatchTeamUserTierRequest) {
+    return mapOk(
+      await fetchWithAuth<{}>(`${authHost}/team/${teamId}/tier`, {
+        method: 'PATCH',
+        body: JSON.stringify(args),
+      }),
+      () => undefined
+    );
+  },
+
+  async inviteToTeam(teamId: string, args: InviteToTeamRequest) {
+    return mapOk(
+      await fetchWithAuth<{}>(`${authHost}/team/${teamId}/invite`, {
+        method: 'POST',
+        body: JSON.stringify(args),
+      }),
+      () => undefined
+    );
+  },
+
+  async deleteTeamInvite(teamId: string, teamInviteId: string) {
+    return mapOk(
+      await fetchWithAuth<{}>(
+        `${authHost}/team/${teamId}/invite/${teamInviteId}`,
+        { method: 'DELETE' }
+      ),
+      () => undefined
+    );
+  },
+
+  async removeUserFromTeam(teamId: string, userId: string) {
+    return mapOk(
+      await fetchWithAuth<{}>(`${authHost}/team/${teamId}/remove/${userId}`, {
+        method: 'DELETE',
+      }),
+      () => undefined
+    );
+  },
+
+  async deleteTeam(teamId: string) {
+    return mapOk(
+      await fetchWithAuth<{}>(`${authHost}/team/${teamId}`, {
+        method: 'DELETE',
+      }),
+      () => undefined
     );
   },
 };

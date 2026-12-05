@@ -2,10 +2,9 @@
  * @file This component rendered the accessory for the code nodes - a copy button and a syntax highlighting
  * language selector.
  */
-
 import { isInBlock, useIsNestedBlock } from '@core/block';
-import { DeprecatedIconButton } from '@core/component/DeprecatedIconButton';
-import { DeprecatedTextButton } from '@core/component/DeprecatedTextButton';
+import { cn } from '@ui/utils/classname';
+
 import { DropdownMenuContent, MenuItem } from '@core/component/Menu';
 import { toast } from '@core/component/Toast/Toast';
 import { ENABLE_SVG_PREVIEW } from '@core/constant/featureFlags';
@@ -33,8 +32,8 @@ import {
 } from '@lexical-core';
 import {
   $getNodeByKey,
-  type EditorThemeClasses,
   type LexicalEditor,
+  type EditorThemeClasses,
   type NodeKey,
 } from 'lexical';
 import {
@@ -48,6 +47,7 @@ import {
 import { Dynamic } from 'solid-js/web';
 import { glueToElement } from '../../directive/glueToElement';
 import { autoRegister } from '../../plugins/shared/utils';
+import { Button } from '@ui/components/Button';
 
 false && glueToElement;
 
@@ -76,7 +76,7 @@ const LanguageIcons: Record<
 
 function StaticLabel(props: { language: SupportedLanguage }) {
   return (
-    <div class="text-sm font-sans font-medium flex items-center gap-2 p-2 text-ink-extra-muted">
+    <div class="text-xs font-sans font-medium flex items-center gap-1 p-2 text-ink-extra-muted/50">
       <Dynamic component={LanguageIcons[props.language]} class="size-4" />
       <span>{LanguageDefinitions[props.language].label}</span>
     </div>
@@ -107,18 +107,22 @@ export function CodeLanguageSelector(props: {
           when={editable()}
           fallback={<StaticLabel language={validCurrentLanguage()} />}
         >
-          <DeprecatedTextButton
-            // TODO: Icon mapping moved to frontend package
-            icon={LanguageIcons[validCurrentLanguage()]}
-            theme="extraMuted"
-            text={LanguageDefinitions[validCurrentLanguage()].label}
-            showChevron
+          <Button
+            variant="ghost"
+            size="sm"
+            class="text-ink-extra-muted/50 rounded-xs p-1.5"
             tabIndex={-1}
-          />
+          >
+            <Dynamic
+              component={LanguageIcons[validCurrentLanguage()]}
+              class="size-4"
+            />
+            <span>{LanguageDefinitions[validCurrentLanguage()].label}</span>
+          </Button>
         </Show>
       </DropdownMenu.Trigger>
       <DropdownMenu.Portal>
-        <DropdownMenuContent class="w-42 z-[1200]">
+        <DropdownMenuContent class="w-42 z-1200">
           <For
             each={Object.entries(LanguageDefinitions).filter(
               ([, info]) => info.show
@@ -222,21 +226,23 @@ export function CodeBoxAccessory(props: {
     <Show when={!isNested}>
       <div
         class="fixed pointer-events-none md-code-box-header"
-        use:glueToElement={{
-          element: () => props.floatRef,
-          editor: props.editor,
+        ref={(el) => {
+          glueToElement(el, () => ({
+            editor: props.editor,
+            element: () => props.floatRef,
+          }));
         }}
       >
-        <div class="w-full flex justify-between content-center items-center p-1 pointer-events-auto text-ink-extra-muted">
+        <div class="w-full flex justify-between content-center items-start p-1 pointer-events-auto text-ink-extra-muted/50">
           <CodeLanguageSelector
             language={language}
             setLanguage={setLanguageOnNode}
             editor={props.editor}
           />
-          <div class="flex gap-2 items-center">
+          <div class="flex gap-2 items-center h-full">
             <Show when={showPreviewToggle()}>
               <div class="flex items-center gap-2">
-                <div class="text-xs text-ink-extra-muted">Preview</div>
+                <div class="text-xs text-ink-extra-muted/50">Preview</div>
                 <Switch
                   checked={isPreviewMode()}
                   onChange={(enabled) => {
@@ -245,22 +251,25 @@ export function CodeBoxAccessory(props: {
                   }}
                 >
                   <Switch.Input class="sr-only" />
-                  <Switch.Control class="inline-flex h-4 w-8 hover:ring-1 hover:ring-edge rounded-full border-2 border-transparent transition-colors bg-edge focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 data-[checked]:bg-accent">
-                    <Switch.Thumb class="block h-3 w-3 rounded-full bg-dialog transition-transform data-[checked]:translate-x-4" />
+                  <Switch.Control class="inline-flex h-4 w-8 hover:ring-1 hover:ring-edge rounded-full border-2 border-transparent transition-colors bg-edge focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 data-checked:bg-accent">
+                    <Switch.Thumb class="block h-3 w-3 rounded-full bg-dialog transition-transform data-checked:translate-x-4" />
                   </Switch.Control>
                 </Switch>
               </div>
             </Show>
-            <DeprecatedIconButton
-              theme="extraMuted"
-              icon={Copy}
-              tooltip={{ label: 'Copy Code' }}
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              class="text-ink-extra-muted/50 rounded-xs h-full"
+              tooltip="Copy Code"
               on:click={(e) => {
                 e.stopPropagation();
                 e.preventDefault();
                 copyCode();
               }}
-            />
+            >
+              <Copy />
+            </Button>
           </div>
         </div>
         <Show when={isPreviewMode() && showPreviewToggle()}>
@@ -295,7 +304,7 @@ function SvgPreview(props: { svgContent: () => string; overlay?: boolean }) {
     const content = props.svgContent();
     if (!content.trim()) {
       return (
-        <div class="flex items-center justify-center h-full text-ink-muted text-sm">
+        <div class="flex items-center justify-center h-full text-ink-extra-muted/50 text-sm">
           No SVG content
         </div>
       );
@@ -386,7 +395,7 @@ export const StaticCodeBoxAccessory = (props: {
     }
   };
 
-  const textColor = () => 'text-ink-extra-muted';
+  const textColor = () => 'text-ink-extra-muted/50';
   const language = () => normalizedLanguage(props.language);
 
   const showPreviewToggle = () => {
@@ -396,36 +405,38 @@ export const StaticCodeBoxAccessory = (props: {
   return (
     <>
       <div
-        class={`md-code-box-header w-full flex absolute top-0 left-0 justify-between content-center items-center p-1 pointer-events-auto select-none ${textColor()}`}
+        class={cn(
+          'md-code-box-header w-full flex absolute top-0 left-0 justify-between content-center items-center p-1 pointer-events-auto select-none',
+          textColor()
+        )}
         ref={ref}
       >
         <StaticLabel language={language()} />
         <div class="flex gap-2 items-center">
           <Show when={showPreviewToggle()}>
             <div class="flex items-center gap-2">
-              <div class={`text-xs ${textColor()}`}>Preview</div>
+              <div class={cn('text-xs', textColor())}>Preview</div>
               <Switch checked={isPreviewMode()} onChange={setIsPreviewMode}>
                 <Switch.Input class="sr-only" />
-                <Switch.Control
-                  class={`inline-flex h-4 w-8 hover:ring-1 hover:ring-edge rounded-full border-2 border-transparent transition-colors bg-edge focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 data-[checked]:bg-accent`}
-                >
-                  <Switch.Thumb
-                    class={`block h-3 w-3 rounded-full transition-transform data-[checked]:translate-x-4 bg-dialog`}
-                  />
+                <Switch.Control class="inline-flex h-4 w-8 hover:ring-1 hover:ring-edge rounded-full border-2 border-transparent transition-colors bg-edge focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 data-checked:bg-accent">
+                  <Switch.Thumb class="block h-3 w-3 rounded-full transition-transform data-checked:translate-x-4 bg-dialog" />
                 </Switch.Control>
               </Switch>
             </div>
           </Show>
-          <DeprecatedIconButton
-            theme="extraMuted"
-            icon={() => <Copy class={`size-5 ${textColor()}`} />}
-            tooltip={{ label: 'Copy Code' }}
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            class="text-ink-extra-muted/50 rounded-xs h-full"
+            tooltip="Copy Code"
             on:click={(e) => {
               e.stopPropagation();
               e.preventDefault();
               copyCode();
             }}
-          />
+          >
+            <Copy />
+          </Button>
         </div>
       </div>
       <Show when={isPreviewMode() && showPreviewToggle()}>

@@ -1,35 +1,41 @@
+import { cn } from '@ui/utils/classname';
 import { DeprecatedIconButton } from '@core/component/DeprecatedIconButton';
 import { StaticMarkdown } from '@core/component/LexicalMarkdown/component/core/StaticMarkdown';
 import { channelTheme } from '@core/component/LexicalMarkdown/theme';
 import { DEV_MODE_ENV } from '@core/constant/featureFlags';
-import { SERVER_HOSTS } from '@core/constant/servers';
+import {
+  fetchImagesViaPlatform,
+  resolveCidImages,
+} from '../util/resolveEmailImages';
 import {
   parseEmailContent,
   processEmailColors,
   type ThemeColorParams,
 } from '@core/email';
-import DotsThree from '@icon/regular/dots-three.svg';
-import type { MessageWithBodyReplyless } from '@service-email/generated/schemas';
-import { useEmail } from '@service-gql/client';
+import DotsThree from '@icon/light/dots-three-light.svg';
+import type { ApiMessage } from '@service-email/generated/schemas';
+import { useEmail } from '@core/context/user';
 import {
   type Accessor,
   createEffect,
   createMemo,
   createSignal,
   Match,
+  onCleanup,
   Show,
   Switch,
   untrack,
 } from 'solid-js';
-import { themeReactive } from '../../block-theme/signals/themeReactive';
-import { themeUpdate } from '../../block-theme/signals/themeSignals';
+import { themeReactive } from '../../theme/signals/themeReactive';
+import { themeUpdate } from '../../theme/signals/themeSignals';
 
 interface EmailMessageBodyProps {
-  message: MessageWithBodyReplyless;
+  message: ApiMessage;
   isBodyExpanded: Accessor<boolean>;
   setExpandedMessageBody: (id: string) => void;
   setFocusedMessageId: (messageID: string | undefined) => void;
   isFirstMessageInThread: boolean;
+  isFocused: boolean;
 }
 
 export function EmailMessageBody(props: EmailMessageBodyProps) {
@@ -105,10 +111,14 @@ export function EmailMessageBody(props: EmailMessageBodyProps) {
   // TODO it might be nice to do some additional checks here, e.g. check if this message was sent from a user that the user has sent a message to before.
   const isPersonal = createMemo(() => {
     return (
-      (props.message.from?.email === userEmail() ||
-        props.message.labels.some((l) => l.name === 'CATEGORY_PERSONAL')) &&
-      !parsedBodyHtml()?.hasTable
+      props.message.from?.email === userEmail() ||
+      props.message.labels.some((l) => l.name === 'CATEGORY_PERSONAL')
     );
+  });
+
+  const isMacroSender = createMemo(() => {
+    const senderEmail = props.message.from?.email?.toLowerCase();
+    return senderEmail?.endsWith('@macro.com') ?? false;
   });
 
   const host = createMemo(() => {
@@ -117,47 +127,56 @@ export function EmailMessageBody(props: EmailMessageBodyProps) {
     const shadow = hostContainer.attachShadow({ mode: 'open' });
     // Style that uses a CSS variable to control image visibility
     const styleEl = document.createElement('style');
-    styleEl.textContent = `img{display: var(--macro-email-img-display, initial);}`;
+    // Normalize font in email
+    const fontOverride =
+      isPersonal() && !isMacroSender()
+        ? `*:not(code):not(pre):not(code *):not(pre *):not([data-macro-btn]){font-family: system-ui, sans-serif !important; font-size: inherit !important; line-height: 1.5 !important;}`
+        : '';
+    styleEl.textContent = `img{display: var(--macro-email-img-display, initial); max-width: 100% !important; height: auto !important;}${fontOverride}`;
     shadow.appendChild(styleEl);
     const messageDiv = document.createElement('div');
     messageDiv.innerHTML = source()?.mainContent ?? '';
+    // Mark button-like anchors so the font override doesn't break their sizing
+    for (const a of messageDiv.querySelectorAll<HTMLAnchorElement>(
+      'a[style]'
+    )) {
+      if (a.style.backgroundColor) {
+        a.dataset.macroBtn = '';
+        for (const child of a.querySelectorAll('*')) {
+          (child as HTMLElement).dataset.macroBtn = '';
+        }
+      }
+    }
+    // Open links in a new tab instead of navigating the current one
+    for (const a of messageDiv.querySelectorAll('a[href]')) {
+      a.setAttribute('target', '_blank');
+      a.setAttribute('rel', 'noopener noreferrer');
+    }
     messageDiv.style.userSelect = 'text';
     messageDiv.style.cursor = 'var(--cursor-auto)';
-    messageDiv.style.overflow = 'auto';
     shadow.appendChild(messageDiv);
     return hostContainer;
   });
 
-  // Resolve inline images that reference attachments via cid: URLs
+  // Resolve images in two sequential steps, resolving cid urls and then fetching images on tauri via plaformFetch
   createEffect(() => {
     const root = host().shadowRoot;
-    if (root) {
-      queueMicrotask(() => {
-        // Build a map from normalized content-id => sfs_id
-        const contentIdToSfsId = new Map<string, string>();
-        for (const att of props.message.attachments ?? []) {
-          const contentId = att.content_id;
-          const sfsId = att.sfs_id;
-          if (!contentId || !sfsId) continue;
-          const normalized = contentId.replace(/[<>]/g, '');
-          contentIdToSfsId.set(normalized, sfsId);
-        }
+    if (!root) return;
+    const attachments = props.message.attachments;
 
-        const images = root.querySelectorAll('img[src^="cid:"]');
-        for (const img of images) {
-          if (!(img instanceof HTMLImageElement)) continue;
-          if (img.dataset.cidResolved === 'true') continue;
-          const src = img.getAttribute('src');
-          if (!src?.startsWith('cid:')) continue;
-          const rawCid = src.slice(4);
-          const normalizedCid = rawCid.replace(/[<>]/g, '');
-          const sfsId = contentIdToSfsId.get(normalizedCid);
-          if (!sfsId) continue;
-          img.src = `${SERVER_HOSTS['static-file']}/file/${sfsId}`;
-          img.dataset.cidResolved = 'true';
-        }
-      });
-    }
+    const blobUrls: string[] = [];
+    let disposed = false;
+    onCleanup(() => {
+      disposed = true;
+      for (const url of blobUrls) URL.revokeObjectURL(url);
+    });
+
+    queueMicrotask(async () => {
+      if (disposed) return;
+      resolveCidImages(root, attachments);
+      if (disposed) return;
+      await fetchImagesViaPlatform(root, blobUrls, () => disposed);
+    });
   });
 
   // Process the email colors when: the theme changes, or the source HTML changes.
@@ -166,7 +185,7 @@ export function EmailMessageBody(props: EmailMessageBodyProps) {
     showFullHTML();
     const root = host().shadowRoot;
     if (root) {
-      if (isPersonal()) {
+      if (isPersonal() || !source()?.hasTable) {
         queueMicrotask(() => {
           untrack(() => {
             const theme: ThemeColorParams = {
@@ -181,7 +200,7 @@ export function EmailMessageBody(props: EmailMessageBodyProps) {
             processEmailColors(root, theme);
           });
         });
-      } else if (source()?.hasTable) {
+      } else {
         const contentWrapper = root.querySelector('div');
         if (contentWrapper instanceof HTMLElement) {
           contentWrapper.style.setProperty(
@@ -206,9 +225,78 @@ export function EmailMessageBody(props: EmailMessageBodyProps) {
     );
   });
 
+  // Scale down wide HTML emails to fit the container width (like Gmail on mobile)
+  createEffect(() => {
+    const container = host();
+    // Re-run when source changes
+    source();
+
+    const clearScale = () => {
+      const root = container.shadowRoot;
+      if (!root) return;
+      const messageDiv = root.querySelector('div');
+      if (messageDiv instanceof HTMLElement) {
+        messageDiv.style.zoom = '';
+        messageDiv.style.overflow = '';
+      }
+    };
+
+    if (!props.isBodyExpanded()) {
+      clearScale();
+      return;
+    }
+
+    const applyScale = () => {
+      const root = container.shadowRoot;
+      if (!root) return;
+      const messageDiv = root.querySelector('div');
+      if (!messageDiv || !(messageDiv instanceof HTMLElement)) return;
+
+      // Reset any previous scaling before measuring
+      messageDiv.style.zoom = '';
+      messageDiv.style.overflow = '';
+
+      const containerWidth = container.clientWidth;
+      const contentWidth = messageDiv.scrollWidth;
+
+      if (containerWidth > 0 && contentWidth > containerWidth) {
+        const scale = containerWidth / contentWidth;
+        // Use zoom instead of transform: scale() so that backgrounds,
+        // borders, and layout all shrink together without clipping.
+        messageDiv.style.zoom = `${scale}`;
+      } else {
+        messageDiv.style.overflow = 'auto';
+      }
+    };
+
+    // Re-run on container resize (e.g. orientation change, split resize)
+    const resizeObserver = new ResizeObserver(() => applyScale());
+    resizeObserver.observe(container);
+
+    // Re-run when images inside the shadow DOM finish loading
+    const root = container.shadowRoot;
+    const images = root ? Array.from(root.querySelectorAll('img')) : [];
+    const onImageLoad = () => applyScale();
+    for (const img of images) {
+      if (!img.complete) {
+        img.addEventListener('load', onImageLoad);
+      }
+    }
+
+    // Initial measurement after layout
+    requestAnimationFrame(() => applyScale());
+
+    onCleanup(() => {
+      resizeObserver.disconnect();
+      for (const img of images) {
+        img.removeEventListener('load', onImageLoad);
+      }
+    });
+  });
+
   return (
     <div
-      class="flex flex-col pt-2"
+      class="ph-no-capture flex flex-col pt-2"
       onPointerDown={() => {
         if (!props.isBodyExpanded() && props.message.db_id) {
           props.setExpandedMessageBody(props.message.db_id);
@@ -219,7 +307,7 @@ export function EmailMessageBody(props: EmailMessageBodyProps) {
       }}
     >
       <div
-        class="text-sm relative"
+        class="relative"
         classList={{
           isPersonal: isPersonal(),
           'line-clamp-3': !props.isBodyExpanded(),
@@ -248,12 +336,14 @@ export function EmailMessageBody(props: EmailMessageBodyProps) {
           <Match when={true}>{host()}</Match>
         </Switch>
         <Show when={!showFullHTML() && hasHiddenReplyStructure()}>
-          <div class="flex items-center gap-2">
+          <div class="flex items-center gap-2 mt-2">
             <DeprecatedIconButton
               theme="clear"
               icon={DotsThree}
               onclick={() => setShowFullHTML(true)}
-              iconSize={12}
+              iconSize={15}
+              size="xxs"
+              class={cn(props.isFocused ? 'hover:bg-panel' : 'hover:bg-active')}
             />
           </div>
         </Show>

@@ -14,7 +14,7 @@ import type {
 } from '@block-pdf/type/comments';
 import type { IPlaceable, IThreadPlaceable } from '@block-pdf/type/placeables';
 import { createBlockMemo } from '@core/block';
-import { useUserId } from '@service-gql/client';
+import { useUserId } from '@core/context/user';
 import {
   anchorsResource,
   commentThreadsResource,
@@ -180,7 +180,7 @@ export const freeComments = createBlockMemo(() => {
         text: '',
         owner: userId,
         author: userId,
-        createdAt: Date.now(),
+        createdAt: new Date(),
         isNew: true,
         children: [],
         threadId: -1,

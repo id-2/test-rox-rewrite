@@ -3,7 +3,7 @@ import { Bar } from '@core/component/TopBar/Bar';
 import { useContacts } from '@core/user';
 import Refresh from '@phosphor-icons/core/regular/arrow-clockwise.svg?component-solid';
 import Copy from '@phosphor-icons/core/regular/copy.svg?component-solid';
-import { useHistory } from '@service-storage/history';
+import { useHistoryQuery } from '@queries/history/history';
 import { type Component, createSignal, For, type JSX, Show } from 'solid-js';
 
 interface SignalDebugCardProps {
@@ -50,7 +50,7 @@ function SignalDebugCard(props: SignalDebugCardProps) {
       </div>
       <div class="border-t border-edge mt-3 pt-3">
         <details>
-          <summary class="cursor-pointer text-accent text-sm">Raw JSON</summary>
+          <summary class="text-accent text-sm">Raw JSON</summary>
           <div class="mt-2 relative">
             <button
               onClick={copyToClipboard}
@@ -59,7 +59,7 @@ function SignalDebugCard(props: SignalDebugCardProps) {
             >
               <Copy class="w-4 h-4" />
             </button>
-            <pre class="text-xs bg-message p-3 rounded overflow-auto max-h-80 border border-edge/20">
+            <pre class="text-xs bg-message p-3 rounded overflow-auto max-h-80 border border-edge">
               {formatJson(props.data)}
             </pre>
           </div>
@@ -71,7 +71,7 @@ function SignalDebugCard(props: SignalDebugCardProps) {
 
 const DataDebug: Component = () => {
   const contacts = useContacts();
-  const history = useHistory();
+  const historyQuery = useHistoryQuery();
 
   const [_, setRefreshKey] = createSignal(0);
 
@@ -110,8 +110,8 @@ const DataDebug: Component = () => {
           />
 
           <SignalDebugCard
-            title="useHistory()"
-            data={history()}
+            title="useHistoryQuery()"
+            data={historyQuery.data ?? []}
             renderItem={(item) => (
               <div class="bg-surface-secondary p-2 rounded text-sm">
                 <div class="font-medium">{item.name}</div>

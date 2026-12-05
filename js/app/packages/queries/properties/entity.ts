@@ -1,7 +1,7 @@
 import { toast } from '@core/component/Toast/Toast';
 import { throwOnErr } from '@core/util/maybeResult';
-import { type QueryKey, useMutation, useQuery } from '@tanstack/solid-query';
-import type { Accessor } from 'solid-js';
+import { useMutation, useQuery } from '@tanstack/solid-query';
+import { batch, type Accessor } from 'solid-js';
 import {
   entityPropertyFromApi,
   propertyValueToApi,
@@ -9,15 +9,24 @@ import {
 import type {
   Property,
   PropertyApiValues,
+  PropertyDefinitionDomain,
 } from '../../core/component/Properties/types';
+import { isInstantiatedProperty } from '../../core/component/Properties/utils';
 import {
   type PropertiesEntityType,
   propertiesServiceClient,
 } from '../../service-clients/service-properties/client';
 import type { EntityType } from '../../service-clients/service-properties/generated/schemas/entityType';
+import type { SoupPropertyValue } from '../../service-clients/service-storage/generated/schemas/soupPropertyValue';
 import { queryClient } from '../client';
 import { type MutationCallbacks, withCallbacks } from '../utils';
 import { propertiesKeys } from './keys';
+import {
+  getSoupEntityById,
+  optimisticUpdateSoupEntity,
+  invalidateSoupEntity,
+  type SoupTransaction,
+} from '../soup/cache';
 
 export function useEntityPropertiesQuery(
   entityType: Accessor<EntityType>,
@@ -32,6 +41,7 @@ export function useEntityPropertiesQuery(
         queryKey: propertiesKeys.entity({
           entityType: type,
           entityId: id,
+          includeMetadata,
         }).queryKey,
         queryFn: async () => {
           const data = await throwOnErr(
@@ -51,16 +61,6 @@ export function useEntityPropertiesQuery(
   );
 }
 
-function bulkIncludesEntityPredicate(queryKey: QueryKey, entityId: string) {
-  return (
-    queryKey.includes('properties') &&
-    queryKey.includes('bulk') &&
-    queryKey.some(
-      (subKey) => Array.isArray(subKey) && subKey.includes(entityId)
-    )
-  );
-}
-
 export function invalidatePropertiesForEntity(
   entityType: EntityType,
   entityId: string
@@ -68,59 +68,82 @@ export function invalidatePropertiesForEntity(
   queryClient.invalidateQueries({
     queryKey: propertiesKeys.entity({ entityType, entityId }).queryKey,
   });
+}
 
-  // This invalidates any bulk query including this entity
-  queryClient.invalidateQueries({
-    predicate: ({ queryKey }) =>
-      bulkIncludesEntityPredicate(queryKey, entityId),
+function getPropertyDefinitionId(
+  property: Property | PropertyDefinitionDomain
+): string {
+  return isInstantiatedProperty(property)
+    ? property.propertyDefinitionId
+    : property.id;
+}
+
+function optimisticUpdateSoupEntityProperty(
+  entityId: string,
+  propertyDefinitionId: string,
+  value: SoupPropertyValue
+): SoupTransaction | undefined {
+  const current = getSoupEntityById(entityId);
+  if (
+    !current ||
+    current.tag === 'channel' ||
+    current.tag === 'call' ||
+    !current.data.properties
+  ) {
+    return undefined;
+  }
+
+  return optimisticUpdateSoupEntity({
+    tag: current.tag,
+    data: {
+      ...current.data,
+      properties: current.data.properties.map((prop) =>
+        prop.definition.id === propertyDefinitionId ? { ...prop, value } : prop
+      ),
+    },
+    frecency_score: current.frecency_score,
   });
 }
 
-export type SaveEntityPropertyParams = {
-  entityId: string;
-  entityType: EntityType;
-  property: Property;
-  apiValues: PropertyApiValues;
-};
-
-export function useSaveEntityPropertyMutation(
-  callbacks?: MutationCallbacks<void, Error, SaveEntityPropertyParams>
-) {
-  return useMutation(() => ({
-    mutationFn: async (vars: SaveEntityPropertyParams) => {
-      const propertyValue = propertyValueToApi(
-        vars.apiValues,
-        vars.property.isMultiSelect
-      );
-
-      await throwOnErr(
-        async () =>
-          await propertiesServiceClient.setEntityProperty({
-            entity_type: vars.entityType,
-            entity_id: vars.entityId,
-            property_id: vars.property.propertyDefinitionId,
-            body: {
-              value: propertyValue,
-            },
-          })
-      );
-    },
-    ...withCallbacks<void, Error, SaveEntityPropertyParams>(
-      {
-        onError(error) {
-          console.error('Failed to save property', error);
-          toast.failure('Failed to save property');
-        },
-        onSettled: (_data, _error, variables) => {
-          invalidatePropertiesForEntity(
-            variables.entityType,
-            variables.entityId
-          );
-        },
-      },
-      callbacks
-    ),
-  }));
+/**
+ * Converts PropertyApiValues to the SoupProperty value format for optimistic updates.
+ */
+function apiValuesToSoupPropertyValue(
+  apiValues: PropertyApiValues
+): SoupPropertyValue {
+  switch (apiValues.valueType) {
+    case 'STRING':
+      return apiValues.value != null
+        ? { type: 'String', value: apiValues.value }
+        : null;
+    case 'NUMBER':
+      return apiValues.value != null
+        ? { type: 'Number', value: apiValues.value }
+        : null;
+    case 'BOOLEAN':
+      return apiValues.value != null
+        ? { type: 'Boolean', value: apiValues.value }
+        : null;
+    case 'DATE':
+      return apiValues.value != null
+        ? { type: 'Date', value: apiValues.value.toISOString() }
+        : null;
+    case 'SELECT_STRING':
+    case 'SELECT_NUMBER':
+      return apiValues.values != null && apiValues.values.length > 0
+        ? { type: 'SelectOption', value: apiValues.values }
+        : null;
+    case 'ENTITY':
+      return apiValues.refs != null && apiValues.refs.length > 0
+        ? { type: 'EntityReference', value: apiValues.refs }
+        : null;
+    case 'LINK':
+      return apiValues.values != null && apiValues.values.length > 0
+        ? { type: 'Link', value: apiValues.values }
+        : null;
+    default:
+      return null;
+  }
 }
 
 export type DeleteEntityPropertyParams = {
@@ -206,30 +229,103 @@ export type SetPropertyStatusCompleteParams = {
   entityId: string;
 };
 
-/** Sets the status property to complete for an entity (mark as done) */
-export function useSetPropertyStatusCompleteMutation(
-  callbacks?: MutationCallbacks<void, Error, SetPropertyStatusCompleteParams>
+export type BulkSaveEntityPropertiesParams = {
+  properties: Array<{
+    entityId: string;
+    entityType: EntityType;
+    property: Property | PropertyDefinitionDomain;
+    apiValues: PropertyApiValues;
+  }>;
+};
+
+type BulkSaveEntityPropertiesContext = {
+  soupTxns: SoupTransaction[];
+};
+
+/** Saves multiple entity properties in bulk using parallel requests */
+export function useBulkSaveEntityPropertiesMutation(
+  callbacks?: MutationCallbacks<
+    void,
+    Error,
+    BulkSaveEntityPropertiesParams,
+    BulkSaveEntityPropertiesContext
+  >
 ) {
   return useMutation(() => ({
-    mutationFn: async (vars: SetPropertyStatusCompleteParams) => {
-      await throwOnErr(
-        async () =>
-          await propertiesServiceClient.setPropertyStatusComplete({
-            entity_type: vars.entityType,
-            entity_id: vars.entityId,
-          })
+    mutationFn: async (vars: BulkSaveEntityPropertiesParams) => {
+      await Promise.all(
+        vars.properties.map((item) => {
+          const propertyValue = propertyValueToApi(
+            item.apiValues,
+            item.property.isMultiSelect
+          );
+
+          return throwOnErr(
+            async () =>
+              await propertiesServiceClient.setEntityProperty({
+                entity_type: item.entityType,
+                entity_id: item.entityId,
+                property_id: getPropertyDefinitionId(item.property),
+                body: {
+                  value: propertyValue,
+                },
+              })
+          );
+        })
       );
     },
-    ...withCallbacks<void, Error, SetPropertyStatusCompleteParams>(
+    ...withCallbacks<
+      void,
+      Error,
+      BulkSaveEntityPropertiesParams,
+      BulkSaveEntityPropertiesContext
+    >(
       {
-        onError(error) {
-          console.error('Failed to set status complete', error);
+        onMutate: (
+          vars: BulkSaveEntityPropertiesParams
+        ): BulkSaveEntityPropertiesContext => {
+          const soupTxns = batch<SoupTransaction[]>(() => {
+            const txns: SoupTransaction[] = [];
+            for (const item of vars.properties) {
+              const txn = optimisticUpdateSoupEntityProperty(
+                item.entityId,
+                getPropertyDefinitionId(item.property),
+                apiValuesToSoupPropertyValue(item.apiValues)
+              );
+              if (txn) txns.push(txn);
+            }
+            return txns;
+          });
+          return { soupTxns };
         },
-        onSettled: (_data, _error, variables) => {
-          invalidatePropertiesForEntity(
-            variables.entityType,
-            variables.entityId
-          );
+        onError(
+          error: Error,
+          _vars: BulkSaveEntityPropertiesParams,
+          context: BulkSaveEntityPropertiesContext | undefined
+        ) {
+          // Reverse order: later transactions snapshotted state that already
+          // included earlier updates, so they must unwind first.
+          if (context?.soupTxns.length) {
+            batch(() => {
+              for (let i = context.soupTxns.length - 1; i >= 0; i--) {
+                context.soupTxns[i].rollback();
+              }
+            });
+          }
+          console.error('Failed to bulk save properties', error);
+          toast.failure('Failed to save properties');
+        },
+        onSettled: (_data, error, variables) => {
+          if (error) {
+            console.error('Failed bulk save properties', variables, error);
+            toast.failure('Failed to save properties');
+          }
+          batch(() => {
+            for (const p of variables.properties) {
+              invalidatePropertiesForEntity(p.entityType, p.entityId);
+              invalidateSoupEntity(p.entityId);
+            }
+          });
         },
       },
       callbacks

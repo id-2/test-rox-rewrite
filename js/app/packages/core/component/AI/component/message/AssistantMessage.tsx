@@ -1,14 +1,16 @@
 import { useSplitLayout } from '@app/component/split-layout/layout';
-import { structuredOutputCompletion } from '@core/client/structuredOutput';
 import { ChatMessageMarkdown } from '@core/component/AI/component/message/ChatMessageMarkdown';
 import { RenderTool } from '@core/component/AI/component/tool/handler';
+import { useChatContext } from '@core/component/AI/context';
 import { replaceCitations } from '@core/component/LexicalMarkdown/citationsUtils';
 import { ENABLE_TTFT } from '@core/constant/featureFlags';
-import { createFromMarkdownText } from '@core/util/md';
+import { createMarkdownFile } from '@core/util/create';
+import { PulsingStar } from '@entity/components/PulsingStar';
 import CheckIcon from '@phosphor-icons/core/bold/check-bold.svg?component-solid';
 import ClipboardIcon from '@phosphor-icons/core/bold/clipboard-bold.svg?component-solid';
 import NotesIcon from '@phosphor-icons/core/bold/file-md-bold.svg?component-solid';
 import LoadingIcon from '@phosphor-icons/core/bold/spinner-gap-bold.svg?component-solid';
+import { generateTitle } from '@service-cognition/client';
 import type { AssistantMessagePart } from '@service-cognition/generated/schemas/assistantMessagePart';
 import type { ChatMessageContent } from '@service-cognition/generated/schemas/chatMessageContent';
 import type { ChatMessageWithAttachments } from '@service-cognition/generated/schemas/chatMessageWithAttachments';
@@ -19,10 +21,10 @@ import {
   createSignal,
   For,
   Match,
+  mapArray,
   Show,
   Switch,
 } from 'solid-js';
-import { LoadingMessage } from './LoadingMessage';
 
 function messageContentIsEmpty(content: ChatMessageContent) {
   if (typeof content === 'string' || Array.isArray(content)) {
@@ -32,7 +34,7 @@ function messageContentIsEmpty(content: ChatMessageContent) {
   }
 }
 
-function extractMessageText(content: ChatMessageContent) {
+export function extractMessageText(content: ChatMessageContent) {
   if (typeof content === 'string') {
     return content;
   } else if (Array.isArray(content)) {
@@ -40,7 +42,7 @@ function extractMessageText(content: ChatMessageContent) {
       .map((part) => {
         if (part.type === 'text') {
           return part.text;
-        } else if (part.type === 'toolCall') {
+        } else {
           // TODO - handle tool call
           return '';
         }
@@ -57,44 +59,11 @@ export function AssistantMessage(props: {
   isStreaming?: true;
   ttft?: number;
 }) {
-  // const chat = chatStore.get;
-  // const blockData = chatBlockDataSignal.get;
-  // const attachments = () => attachedAttachments() ?? [];
   const [copied, setCopied] = createSignal(false);
   const [isLoading, setIsLoading] = createSignal<boolean>(false);
-
-  // TODO: replace with new layout
-  // const { replaceOrInsertSplit } = useSplitLayout();
-
   let markdownRootRef!: HTMLDivElement;
 
-  // const currentModel = blockData()?.allModels?.find(
-  //   (model) => model.name === props.message.model
-  // ) ?? { name: 'anthropic/claude-sonnet-4', provider: 'anthropic' };
-
-  // TODO
-  // const providerIcon = modelProviderIcon[currentModel];
-  // const isGenerating = createMemo(() => {
-  //   return (
-  //     props.message.id === chat.messages.at(-1)?.id &&
-  //     chat.chatStatus === ChatStatus.Generating
-  //   );
-  // });
-
-  // tool call is complete but the response is not
   const toolUsageMessageIncomplete = createMemo(() => false);
-  //   if (!isGenerating()) return false;
-  //   const lastMessageContent = props.message.content.at(-1);
-  //   if (!lastMessageContent || typeof lastMessageContent === 'string')
-  //     return false;
-  //   if (
-  //     lastMessageContent.type === 'toolCall' ||
-  //     lastMessageContent.type === 'text'
-  //   )
-  //     return false;
-  //   return true;
-  // });
-
   const handleCopy = async () => {
     const text = extractMessageText(props.message.content);
     const cleanedText = text.replace(/\[\[.*?\]\]/g, '');
@@ -137,41 +106,6 @@ export function AssistantMessage(props: {
     }
   };
 
-  async function generateTitleForMarkdown(markdownText: string) {
-    try {
-      const schema = {
-        type: 'object',
-        properties: {
-          title: {
-            type: 'string',
-            description:
-              'A concise and informative title that describes the following markdown text',
-          },
-        },
-        required: ['title'],
-        additionalProperties: false,
-      };
-
-      const result = await structuredOutputCompletion(
-        `Generate a concise and informative title that describes the following markdown text:\n\n${markdownText}`,
-        schema,
-        'markdown_title_generator'
-      );
-
-      if (
-        typeof result === 'object' &&
-        result !== null &&
-        'title' in result &&
-        typeof result.title === 'string'
-      ) {
-        return result.title;
-      }
-    } catch (e) {
-      console.error(e);
-    }
-    return undefined;
-  }
-
   // TODO correctly convert to MD
   const handleEditInMarkdown = createCallback(async () => {
     const { replaceOrInsertSplit } = useSplitLayout();
@@ -180,24 +114,15 @@ export function AssistantMessage(props: {
       extractMessageText(props.message.content)
     );
 
-    const title: string | undefined = await generateTitleForMarkdown(
-      content.replace(/\[\[.*?\]\]/g, '')
-    );
+    const title = await generateTitle(content.replace(/\[\[.*?\]\]/g, ''));
 
-    const maybeDoc = await createFromMarkdownText({
-      markdown: content,
+    const documentId = await createMarkdownFile({
+      content,
       title: title ?? `AI Message`,
-      preserveNewLines: false,
     });
 
-    if ('error' in maybeDoc) {
-      console.error('Error opening AI message in Notes', maybeDoc.error);
-      setIsLoading(false);
-      return;
-    }
-
-    const documentId = maybeDoc.documentId;
     if (!documentId) {
+      console.error('Error opening AI message in Notes');
       setIsLoading(false);
       return;
     }
@@ -210,16 +135,6 @@ export function AssistantMessage(props: {
     setIsLoading(false);
   });
 
-  // ONLY one model for now so don't show icon
-  // const modelIcon = () => {
-  //   const icon: Component | undefined =
-  //     MODEL_PROVIDER_ICON[props.message?.model as Model];
-  //   if (!icon) return MODEL_PROVIDER_ICON[DEFAULT_MODEL];
-  //   return icon;
-  // };
-
-  // const citations = () => webCitations()[props.message.id] ?? [];
-  // const isCitations = () => citations().length > 0;
   return (
     <div
       class="max-w-full flex flex-col justify-start items-start min-w-0 w-full"
@@ -227,7 +142,7 @@ export function AssistantMessage(props: {
     >
       <Switch>
         <Match when={!messageContentIsEmpty(props.message.content)}>
-          <div class="chat-markdown-container max-w-full px-2 w-full">
+          <div class="chat-markdown-container max-w-full px-4 w-full">
             <Switch>
               <Match
                 when={
@@ -263,16 +178,12 @@ export function AssistantMessage(props: {
               </Match>
             </Switch>
             <Show when={toolUsageMessageIncomplete()}>
-              <LoadingMessage attachments={[]} />
+              <PulsingStar animate kind="streamIndicator" />
             </Show>
           </div>
           <Show when={!props.isStreaming}>
-            <div class="flex flex-row w-full justify-start items-center h-[32px] px-2 space-x-2 ">
+            <div class="flex flex-row w-full justify-start items-center h-[32px] px-4 space-x-2 ">
               <div class="flex flex-row space-x-2 items-center text-xs text-ink-muted">
-                {/* Only one model for now so don't show icon */}
-                {/*<Dynamic component={modelIcon()} width={12} height={12} />*/}
-                {/* <p>{modelName()}</p> */}
-
                 <div class="w-fit">
                   <button
                     class="flex flex-row items-center space-x-1 hover:bg-hover hover-transition-bg p-1 text-xs font-sans"
@@ -320,13 +231,25 @@ export function AssistantMessage(props: {
   );
 }
 
+function getAssistantPartKey(
+  part: AssistantMessagePart,
+  counts: Map<AssistantMessagePart['type'], number>
+): string {
+  if (part.type === 'toolCall' || part.type === 'toolCallErr') {
+    return `${part.type}:${part.id}`;
+  }
+
+  const count = counts.get(part.type) ?? 0;
+  counts.set(part.type, count + 1);
+  return `${part.type}:${count}`;
+}
+
 function AssistantMessageParts(props: {
   parts: AssistantMessagePart[];
   message: ChatMessageWithAttachments;
   isStreaming: boolean;
 }) {
-  // const chatId = chatStore.get.id;
-  // if (!chatId) return;
+  const chat = useChatContext();
   const completedToolIds = createMemo(() => {
     const ids = new Set<string>();
     for (const part of props.parts) {
@@ -342,54 +265,101 @@ function AssistantMessageParts(props: {
     (id: string, completed) => completed.has(id)
   );
 
+  const responseById = createMemo(() => {
+    const responseMap = new Map<
+      string,
+      Extract<AssistantMessagePart, { type: 'toolCallResponseJson' }>
+    >();
+
+    for (const part of props.parts) {
+      if (part.type === 'toolCallResponseJson') {
+        responseMap.set(part.id, part);
+      }
+    }
+
+    return responseMap;
+  });
+
+  const parts = createMemo(() => {
+    return props.parts.filter(
+      (part) =>
+        part.type !== 'toolCallResponseJson' && part.type !== 'toolCallErr'
+    );
+  });
+
+  const keyedParts = createMemo(() => {
+    const counts = new Map<AssistantMessagePart['type'], number>();
+    const partsByKey = new Map<string, AssistantMessagePart>();
+    const orderedKeys: string[] = [];
+
+    for (const part of parts()) {
+      const key = getAssistantPartKey(part, counts);
+      orderedKeys.push(key);
+      partsByKey.set(key, part);
+    }
+
+    return { orderedKeys, partsByKey };
+  });
+
+  const stableParts = mapArray(
+    () => keyedParts().orderedKeys,
+    (key) => createMemo(() => keyedParts().partsByKey.get(key))
+  );
+
   return (
-    <For each={props.parts}>
+    <For each={stableParts()}>
       {(part, i) => {
-        if (part.type === 'toolCall') {
-          return (
-            <RenderTool
-              tool_id={part.id}
-              chat_id={'todo'}
-              json={part.json}
-              name={part.name}
-              message_id={props.message.id}
-              part_index={i()}
-              type="call"
-              isComplete={isCompleteSelector(part.id)}
-              renderContext={{
-                renderContext: {
-                  isStreaming: props.isStreaming,
-                },
-              }}
-            />
-          );
-        } else if (part.type === 'toolCallResponseJson') {
-          return (
-            <RenderTool
-              isComplete={true}
-              tool_id={part.id}
-              chat_id={'todo'}
-              json={part.json}
-              name={part.name}
-              message_id={props.message.id}
-              part_index={i()}
-              type="response"
-              renderContext={{
-                renderContext: {
-                  isStreaming: props.isStreaming,
-                },
-              }}
-            />
-          );
-        } else if (part.type === 'text') {
-          if (part.text.trim().length > 0)
-            return (
-              <ChatMessageMarkdown
-                text={part.text}
-                generating={() => props.isStreaming}
-              />
-            );
-        }
+        const currentPart = () => part();
+        if (!currentPart()) return null;
+
+        const type = () => currentPart()?.type;
+
+        return (
+          <Switch>
+            <Match when={type() === 'toolCall'}>
+              {(() => {
+                const toolCall = () =>
+                  currentPart() as Extract<
+                    AssistantMessagePart,
+                    { type: 'toolCall' }
+                  >;
+                return (
+                  <RenderTool
+                    tool_id={toolCall().id}
+                    chat_id={chat.chatId()}
+                    json={toolCall().json}
+                    name={toolCall().name}
+                    response={responseById().get(toolCall().id)}
+                    message_id={props.message.id}
+                    part_index={i()}
+                    isComplete={isCompleteSelector(toolCall().id)}
+                    renderContext={{
+                      renderContext: {
+                        isStreaming: props.isStreaming,
+                      },
+                    }}
+                  />
+                );
+              })()}
+            </Match>
+            <Match when={type() === 'text'}>
+              {(() => {
+                const text = () => {
+                  const p = currentPart();
+                  return p?.type === 'text' ? p.text : '';
+                };
+                return (
+                  <Show when={text().trim().length > 0}>
+                    <ChatMessageMarkdown
+                      text={text()}
+                      generating={() => props.isStreaming}
+                    />
+                  </Show>
+                );
+              })()}
+            </Match>
+          </Switch>
+        );
       }}
     </For>
   );

@@ -2,14 +2,25 @@ import type { CodeFileExtension } from '@block-code/util/languageSupport';
 import { MARKDOWN_LORO_SCHEMA } from '@block-md/definition';
 import { rawStateToLoroSnapshot } from '@core/collab/utils';
 import { createMarkdownStateFromContent } from '@core/component/LexicalMarkdown/collaboration/utils';
+import {
+  PROPERTY_OPTION_IDS,
+  SYSTEM_PROPERTY_IDS,
+} from '@core/component/Properties/constants';
 import { PaywallKey, usePaywallState } from '@core/constant/PaywallState';
-import { invalidateUserQuota } from '@service-auth/userQuota';
+import { isNativeMobilePlatform } from '@core/mobile/isNativeMobilePlatform';
+import {
+  invalidateUserQuota,
+  type UserInfoData,
+  authKeys,
+} from '@queries/auth';
+import { queryClient } from '@queries/client';
 import { cognitionApiServiceClient } from '@service-cognition/client';
 import type { CreateChatRequest } from '@service-cognition/generated/schemas';
+import { DEFAULT_CHAT_NAME } from '@block-chat/definition';
 import { staticFileClient } from '@service-static-files/client';
 import { storageServiceClient } from '@service-storage/client';
 import type { PropertyInput } from '@service-storage/generated/schemas/propertyInput';
-import { postNewHistoryItem } from '@service-storage/history';
+import { postNewHistoryItem } from '@queries/history/history';
 import { uploadToPresignedUrl } from '@service-storage/util/uploadToPresignedUrl';
 import { syncServiceClient } from '@service-sync/client';
 import { contentHash } from './hash';
@@ -18,7 +29,10 @@ import {
   isCodeEditorExtensionSupported,
   isCodeEditorLanguageSupported,
 } from './languageQuery';
+import { isPaymentError } from './handlePaymentError';
 import { err, isErr, ok } from './maybeResult';
+import { refetchSoupEntity } from '@queries/soup/cache';
+import { setPreviewOnCreate } from '@queries/preview/preview';
 
 /**
  * Generate a fake sha256 hash
@@ -36,11 +50,11 @@ type CreateMarkdownFileArgs = {
   title?: string;
   content?: string;
   projectId?: string;
-  isTask?: boolean;
 };
 
 /**
- * Initializes a new markdown file in dss & sync_service given a content string
+ * Initializes a new markdown file in dss & sync_service given a content string.
+ * Use createTask for the task subtype.
  */
 export async function createMarkdownFile(
   args?: CreateMarkdownFileArgs
@@ -58,7 +72,7 @@ export async function createMarkdownFile(
     fileType: 'md',
     sha: fakeSha,
     projectId: args?.projectId,
-    isTask: args?.isTask ?? false,
+    isTask: false,
   });
 
   invalidateUserQuota();
@@ -78,6 +92,13 @@ export async function createMarkdownFile(
   if (isErr(res)) {
     return;
   }
+  setPreviewOnCreate({
+    itemId: documentId,
+    itemType: 'document',
+    name: args?.title ?? '',
+    fileType: 'md',
+  });
+  refetchSoupEntity(documentId, 'document');
   return documentId;
 }
 
@@ -104,11 +125,29 @@ export async function createTask(
 
   if (!snapshot) return;
 
+  // Ensure status is always set, defaulting to NOT_STARTED
+  const existingPropertyValues = args?.propertyValues ?? [];
+  const hasStatus = existingPropertyValues.some(
+    (p) => p.propertyId === SYSTEM_PROPERTY_IDS.STATUS
+  );
+  const propertyValues = hasStatus
+    ? existingPropertyValues
+    : [
+        ...existingPropertyValues,
+        {
+          propertyId: SYSTEM_PROPERTY_IDS.STATUS,
+          value: {
+            type: 'select_option' as const,
+            option_id: PROPERTY_OPTION_IDS.STATUS.NOT_STARTED,
+          },
+        },
+      ];
+
   // Create task with properties in one call
   const result = await storageServiceClient.createTask({
     taskName: args?.title ?? '',
     projectId: args?.projectId,
-    propertyValues: args?.propertyValues,
+    propertyValues,
   });
 
   invalidateUserQuota();
@@ -128,85 +167,61 @@ export async function createTask(
     // Task was created, just without content - still return the id
   }
 
+  setPreviewOnCreate({
+    itemId: documentId,
+    itemType: 'document',
+    name: args?.title ?? '',
+    fileType: 'md',
+    subType: { type: 'task', is_completed: false },
+  });
+  refetchSoupEntity(documentId, 'document');
   return documentId;
 }
 
 export async function createCodeFileFromText({
   code,
   extension,
-  title,
-}: {
-  code: string;
-  title?: string;
-  extension: CodeFileExtension;
-}) {
-  const encoder = new TextEncoder();
-  const buffer = encoder.encode(code);
-  const sha = await contentHash(buffer);
-  if (!isCodeEditorExtensionSupported(extension))
-    return err(
-      'UNSUPPORTED_EXTENSION',
-      `${extension} is not supported by the code block`
-    );
-  // mime types for code blocks are all text, and the backend doesn't care
-  const mimeType = 'text/plain';
-
-  const maybeCode = await storageServiceClient.createDocument({
-    documentName: title ?? 'New Code File',
-    fileType: extension,
-    sha: sha,
-  });
-
-  invalidateUserQuota();
-
-  // TODO: this is kind of odd, since there's an actual code we could use for the paywall, 402 Payment Required
-  if (isErr(maybeCode) && maybeCode[0][0].message.includes('403')) {
-    return err('UNAUTHORIZED', maybeCode[0][0].message);
-  }
-  if (isErr(maybeCode)) return err('SERVER_ERROR', maybeCode[0][0].message);
-  const [, document] = maybeCode;
-  const uploadResult = await uploadToPresignedUrl({
-    presignedUrl: document.presignedUrl,
-    buffer,
-    sha,
-    type: mimeType,
-  });
-  if (isErr(uploadResult)) return err('SERVER_ERROR', 'Failed to upload file');
-  postNewHistoryItem('document', document.metadata.documentId);
-  return ok({ documentId: document.metadata.documentId });
-}
-
-export async function createCodeFileFromTextWithLanguage({
-  code,
   language,
   title,
 }: {
   code: string;
   title?: string;
-  language: string;
+  extension?: CodeFileExtension;
+  language?: string;
 }) {
   const encoder = new TextEncoder();
   const buffer = encoder.encode(code);
   const sha = await contentHash(buffer);
-  if (!isCodeEditorLanguageSupported(language))
-    return err(
-      'UNSUPPORTED_LANGUAGE',
-      `${language} is not supported by the code block`
-    );
-  // mime types for code blocks are all text, and the backend doesn't care
-  const mimeType = 'text/plain';
 
-  const extension = getExtensionForLanguage(language);
-  if (!extension) {
-    return err(
-      'UNSUPPORTED_LANGUAGE',
-      `Could not find file extension for language: ${language}`
-    );
+  let finalExtension: string | undefined = extension;
+
+  if (language && !extension) {
+    if (!isCodeEditorLanguageSupported(language))
+      return err(
+        'UNSUPPORTED_LANGUAGE',
+        `${language} is not supported by the code block`
+      );
+
+    finalExtension = getExtensionForLanguage(language) ?? undefined;
+    if (!finalExtension) {
+      return err(
+        'UNSUPPORTED_LANGUAGE',
+        `Could not find file extension for language: ${language}`
+      );
+    }
   }
+
+  if (!finalExtension || !isCodeEditorExtensionSupported(finalExtension))
+    return err(
+      'UNSUPPORTED_EXTENSION',
+      `${finalExtension ?? 'undefined'} is not supported by the code block`
+    );
+
+  const mimeType = 'text/plain';
 
   const maybeCode = await storageServiceClient.createDocument({
     documentName: title ?? 'New Code File',
-    fileType: extension,
+    fileType: finalExtension,
     sha: sha,
   });
 
@@ -226,6 +241,13 @@ export async function createCodeFileFromTextWithLanguage({
   });
   if (isErr(uploadResult)) return err('SERVER_ERROR', 'Failed to upload file');
   postNewHistoryItem('document', document.metadata.documentId);
+  setPreviewOnCreate({
+    itemId: document.metadata.documentId,
+    itemType: 'document',
+    name: title ?? 'New Code File',
+    fileType: finalExtension,
+  });
+  refetchSoupEntity(document.metadata.documentId, 'document');
   return ok({ documentId: document.metadata.documentId });
 }
 
@@ -259,22 +281,47 @@ export async function createCanvasFileFromJsonString(args: {
   if (isErr(uploadResult)) return { error: 'Failed to upload file.' };
 
   postNewHistoryItem('document', canvas.metadata.documentId);
+  setPreviewOnCreate({
+    itemId: canvas.metadata.documentId,
+    itemType: 'document',
+    name: title ?? 'New Canvas',
+    fileType: 'canvas',
+  });
+  refetchSoupEntity(canvas.metadata.documentId, 'document');
   return { documentId: canvas.metadata.documentId };
 }
 
 export async function createChat(args?: CreateChatRequest) {
   const { showPaywall } = usePaywallState();
+
+  if (!isNativeMobilePlatform()) {
+    const userInfo = queryClient.getQueryData<UserInfoData>(
+      authKeys.userInfo.queryKey
+    );
+    const status = userInfo?.licenseStatus;
+    if (status !== 'trialing' && status !== 'active') {
+      showPaywall(PaywallKey.CHAT_LIMIT);
+      return { error: 'Upgrade required.' };
+    }
+  }
+
   const maybeChat = await cognitionApiServiceClient.createChat(args ?? {});
 
   invalidateUserQuota();
   if (isErr(maybeChat)) {
-    if (maybeChat[0][0].message.includes('403')) {
+    if (isPaymentError(maybeChat)) {
       showPaywall(PaywallKey.CHAT_LIMIT);
     }
     return { error: 'Failed to create chat.' };
   }
   const [, chat] = maybeChat;
   postNewHistoryItem('chat', chat.id);
+  setPreviewOnCreate({
+    itemId: chat.id,
+    itemType: 'chat',
+    name: args?.name ?? DEFAULT_CHAT_NAME,
+  });
+  refetchSoupEntity(chat.id, 'chat');
   return { chatId: chat.id };
 }
 
@@ -288,7 +335,7 @@ export async function createStaticFile(file: File): Promise<string> {
   if (isErr(result)) throw new Error('Failed to upload file');
 
   const { upload_url, id } = result[1];
-  const uploadResult = await staticFileClient.uploadToPresignedUlr({
+  const uploadResult = await staticFileClient.uploadToPresignedUrl({
     url: upload_url,
     blob: file,
   });

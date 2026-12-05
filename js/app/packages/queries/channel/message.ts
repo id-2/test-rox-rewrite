@@ -1,54 +1,436 @@
-import { TrackingEvents, withAnalytics } from '@coparse/analytics';
 import { toast } from '@core/component/Toast/Toast';
+import type { DateValue } from '@core/util/date';
 import { throwOnErr } from '@core/util/maybeResult';
-import { invalidateChannelWithID } from '@queries/channel/channel';
 import { type MutationCallbacks, withCallbacks } from '@queries/utils';
 import {
   commsServiceClient,
+  type ApiChannelMessage,
+  type ApiThreadReply,
   type IdResponse,
   type MessageResponse,
 } from '@service-comms/client';
-import type { PostMessageRequest } from '@service-comms/generated/models';
+import type {
+  ChannelMessage,
+  CountedReaction,
+  PostMessageRequest,
+} from '@service-comms/generated/models';
+import type { Attachment, Message } from '@service-comms/generated/models';
+import type { NewAttachment } from '@service-comms/generated/models/newAttachment';
 import { useMutation } from '@tanstack/solid-query';
+import { queryClient } from '../client';
+import { ChannelNonceKeys } from './keys';
+import { getChannelMessagesQueryKeyPrefix } from './channel-messages';
+import { createMutationNonce, registerNonce } from '../nonce';
+import {
+  captureDeleteSnapshotForTarget,
+  getTargetMessageState,
+  insertMessageIntoTargetCaches,
+  removeMessageFromTargetCaches,
+  replaceTargetMessageState,
+  restoreMessageInTargetCaches,
+  softInvalidateTargetCaches,
+  replaceTargetMessageId,
+  resolveMessageTarget,
+  type DeleteTargetSnapshot,
+} from './reconcile';
+import { useAnalytics } from '@app/component/analytics-context';
 
-const { track } = withAnalytics();
+/**
+ * Register nonces for both message and attachment deduplication.
+ * The server echoes the same nonce for both message and attachment WebSocket events.
+ */
+function registerMessageNonces(
+  optimisticId: string,
+  hasAttachments: boolean
+): void {
+  registerNonce(ChannelNonceKeys.MESSAGE, optimisticId);
+  if (hasAttachments) {
+    registerNonce(ChannelNonceKeys.ATTACHMENT, optimisticId);
+  }
+}
 
-type WithChannelID<T> = T & { channelID: string };
+function normalizeDateValue(
+  value: DateValue | null | undefined
+): string | null | undefined {
+  return value instanceof Date ? value.toISOString() : value;
+}
 
-type SendMessageParams = WithChannelID<{ message: PostMessageRequest }>;
+type WithChannelId<T> = T & { channelId: string };
+type WithOptimisticId<T> = T & { optimisticId: string };
+type WithSenderId<T> = T & { senderId: string };
+
+export type InsertMessageContext = {
+  optimisticId: string;
+  target: ReturnType<typeof resolveMessageTarget>;
+};
+
+export type DeleteMessageContext = {
+  deletedMessage?: Message;
+  deletedReactions: CountedReaction[];
+  deletedAttachments: Attachment[];
+  target: ReturnType<typeof resolveMessageTarget>;
+  targetSnapshot?: DeleteTargetSnapshot;
+};
+
+export type UpdateMessageContext = {
+  messageId: string;
+  target: ReturnType<typeof resolveMessageTarget>;
+  previousContent: string;
+  previousEditedAt: DateValue | null | undefined;
+  previousUpdatedAt: DateValue;
+  previousAttachments: Attachment[];
+};
+
+function makeOptimisticAttachments(
+  channelId: string,
+  optimisticId: string,
+  attachments: PostMessageRequest['attachments'],
+  now: string
+): Attachment[] {
+  return attachments.map((attachment) => ({
+    id: crypto.randomUUID(),
+    channel_id: channelId,
+    created_at: now,
+    message_id: optimisticId,
+    ...attachment,
+  }));
+}
+
+function makeOptimisticTopLevelMessage(
+  vars: WithChannelId<WithOptimisticId<WithSenderId<PostMessageRequest>>>,
+  attachments: Attachment[],
+  now: string
+): ApiChannelMessage {
+  return {
+    id: vars.optimisticId,
+    channel_id: vars.channelId,
+    sender_id: vars.senderId,
+    content: vars.content,
+    created_at: now,
+    updated_at: now,
+    deleted_at: undefined,
+    edited_at: undefined,
+    attachments: attachments.map(
+      ({ id, entity_id, entity_type, created_at }) => ({
+        id,
+        entity_id,
+        entity_type,
+        created_at,
+      })
+    ),
+    reactions: [],
+    thread: {
+      preview: [],
+      reply_count: 0,
+      latest_reply_at: null,
+    },
+  };
+}
+
+function makeOptimisticThreadReply(
+  vars: WithChannelId<WithOptimisticId<WithSenderId<PostMessageRequest>>>,
+  attachments: Attachment[],
+  now: string
+): ApiThreadReply {
+  return {
+    id: vars.optimisticId,
+    sender_id: vars.senderId,
+    content: vars.content,
+    created_at: now,
+    updated_at: now,
+    edited_at: undefined,
+    attachments: attachments.map(
+      ({ id, entity_id, entity_type, created_at }) => ({
+        id,
+        entity_id,
+        entity_type,
+        created_at,
+      })
+    ),
+    reactions: [],
+  };
+}
+
+/**
+ * Optimistically insert a new message into the channel cache.
+ * Returns minimal context for rollback (just the optimistic ID).
+ */
+export function optimisticInsertChannelMessage(
+  vars: WithChannelId<WithOptimisticId<WithSenderId<PostMessageRequest>>>
+): InsertMessageContext | undefined {
+  const now = new Date().toISOString();
+  const newAttachments = makeOptimisticAttachments(
+    vars.channelId,
+    vars.optimisticId,
+    vars.attachments,
+    now
+  );
+  const threadId = vars.thread_id ?? undefined;
+  const target = resolveMessageTarget({
+    channelId: vars.channelId,
+    messageId: vars.optimisticId,
+    threadId,
+  });
+  const context: InsertMessageContext = {
+    optimisticId: vars.optimisticId,
+    target,
+  };
+
+  if (target.kind === 'thread_reply') {
+    const optimisticReply = makeOptimisticThreadReply(
+      vars,
+      newAttachments,
+      now
+    );
+    insertMessageIntoTargetCaches(vars.channelId, target, optimisticReply);
+  } else {
+    const optimisticMessage = makeOptimisticTopLevelMessage(
+      vars,
+      newAttachments,
+      now
+    );
+    insertMessageIntoTargetCaches(vars.channelId, target, optimisticMessage);
+  }
+
+  return context;
+}
+
+/**
+ * Rollback an optimistic message insert by removing the optimistic message.
+ */
+export function rollbackInsertChannelMessage(
+  channelId: string,
+  context: InsertMessageContext
+): void {
+  removeMessageFromTargetCaches(channelId, context.target);
+}
+
+/**
+ * Replace an optimistic message ID with the real server-assigned ID.
+ * Called in mutation onSuccess after server returns the real message.
+ */
+export function replaceOptimisticMessage(
+  vars: WithChannelId<{
+    optimisticId: string;
+    realId: string;
+    threadId?: string;
+  }>
+): void {
+  replaceTargetMessageId(
+    vars.channelId,
+    resolveMessageTarget({
+      channelId: vars.channelId,
+      messageId: vars.optimisticId,
+      threadId: vars.threadId,
+    }),
+    vars.realId
+  );
+}
+
+/**
+ * Optimistically delete a message from the channel cache.
+ * Returns minimal context: only the deleted message, reactions, and attachments.
+ */
+export function optimisticDeleteChannelMessage(
+  vars: WithChannelId<
+    Pick<ChannelMessage, 'message_id'> & { threadId?: string }
+  >
+): DeleteMessageContext | undefined {
+  const target = resolveMessageTarget({
+    channelId: vars.channelId,
+    messageId: vars.message_id,
+    threadId: vars.threadId,
+  });
+  const context: DeleteMessageContext = {
+    deletedReactions: [],
+    deletedAttachments: [],
+    target,
+  };
+
+  context.targetSnapshot = captureDeleteSnapshotForTarget(
+    vars.channelId,
+    target
+  );
+  removeMessageFromTargetCaches(vars.channelId, target);
+
+  return context;
+}
+
+/**
+ * Rollback an optimistic message delete by restoring the deleted data.
+ */
+export function rollbackDeleteChannelMessage(
+  channelId: string,
+  context: DeleteMessageContext
+): void {
+  if (context.targetSnapshot) {
+    restoreMessageInTargetCaches(
+      channelId,
+      context.target,
+      context.targetSnapshot
+    );
+  }
+}
+
+/**
+ * Optimistically update a message's content in the channel cache.
+ * Returns minimal context: only the previous content and timestamps.
+ */
+export function optimisticUpdateChannelMessage(
+  vars: WithChannelId<
+    Pick<ChannelMessage, 'message_id' | 'content'> & {
+      attachment_ids_to_delete?: string[];
+      attachments_to_add?: NewAttachment[];
+    }
+  >
+): UpdateMessageContext | undefined {
+  const target = resolveMessageTarget({
+    channelId: vars.channelId,
+    messageId: vars.message_id,
+  });
+
+  let context: UpdateMessageContext | undefined;
+  const deletedAttachmentIDs = new Set(vars.attachment_ids_to_delete ?? []);
+  const now = new Date().toISOString();
+
+  const renderedState = getTargetMessageState(vars.channelId, target);
+  if (renderedState) {
+    context = {
+      messageId: vars.message_id,
+      target,
+      previousContent: renderedState.content,
+      previousEditedAt: renderedState.editedAt,
+      previousUpdatedAt: renderedState.updatedAt,
+      previousAttachments: renderedState.attachments.map((attachment) => ({
+        ...attachment,
+        channel_id: vars.channelId,
+        message_id: vars.message_id,
+      })),
+    };
+  }
+
+  if (context) {
+    const kept = context.previousAttachments.filter(
+      (attachment) => !deletedAttachmentIDs.has(attachment.id)
+    );
+    const added: Attachment[] = (vars.attachments_to_add ?? []).map((a) => ({
+      id: crypto.randomUUID(),
+      channel_id: vars.channelId,
+      message_id: vars.message_id,
+      entity_id: a.entity_id,
+      entity_type: a.entity_type,
+      width: a.width,
+      height: a.height,
+      created_at: now,
+    }));
+
+    replaceTargetMessageState(vars.channelId, target, {
+      content: vars.content,
+      editedAt: now,
+      updatedAt: now,
+      attachments: [...kept, ...added],
+    });
+  }
+
+  return context;
+}
+
+/**
+ * Rollback an optimistic message update by restoring previous content.
+ */
+export function rollbackUpdateChannelMessage(
+  channelId: string,
+  context: UpdateMessageContext
+): void {
+  replaceTargetMessageState(channelId, context.target, {
+    content: context.previousContent,
+    editedAt: normalizeDateValue(context.previousEditedAt),
+    updatedAt: normalizeDateValue(context.previousUpdatedAt) ?? '',
+    attachments: context.previousAttachments,
+  });
+}
+
+type SendMessageParams = {
+  channelID: string;
+  message: PostMessageRequest;
+  optimisticId: string;
+  senderId: string;
+};
+
+type SendMessageContext = InsertMessageContext | undefined;
 
 /**
  * Mutation to send an channel message.
  */
 export function useSendMessageMutation(
-  callbacks?: MutationCallbacks<IdResponse, Error, SendMessageParams>
+  callbacks?: MutationCallbacks<
+    IdResponse,
+    Error,
+    SendMessageParams,
+    SendMessageContext
+  >
 ) {
+  const analytics = useAnalytics();
+
   return useMutation(() => ({
+    gcTime: 0,
     mutationFn: async (vars: SendMessageParams) => {
+      // Use optimisticId as nonce - allows server to echo it back for correlation
       return await throwOnErr(
         async () =>
           await commsServiceClient.postMessage({
             channel_id: vars.channelID,
             message: vars.message,
+            nonce: vars.optimisticId,
           })
       );
     },
-    ...withCallbacks<IdResponse, Error, SendMessageParams>(
+    ...withCallbacks<IdResponse, Error, SendMessageParams, SendMessageContext>(
       {
-        onError(error) {
-          console.error('failed to send message', error);
-          toast.failure('Failed to send message');
-        },
-        onSuccess(_data, variables) {
-          track(TrackingEvents.BLOCKCHANNEL.MESSAGE.SEND, {
-            channelId: variables.channelID,
-            contentLength: variables.message.content?.length ?? 0,
-            attachmentsLength: variables.message.attachments.length,
-            inThread: variables.message.thread_id !== undefined,
+        onMutate: async (vars) => {
+          registerMessageNonces(
+            vars.optimisticId,
+            vars.message.attachments.length > 0
+          );
+          await queryClient.cancelQueries({
+            queryKey: getChannelMessagesQueryKeyPrefix(vars.channelID),
+          });
+          return optimisticInsertChannelMessage({
+            channelId: vars.channelID,
+            optimisticId: vars.optimisticId,
+            senderId: vars.senderId,
+            ...vars.message,
           });
         },
+        onSuccess(data, variables) {
+          replaceOptimisticMessage({
+            channelId: variables.channelID,
+            optimisticId: variables.optimisticId,
+            realId: data.id,
+            threadId: variables.message.thread_id ?? undefined,
+          });
+          analytics.track('channel_message_sent', {
+            contentLength: variables.message.content?.length ?? 0,
+            attachmentsLength: variables.message.attachments.length,
+            isThreadReply: variables.message.thread_id !== undefined,
+          });
+        },
+        onError(error, vars, context) {
+          console.error('failed to send message', error);
+          toast.failure('Failed to send message');
+          if (context) {
+            rollbackInsertChannelMessage(vars.channelID, context);
+          }
+        },
         onSettled: (_data, _error, variables) => {
-          invalidateChannelWithID(variables.channelID);
+          softInvalidateTargetCaches(
+            variables.channelID,
+            resolveMessageTarget({
+              channelId: variables.channelID,
+              messageId: variables.optimisticId,
+              threadId: variables.message.thread_id ?? undefined,
+            })
+          );
         },
       },
       callbacks
@@ -56,32 +438,72 @@ export function useSendMessageMutation(
   }));
 }
 
-type DeleteMessageParams = { channelID: string; messageID: string };
+type DeleteMessageParams = {
+  channelID: string;
+  messageID: string;
+  threadID?: string;
+};
+
+type DeleteMutationContext = DeleteMessageContext | undefined;
+
+const deleteNonce = createMutationNonce<DeleteMessageParams>(
+  ChannelNonceKeys.MESSAGE,
+  (v) => `delete:${v.channelID}:${v.messageID}`
+);
 
 /**
  * Mutation to delete a channel message
  */
 export function useDeleteMessageMutation(
-  callbacks?: MutationCallbacks<void, Error, DeleteMessageParams>
+  callbacks?: MutationCallbacks<
+    void,
+    Error,
+    DeleteMessageParams,
+    DeleteMutationContext
+  >
 ) {
   return useMutation(() => ({
+    gcTime: 0,
     mutationFn: async (vars: DeleteMessageParams) => {
       await throwOnErr(
         async () =>
           await commsServiceClient.deleteMessage({
             channel_id: vars.channelID,
             message_id: vars.messageID,
+            nonce: deleteNonce.use(vars),
           })
       );
     },
-    ...withCallbacks<void, Error, DeleteMessageParams>(
+    ...withCallbacks<void, Error, DeleteMessageParams, DeleteMutationContext>(
       {
-        onError(error) {
+        onMutate: async (vars) => {
+          deleteNonce.prepare(vars);
+          await queryClient.cancelQueries({
+            queryKey: getChannelMessagesQueryKeyPrefix(vars.channelID),
+          });
+          return optimisticDeleteChannelMessage({
+            channelId: vars.channelID,
+            message_id: vars.messageID,
+            threadId: vars.threadID,
+          });
+        },
+        onError(error, vars, context) {
           console.error('failed to delete message', error);
           toast.failure('Failed to delete message');
+          if (context) {
+            rollbackDeleteChannelMessage(vars.channelID, context);
+          }
         },
-        onSettled: (_data, _error, variables) => {
-          invalidateChannelWithID(variables.channelID);
+        onSettled: (_data, _error, vars) => {
+          deleteNonce.cleanup(vars);
+          softInvalidateTargetCaches(
+            vars.channelID,
+            resolveMessageTarget({
+              channelId: vars.channelID,
+              messageId: vars.messageID,
+              threadId: vars.threadID,
+            })
+          );
         },
       },
       callbacks
@@ -93,15 +515,30 @@ type PatchMessageParams = {
   channelID: string;
   messageID: string;
   content: string;
+  attachmentIDsToDelete?: string[];
+  attachmentsToAdd?: NewAttachment[];
 };
+
+type PatchMutationContext = UpdateMessageContext | undefined;
+
+const patchNonce = createMutationNonce<PatchMessageParams>(
+  ChannelNonceKeys.MESSAGE,
+  (v) => `patch:${v.channelID}:${v.messageID}`
+);
 
 /**
  * Mutation to patch a channel message
  */
 export function usePatchMessageMutation(
-  callbacks?: MutationCallbacks<MessageResponse, Error, PatchMessageParams>
+  callbacks?: MutationCallbacks<
+    MessageResponse,
+    Error,
+    PatchMessageParams,
+    PatchMutationContext
+  >
 ) {
   return useMutation(() => ({
+    gcTime: 0,
     mutationFn: async (vars: PatchMessageParams) => {
       return await throwOnErr(
         async () =>
@@ -109,17 +546,48 @@ export function usePatchMessageMutation(
             channel_id: vars.channelID,
             message_id: vars.messageID,
             content: vars.content,
+            attachment_ids_to_delete: vars.attachmentIDsToDelete,
+            attachments_to_add: vars.attachmentsToAdd,
+            nonce: patchNonce.use(vars),
           })
       );
     },
-    ...withCallbacks<MessageResponse, Error, PatchMessageParams>(
+    ...withCallbacks<
+      MessageResponse,
+      Error,
+      PatchMessageParams,
+      PatchMutationContext
+    >(
       {
-        onError(error) {
+        onMutate: async (vars) => {
+          patchNonce.prepare(vars);
+          await queryClient.cancelQueries({
+            queryKey: getChannelMessagesQueryKeyPrefix(vars.channelID),
+          });
+          return optimisticUpdateChannelMessage({
+            channelId: vars.channelID,
+            message_id: vars.messageID,
+            content: vars.content,
+            attachment_ids_to_delete: vars.attachmentIDsToDelete,
+            attachments_to_add: vars.attachmentsToAdd,
+          });
+        },
+        onError(error, vars, context) {
           console.error('failed to update message', error);
           toast.failure('Failed to update message');
+          if (context) {
+            rollbackUpdateChannelMessage(vars.channelID, context);
+          }
         },
-        onSettled: (_data, _error, variables) => {
-          invalidateChannelWithID(variables.channelID);
+        onSettled: (_data, _error, vars) => {
+          patchNonce.cleanup(vars);
+          softInvalidateTargetCaches(
+            vars.channelID,
+            resolveMessageTarget({
+              channelId: vars.channelID,
+              messageId: vars.messageID,
+            })
+          );
         },
       },
       callbacks

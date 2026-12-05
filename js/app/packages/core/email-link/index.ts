@@ -8,10 +8,11 @@ import { isErr } from '@core/util/maybeResult';
 import { invalidateEmailLinks, useEmailLinksQuery } from '@queries/email/link';
 import { emailClient } from '@service-email/client';
 import type { ListLinksResponse } from '@service-email/generated/schemas';
-import { updateUserInfo } from '@service-gql/client';
+import { invalidateUserInfo } from '@queries/auth/user-info';
 import type { UseQueryResult } from '@tanstack/solid-query';
 import { err, okAsync, ResultAsync } from 'neverthrow';
 import { createMemo, createSignal } from 'solid-js';
+import { ROUTER_BASE_CONCAT } from '@app/constants/routerBase';
 
 export const [emailRefetchInterval, setEmailRefetchInterval] = createSignal<
   number | undefined
@@ -115,10 +116,24 @@ function disconnectEmail(): ResultAsync<void, 'failed-to-disconnect'> {
 function connectEmail(): ResultAsync<void, TimeoutError> {
   openEmailAuthPopup({
     idpName: 'google_gmail',
-    returnPath: '/app/login/popup/success',
+    returnPath: `${ROUTER_BASE_CONCAT}login/popup/success`,
   });
 
   return authenticateWithEmailPermissions();
+}
+
+/**
+ * Initializes email syncing, starts polling, and invalidates relevant queries.
+ * Unlike useEmailLinks().initEmailLink, this does not require SolidJS context.
+ */
+export function initAndStartEmailSync() {
+  const invalidations = async () => {
+    invalidateEmailLinks();
+    await updateUserAuth();
+    await invalidateUserInfo();
+  };
+
+  return initEmailLink().map(startEmailPolling).map(invalidations);
 }
 
 /**
@@ -128,7 +143,7 @@ export function useEmailLinks() {
   const invalidations = async () => {
     invalidateEmailLinks();
     await updateUserAuth();
-    await updateUserInfo();
+    await invalidateUserInfo();
   };
 
   const query = useEmailLinksQuery();

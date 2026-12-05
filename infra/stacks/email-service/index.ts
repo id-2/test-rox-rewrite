@@ -11,6 +11,8 @@ import {
   getMacroApiToken,
   getMacroNotify,
   getSearchEventQueue,
+  getServiceUrl,
+  ServiceUrl,
   stack,
 } from '../../packages/shared';
 import { get_coparse_api_vpc } from '../../packages/vpc';
@@ -42,6 +44,7 @@ const AUDIENCE = aws.secretsmanager
   .apply((secret) => secret.secretString);
 const ISSUER = config.require(`fusionauth_issuer`);
 const NOTIFICATIONS_ENABLED = config.require(`notifications_enabled`);
+const SENT_UNDO_DELAY_SECS = config.require(`sent_undo_delay_secs`);
 const REDIS_RATE_LIMIT_REQS = config.require(`redis_rate_limit_reqs`);
 const REDIS_RATE_LIMIT_REQS_BACKFILL = config.require(
   `redis_rate_limit_reqs_backfill`
@@ -63,6 +66,16 @@ const INBOX_SYNC_RETRY_QUEUE_WORKERS = config.require(
 );
 const INBOX_SYNC_RETRY_QUEUE_MAX_MESSAGES = config.require(
   `inbox_sync_retry_queue_max_messages`
+);
+const GMAIL_OPS_QUEUE_WORKERS = config.require(`gmail_ops_queue_workers`);
+const GMAIL_OPS_QUEUE_MAX_MESSAGES = config.require(
+  `gmail_ops_queue_max_messages`
+);
+const GMAIL_OPS_RETRY_QUEUE_WORKERS = config.require(
+  `gmail_ops_retry_queue_workers`
+);
+const GMAIL_OPS_RETRY_QUEUE_MAX_MESSAGES = config.require(
+  `gmail_ops_retry_queue_max_messages`
 );
 const SFS_UPLOADER_WORKERS = config.require(`sfs_uploader_workers`);
 const gmailGcpQueue = config.require(`gmail_gcp_queue`);
@@ -109,7 +122,23 @@ const cloudStorageClusterName: pulumi.Output<string> = cloudStorageStack
   .getOutput('cloudStorageClusterName')
   .apply((arn) => arn as string);
 
-const { notificationQueueName, notificationQueueArn } = getMacroNotify();
+const sfsDeleteLambdaStack = new pulumi.StackReference(
+  'email-sfs-delete-handler-stack',
+  {
+    name: `macro-inc/email-sfs-delete-handler/${stack}`,
+  }
+);
+
+const sfsDeleteQueueArn: pulumi.Output<string> = sfsDeleteLambdaStack
+  .getOutput('sfsDeleteQueueArn')
+  .apply((arn) => arn as string);
+
+const sfsDeleteQueueName: pulumi.Output<string> = sfsDeleteLambdaStack
+  .getOutput('sfsDeleteQueueName')
+  .apply((name) => name as string);
+
+const { notificationIngressQueueName, notificationIngressQueueArn } =
+  getMacroNotify();
 
 const emailServiceRedis = new Redis('email-service-redis', {
   vpc: coparse_api_vpc,
@@ -136,7 +165,7 @@ const macroDbUrlArn: pulumi.Output<string> = aws.secretsmanager
 
 const inbox_sync_queue = new Queue('email-service-gmail-webhook', {
   tags,
-  maxReceiveCount: 5,
+  maxReceiveCount: 3,
   visibilityTimeoutSeconds: 60,
 });
 
@@ -152,6 +181,24 @@ const inbox_sync_retry_queue = new Queue('email-service-gmail-webhook-retry', {
 export const inboxSyncRetryQueueArn = pulumi.interpolate`${inbox_sync_retry_queue.queue.arn}`;
 export const inboxSyncRetryQueueName = pulumi.interpolate`${inbox_sync_retry_queue.queue.name}`;
 
+const gmail_ops_queue = new Queue('email-service-gmail-ops', {
+  tags,
+  maxReceiveCount: 3,
+  visibilityTimeoutSeconds: 60,
+});
+
+export const gmailOpsQueueArn = pulumi.interpolate`${gmail_ops_queue.queue.arn}`;
+export const gmailOpsQueueName = pulumi.interpolate`${gmail_ops_queue.queue.name}`;
+
+const gmail_ops_retry_queue = new Queue('email-service-gmail-ops-retry', {
+  tags,
+  maxReceiveCount: 100,
+  visibilityTimeoutSeconds: 60,
+});
+
+export const gmailOpsRetryQueueArn = pulumi.interpolate`${gmail_ops_retry_queue.queue.arn}`;
+export const gmailOpsRetryQueueName = pulumi.interpolate`${gmail_ops_retry_queue.queue.name}`;
+
 const link_manager_queue = new Queue('email-service-refresh', {
   tags,
   // deleting a link from the database can sometimes take a long time
@@ -163,7 +210,6 @@ export const linkManagerQueueName = pulumi.interpolate`${link_manager_queue.queu
 
 const scheduled_queue = new Queue('email-service-scheduled', {
   tags,
-  fifoQueue: true,
 });
 
 export const scheduledQueueArn = pulumi.interpolate`${scheduled_queue.queue.arn}`;
@@ -186,6 +232,8 @@ const sfs_uploader_queue = new Queue('email-service-sfs-mapper', {
 
 export const sfsUploaderQueueArn = pulumi.interpolate`${sfs_uploader_queue.queue.arn}`;
 export const sfsUploaderQueueName = pulumi.interpolate`${sfs_uploader_queue.queue.name}`;
+
+export { sfsDeleteQueueArn, sfsDeleteQueueName };
 
 const { searchEventQueueName, searchEventQueueArn } = getSearchEventQueue();
 
@@ -228,14 +276,17 @@ const secretKeyArns = [
 ];
 
 const queueArns = [
-  notificationQueueArn,
+  notificationIngressQueueArn,
   inboxSyncQueueArn,
   inboxSyncRetryQueueArn,
+  gmailOpsQueueArn,
+  gmailOpsRetryQueueArn,
   linkManagerQueueArn,
   scheduledQueueArn,
   searchEventQueueArn,
   backfillQueueArn,
   sfsUploaderQueueArn,
+  sfsDeleteQueueArn,
   contactsQueueArn,
 ];
 
@@ -326,7 +377,7 @@ emailAttachmentBucket.attachCloudfrontPolicy({
 const containerEnvVars = [
   {
     name: 'RUST_LOG',
-    value: `email=${stack === 'prod' ? 'debug' : 'debug'},email_service=${stack === 'prod' ? 'debug' : 'debug'},pubsub_workers=${stack === 'prod' ? 'debug' : 'debug'},email_db_client=${stack === 'prod' ? 'info' : 'debug'},gmail_client=${stack === 'prod' ? 'info' : 'debug'},tower_http=info`,
+    value: `email=${stack === 'prod' ? 'debug' : 'debug'},email_service=${stack === 'prod' ? 'debug' : 'debug'},entity_access=${stack === 'prod' ? 'debug' : 'debug'},pubsub_workers=${stack === 'prod' ? 'debug' : 'debug'},email_db_client=${stack === 'prod' ? 'info' : 'debug'},gmail_client=${stack === 'prod' ? 'info' : 'debug'},tower_http=info`,
   },
   {
     name: 'ENVIRONMENT',
@@ -357,6 +408,14 @@ const containerEnvVars = [
     value: inboxSyncRetryQueueName,
   },
   {
+    name: 'GMAIL_OPS_QUEUE',
+    value: gmailOpsQueueName,
+  },
+  {
+    name: 'GMAIL_OPS_RETRY_QUEUE',
+    value: gmailOpsRetryQueueName,
+  },
+  {
     name: 'BACKFILL_QUEUE',
     value: backfillQueueName,
   },
@@ -365,12 +424,16 @@ const containerEnvVars = [
     value: sfsUploaderQueueName,
   },
   {
+    name: 'SFS_DELETE_QUEUE',
+    value: sfsDeleteQueueName,
+  },
+  {
     name: 'GMAIL_GCP_QUEUE',
     value: pulumi.interpolate`${GMAIL_GCP_QUEUE}`,
   },
   {
     name: 'NOTIFICATION_QUEUE',
-    value: pulumi.interpolate`${notificationQueueName}`,
+    value: pulumi.interpolate`${notificationIngressQueueName}`,
   },
   {
     name: 'JWT_SECRET_KEY',
@@ -389,24 +452,24 @@ const containerEnvVars = [
     value: pulumi.interpolate`${INTERNAL_AUTH_KEY}`,
   },
   {
-    name: 'AUTHENTICATION_SERVICE_URL',
-    value: pulumi.interpolate`https://auth-service${stack === 'prod' ? '' : `-${stack}`}.macro.com`,
+    name: ServiceUrl.AUTHENTICATION_SERVICE_URL,
+    value: getServiceUrl(ServiceUrl.AUTHENTICATION_SERVICE_URL),
   },
   {
     name: 'AUTHENTICATION_SERVICE_SECRET_KEY',
     value: pulumi.interpolate`${AUTHENTICATION_SERVICE_INTERNAL_API_KEY}`,
   },
   {
-    name: 'STATIC_FILE_SERVICE_URL',
-    value: `https://static-file-service${stack === 'prod' ? '' : `-${stack}`}.macro.com`,
+    name: ServiceUrl.STATIC_FILE_SERVICE_URL,
+    value: getServiceUrl(ServiceUrl.STATIC_FILE_SERVICE_URL),
   },
   {
-    name: 'DOCUMENT_STORAGE_SERVICE_URL',
-    value: `https://cloud-storage${stack === 'prod' ? '' : `-${stack}`}.macro.com`,
+    name: ServiceUrl.DOCUMENT_STORAGE_SERVICE_URL,
+    value: getServiceUrl(ServiceUrl.DOCUMENT_STORAGE_SERVICE_URL),
   },
   {
-    name: 'CONNECTION_GATEWAY_URL',
-    value: `https://connection-gateway${stack === 'prod' ? '' : `-${stack}`}.macro.com`,
+    name: ServiceUrl.CONNECTION_GATEWAY_URL,
+    value: getServiceUrl(ServiceUrl.CONNECTION_GATEWAY_URL),
   },
   {
     name: 'NOTIFICATIONS_ENABLED',
@@ -415,6 +478,10 @@ const containerEnvVars = [
   {
     name: 'SEARCH_EVENT_QUEUE',
     value: pulumi.interpolate`${searchEventQueueName}`,
+  },
+  {
+    name: 'SENT_UNDO_DELAY_SECS',
+    value: pulumi.interpolate`${SENT_UNDO_DELAY_SECS}`,
   },
   {
     name: 'REDIS_RATE_LIMIT_REQS',
@@ -453,6 +520,22 @@ const containerEnvVars = [
     value: pulumi.interpolate`${INBOX_SYNC_RETRY_QUEUE_MAX_MESSAGES}`,
   },
   {
+    name: 'GMAIL_OPS_QUEUE_WORKERS',
+    value: pulumi.interpolate`${GMAIL_OPS_QUEUE_WORKERS}`,
+  },
+  {
+    name: 'GMAIL_OPS_QUEUE_MAX_MESSAGES',
+    value: pulumi.interpolate`${GMAIL_OPS_QUEUE_MAX_MESSAGES}`,
+  },
+  {
+    name: 'GMAIL_OPS_RETRY_QUEUE_WORKERS',
+    value: pulumi.interpolate`${GMAIL_OPS_RETRY_QUEUE_WORKERS}`,
+  },
+  {
+    name: 'GMAIL_OPS_RETRY_QUEUE_MAX_MESSAGES',
+    value: pulumi.interpolate`${GMAIL_OPS_RETRY_QUEUE_MAX_MESSAGES}`,
+  },
+  {
     name: 'SFS_UPLOADER_WORKERS',
     value: pulumi.interpolate`${SFS_UPLOADER_WORKERS}`,
   },
@@ -465,11 +548,11 @@ const containerEnvVars = [
     value: pulumi.interpolate`${MACRO_API_TOKENS.macroApiTokenPublicKey}`,
   },
   {
-    name: 'PRESIGNED_URL_TTL_SECS',
+    name: 'EMAIL_SERVICE_PRESIGNED_URL_TTL_SECS',
     value: pulumi.interpolate`${PRESIGNED_URL_TTL_SECS}`,
   },
   {
-    name: 'CLOUDFRONT_SIGNER_PRIVATE_KEY',
+    name: 'EMAIL_SERVICE_CLOUDFRONT_SIGNER_PRIVATE_KEY',
     value: pulumi.interpolate`${CLOUDFRONT_PRIVATE_KEY}`,
   },
   {
@@ -481,12 +564,21 @@ const containerEnvVars = [
     value: emailAttachmentBucket.bucket.id,
   },
   {
-    name: 'CLOUDFRONT_DISTRIBUTION_URL',
+    name: 'EMAIL_SERVICE_CLOUDFRONT_DISTRIBUTION_URL',
     value: pulumi.interpolate`${cloudfrontDistribution.domain}`,
   },
   {
-    name: 'CLOUDFRONT_SIGNER_PUBLIC_KEY_ID',
+    name: 'EMAIL_SERVICE_CLOUDFRONT_SIGNER_PUBLIC_KEY_ID',
     value: pulumi.interpolate`${cloudfrontDistribution.publicKey.id}`,
+  },
+  // OpenTelemetry / Datadog tracing configuration
+  {
+    name: 'DD_SERVICE',
+    value: 'email-service',
+  },
+  {
+    name: 'DD_ENV',
+    value: stack,
   },
 ];
 

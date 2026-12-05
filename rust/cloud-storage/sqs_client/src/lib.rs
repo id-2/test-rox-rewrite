@@ -3,9 +3,6 @@ mod message_attribute;
 #[cfg(feature = "chat")]
 pub mod chat;
 
-#[cfg(feature = "contacts")]
-pub mod contacts;
-
 #[cfg(feature = "convert")]
 pub mod convert;
 
@@ -63,8 +60,6 @@ pub struct SQS {
     chat_delete_queue: Option<String>,
     #[cfg(feature = "document_text_extractor")]
     document_text_extractor_queue: Option<String>,
-    #[cfg(feature = "contacts")]
-    contacts_queue: Option<String>,
     #[cfg(feature = "upload_extractor")]
     upload_extractor_queue: Option<String>,
     #[cfg(feature = "convert")]
@@ -73,6 +68,10 @@ pub struct SQS {
     gmail_inbox_sync_queue: Option<String>,
     #[cfg(feature = "gmail")]
     gmail_inbox_sync_retry_queue: Option<String>,
+    #[cfg(feature = "gmail")]
+    gmail_ops_queue: Option<String>,
+    #[cfg(feature = "gmail")]
+    gmail_ops_retry_queue: Option<String>,
     #[cfg(feature = "email")]
     link_manager_queue: Option<String>,
     #[cfg(feature = "email")]
@@ -83,6 +82,8 @@ pub struct SQS {
     search_event_queue: Option<String>,
     #[cfg(feature = "sfs_uploader")]
     email_sfs_uploader_queue: Option<String>,
+    #[cfg(feature = "sfs_delete")]
+    email_sfs_delete_queue: Option<String>,
 }
 
 impl SQS {
@@ -97,8 +98,6 @@ impl SQS {
             chat_delete_queue: None,
             #[cfg(feature = "document_text_extractor")]
             document_text_extractor_queue: None,
-            #[cfg(feature = "contacts")]
-            contacts_queue: None,
             #[cfg(feature = "upload_extractor")]
             upload_extractor_queue: None,
             #[cfg(feature = "convert")]
@@ -107,6 +106,10 @@ impl SQS {
             gmail_inbox_sync_queue: None,
             #[cfg(feature = "gmail")]
             gmail_inbox_sync_retry_queue: None,
+            #[cfg(feature = "gmail")]
+            gmail_ops_queue: None,
+            #[cfg(feature = "gmail")]
+            gmail_ops_retry_queue: None,
             #[cfg(feature = "email")]
             link_manager_queue: None,
             #[cfg(feature = "email")]
@@ -117,6 +120,8 @@ impl SQS {
             search_event_queue: None,
             #[cfg(feature = "sfs_uploader")]
             email_sfs_uploader_queue: None,
+            #[cfg(feature = "sfs_delete")]
+            email_sfs_delete_queue: None,
         }
     }
 }

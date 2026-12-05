@@ -4,42 +4,44 @@ import {
   StaticSplitLabel,
 } from '@app/component/split-layout/components/SplitLabel';
 import { SplitToolbarLeft } from '@app/component/split-layout/components/SplitToolbar';
-import { isInBlock } from '@core/block';
-import { FileDropOverlay } from '@core/component/FileDropOverlay';
+import {
+  buildPostMessageRequest,
+  createConfiguredChannelMarkdownEditor,
+  createInputAttachmentTracker,
+  createInputState,
+  createMentionsTracker,
+  FormatButtons,
+  Input,
+  applyInlineFormat,
+  applyNodeFormat,
+  uploadInputAttachments,
+  type InputSnapshot,
+} from '@channel/Input';
+import { MarkdownShell } from '@core/component/LexicalMarkdown/builder/MarkdownShell';
+import { getDestinationFromOptions } from '@core/util/destination';
 import { RecipientSelector } from '@core/component/RecipientSelector';
-import { fileFolderDrop } from '@core/directive/fileFolderDrop';
+import { isMobile } from '@core/mobile/isMobile';
 import { useCombinedRecipients } from '@core/signal/useCombinedRecipient';
-import type { InputAttachment } from '@core/store/cacheChannelInput';
 import {
   tryMacroId,
   useDisplayName,
   type WithCustomUserInput,
 } from '@core/user';
-import { handleFileFolderDrop } from '@core/util/upload';
-import { createEffect, createMemo, createSignal, on, Show } from 'solid-js';
-import { createStore } from 'solid-js/store';
 import {
-  isDraggingOverChannelSignal,
-  isValidChannelDragSignal,
-} from '../signal/attachment';
-import { handleFileUpload } from '../utils/inputAttachments';
-import { DraftChannelInput } from './ChannelInput';
-
-false && fileFolderDrop;
+  chatRuleset,
+  handleFileFolderDrop,
+  uploadFile,
+} from '@core/util/upload';
+import { useSendMessageToPeople } from '@core/util/channels';
+import { isErr } from '@core/util/maybeResult';
+import { commsServiceClient } from '@service-comms/client';
+import InfoIcon from '@icon/regular/info.svg';
+import { createEffect, createMemo, createSignal, on, Show } from 'solid-js';
+import { ChannelInputContainer } from '@channel/Input/ChannelInputContainer';
+import { Panel } from '@ui';
 
 export function ChannelCompose() {
   const [channelName, setChannelName] = createSignal<string>('');
-
-  const [isDraggedOver, setIsDraggedOver] = createSignal(false);
-  const [isValidChannelDrag] = isInBlock()
-    ? isValidChannelDragSignal
-    : createSignal(true);
-  const [isDraggingOverChannel, setIsDraggingOverChannel] = isInBlock()
-    ? isDraggingOverChannelSignal
-    : createSignal(false);
-
-  const [channelInputAttachmentsStore, setChannelInputAttachmentsStore] =
-    createStore<Record<string, InputAttachment[]>>({});
 
   const { users: destinationOptions } = useCombinedRecipients();
   const [selectedRecipients, setSelectedRecipients] = createSignal<
@@ -99,10 +101,114 @@ export function ChannelCompose() {
     }
   });
 
+  const [error, setError] = createSignal<string>();
+
+  const { sendToUsers, sendToChannel } = useSendMessageToPeople();
+
+  async function handleSend(snapshot: InputSnapshot) {
+    setError(undefined);
+    const recipients = selectedRecipients();
+
+    if (recipients.length === 0) {
+      setError('Please select at least one recipient');
+      throw new Error('Please select at least one recipient');
+    }
+
+    const destination = getDestinationFromOptions(recipients);
+    const { content, mentions, attachments } = buildPostMessageRequest({
+      snapshot,
+    });
+
+    try {
+      if (
+        destination.type === 'users' &&
+        channelName() &&
+        destination.users.length > 1
+      ) {
+        const res = await commsServiceClient.createChannel({
+          channel_type: 'private',
+          name: channelName() ?? null,
+          participants: destination.users,
+        });
+        if (isErr(res)) {
+          throw new Error('Could not create channel');
+        }
+        const [, { id }] = res;
+        await sendToChannel({
+          channelId: id,
+          content,
+          mentions,
+          attachments,
+          navigate: { navigate: true, mergeHistory: true },
+        });
+      } else {
+        await sendToUsers({
+          users: destination.users,
+          content,
+          mentions,
+          attachments,
+          navigate: { navigate: true, mergeHistory: true },
+        });
+      }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Failed to send message');
+      throw e;
+    }
+  }
+
+  const mentionsTracker = createMentionsTracker();
+  const attachmentTracker = createInputAttachmentTracker();
+  let clearComposer = () => {};
+
+  const inputState = createInputState({
+    initialInput: { mode: 'channel' as const },
+    mentions: mentionsTracker.mentions,
+    attachmentTracker,
+    clearComposer: () => clearComposer(),
+    attachFiles: async (files) => {
+      await uploadInputAttachments({
+        files,
+        tracker: attachmentTracker,
+        uploadFile: async (file) =>
+          uploadFile(file, chatRuleset, { hideProgressIndicator: true }),
+      });
+    },
+    clearInput: () => markdownEditor.controls.clear(),
+    callbacks: { onSend: handleSend },
+  });
+
+  const [scrollContainer, setScrollContainer] = createSignal<HTMLElement>();
+
+  const markdownEditor = createConfiguredChannelMarkdownEditor({
+    namespace: 'compose-input-markdown',
+    enableMentions: true,
+    scrollContainer,
+    onMentionCreate: (mention) => mentionsTracker.onMentionCreate(mention),
+    onMentionRemove: (mention) => mentionsTracker.onMentionRemove(mention),
+    onChange: (markdown) => inputState.setValue(markdown),
+    onEnter: () => {
+      if (isMobile()) return false;
+      void inputState.commands.send();
+      return true;
+    },
+    onPasteFilesAndDirs: (files, directories) => {
+      void handleFileFolderDrop(files, directories, (entries) =>
+        inputState.commands.attachFiles(entries.map((e) => e.file))
+      );
+    },
+  });
+  clearComposer = () => markdownEditor.controls.clear();
+
+  const placeholder = createMemo(() => {
+    const name = channelName();
+    return name ? `Send message to ${name}` : 'Send message';
+  });
+
   return (
     <>
       <SplitHeaderLeft>
         <StaticSplitLabel
+          class="ph-no-capture"
           label={channelName() || previewName()}
           iconType="channel"
           badges={[
@@ -113,41 +219,9 @@ export function ChannelCompose() {
       <SplitToolbarLeft>
         <div class="h-full items-center flex" p-1></div>
       </SplitToolbarLeft>
-      <div
-        class="relative flex flex-col w-full h-full panel"
-        use:fileFolderDrop={{
-          onDrop: (files, folders) => {
-            setIsDraggingOverChannel(false);
-            handleFileFolderDrop(files, folders, (uploadEntries) =>
-              handleFileUpload(uploadEntries, {
-                store: channelInputAttachmentsStore,
-                setStore: setChannelInputAttachmentsStore,
-                key: 'draft',
-              })
-            );
-          },
-          onDragStart: () => {
-            setIsDraggedOver(true);
-          },
-          onDragEnd: () => {
-            setIsDraggedOver(false);
-          },
-        }}
-      >
-        <Show when={isDraggedOver() || isDraggingOverChannel()}>
-          <FileDropOverlay valid={isValidChannelDrag()}>
-            <Show when={!isValidChannelDrag()}>
-              <div class="font-mono text-failure">
-                [!] Invalid attachment file
-              </div>
-            </Show>
-            <div class="font-mono">
-              Drop any file here to add it to the conversation
-            </div>
-          </FileDropOverlay>
-        </Show>
-        <div class="pt-2 h-full grow w-full overflow-y-auto px-4">
-          <div class="macro-message-width mx-auto pb-1 h-full">
+      <div class="relative flex flex-col w-full h-full panel">
+        <div class="pt-2 h-full grow w-full overflow-y-auto @min-[40rem]:px-4">
+          <div class="macro-message-width macro-message-padding mx-auto pb-1 h-full">
             <input
               type="text"
               value={channelName()}
@@ -169,20 +243,84 @@ export function ChannelCompose() {
               triedToSubmit={triedToSubmit}
               focusOnMount
             />
+            <div class="mt-6 p-3 flex flex-row items-center border border-edge-muted text-ink-placeholder rounded-md">
+              <InfoIcon class="shrink-0 size-8 mr-4 fill-edge" />
+              <p class="text-xs">
+                Send a Macro message to anyone. Share your files, tasks, emails;
+                you can <code>@mention</code> anything. If your message
+                recipient is not already a Macro user, they will receive an
+                email letting them know they received a message on Macro.
+              </p>
+            </div>
           </div>
         </div>
-        <div class="shrink-0 w-full px-4 pb-2">
-          <div class="mx-auto w-full macro-message-width">
-            <DraftChannelInput
-              selectedRecipients={selectedRecipients}
-              channelName={channelName}
-              inputAttachments={{
-                store: channelInputAttachmentsStore,
-                setStore: setChannelInputAttachmentsStore,
-                key: 'draft',
-              }}
-            />
+        <Show when={error()}>
+          <div class="shrink-0 w-full @min-[40rem]:px-4">
+            <div class="mx-auto w-full macro-message-width macro-message-padding">
+              <div class="text-sm font-mono text-failure-ink">{error()}</div>
+            </div>
           </div>
+        </Show>
+        <div class="p-2">
+          <ChannelInputContainer>
+            <Input.Root
+              input={inputState.view()}
+              commands={inputState.commands}
+            >
+              <Panel depth={2}>
+                <Input.DropZone
+                  onDragStart={(valid) => inputState.setIsDraggedOver(valid)}
+                  onDragEnd={() => inputState.setIsDraggedOver(false)}
+                >
+                  <Input.Layout>
+                    <Input.DropOverlay />
+                    <Input.FormatRibbon>
+                      <FormatButtons
+                        selectionState={() => markdownEditor.selection}
+                        onInlineFormat={(format) =>
+                          applyInlineFormat(markdownEditor.lexical, format)
+                        }
+                        onNodeFormat={(format) =>
+                          applyNodeFormat(markdownEditor.lexical, format)
+                        }
+                      />
+                    </Input.FormatRibbon>
+                    <Input.EditorShell
+                      ref={setScrollContainer}
+                      onClick={(event) => {
+                        if (!isMobile()) {
+                          event.stopPropagation();
+                          markdownEditor.controls.focus();
+                        }
+                      }}
+                    >
+                      <Input.Editor>
+                        <MarkdownShell
+                          config={markdownEditor}
+                          placeholder={placeholder()}
+                          autofocus={false}
+                          class="text-sm"
+                        />
+                      </Input.Editor>
+                    </Input.EditorShell>
+                    <Input.Attachments kind="media" />
+                    <Input.Attachments kind="document" />
+                    <Input.Footer>
+                      <Input.Actions>
+                        <Input.Actions.Left>
+                          <Input.AttachFilesAction />
+                          <Input.ToggleFormatAction />
+                        </Input.Actions.Left>
+                        <Input.Actions.Right>
+                          <Input.SendAction />
+                        </Input.Actions.Right>
+                      </Input.Actions>
+                    </Input.Footer>
+                  </Input.Layout>
+                </Input.DropZone>
+              </Panel>
+            </Input.Root>
+          </ChannelInputContainer>
         </div>
       </div>
     </>

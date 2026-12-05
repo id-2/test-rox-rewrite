@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use axum::{
-    Extension, Json, RequestPartsExt, async_trait,
+    Extension, Json, RequestPartsExt,
     extract::{FromRef, FromRequestParts},
     http::{StatusCode, request::Parts},
     response::{IntoResponse, Response},
@@ -47,7 +47,7 @@ pub enum StripeCustomerError {
 impl IntoResponse for StripeCustomerError {
     fn into_response(self) -> Response {
         let err = Json(ErrorResponse {
-            message: &self.to_string(),
+            message: self.to_string().into(),
         });
         match self {
             StripeCustomerError::NoStripeCustomerId => (StatusCode::UNAUTHORIZED, err),
@@ -64,7 +64,6 @@ impl IntoResponse for StripeCustomerError {
     }
 }
 
-#[async_trait]
 impl<S> FromRequestParts<S> for StripeCustomerExtractor
 where
     PgPool: FromRef<S>,

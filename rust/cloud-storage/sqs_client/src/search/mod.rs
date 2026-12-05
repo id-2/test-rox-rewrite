@@ -1,10 +1,11 @@
 use crate::{
     SQS,
     search::{
+        call::{CallRecordMessage, RemoveCallRecord},
         channel::{ChannelMessageUpdate, RemoveChannelMessage},
         chat::{ChatMessage, RemoveChatMessage},
         document::{DocumentId, SearchExtractorMessage},
-        email::{EmailLinkMessage, EmailMessage, EmailThreadMessage},
+        email::{EmailLinkMessage, EmailMessage, EmailThreadBatchMessage, EmailThreadMessage},
     },
 };
 use anyhow::Context;
@@ -12,6 +13,7 @@ use aws_sdk_sqs::{self as sqs, types::SendMessageBatchRequestEntry};
 use futures::StreamExt;
 use strum::Display;
 
+pub mod call;
 pub mod channel;
 pub mod chat;
 pub mod document;
@@ -76,9 +78,13 @@ pub enum SearchQueueMessage {
     RemoveEmailMessage(EmailMessage),
     ExtractEmailThreadMessage(EmailThreadMessage),
     RemoveEmailLink(EmailLinkMessage),
+    ExtractEmailThreadBatch(EmailThreadBatchMessage),
     // Channel
     ChannelMessageUpdate(ChannelMessageUpdate),
     RemoveChannelMessage(RemoveChannelMessage),
+    // Call
+    CallRecord(CallRecordMessage),
+    RemoveCallRecord(RemoveCallRecord),
 
     // User
     RemoveUserProfile(String),
@@ -96,6 +102,9 @@ impl PrimaryId for SearchQueueMessage {
             SearchQueueMessage::ExtractEmailMessage(message)
             | SearchQueueMessage::RemoveEmailMessage(message) => message.message_id.clone(),
             SearchQueueMessage::ExtractEmailThreadMessage(message) => message.thread_id.clone(),
+            SearchQueueMessage::ExtractEmailThreadBatch(message) => {
+                message.thread_ids.first().cloned().unwrap_or_default()
+            }
             SearchQueueMessage::RemoveEmailLink(message) => message.link_id.clone(),
             SearchQueueMessage::ChannelMessageUpdate(message) => message.message_id.clone(),
             SearchQueueMessage::RemoveChannelMessage(message) => {
@@ -105,6 +114,12 @@ impl PrimaryId for SearchQueueMessage {
                     message.message_id.clone().unwrap_or_default()
                 )
             }
+            SearchQueueMessage::CallRecord(message) => message.call_id.clone(),
+            SearchQueueMessage::RemoveCallRecord(message) => format!(
+                "{}{}",
+                message.channel_id,
+                message.call_id.clone().unwrap_or_default()
+            ),
 
             SearchQueueMessage::RemoveUserProfile(message) => message.clone(),
         }
@@ -125,10 +140,14 @@ impl SearchQueueMessage {
             SearchQueueMessage::ExtractEmailMessage(_) => Operation::ExtractText,
             SearchQueueMessage::RemoveEmailMessage(_) => Operation::Remove,
             SearchQueueMessage::ExtractEmailThreadMessage(_) => Operation::ExtractText,
+            SearchQueueMessage::ExtractEmailThreadBatch(_) => Operation::ExtractText,
             SearchQueueMessage::RemoveEmailLink(_) => Operation::Remove,
             // Channels
             SearchQueueMessage::ChannelMessageUpdate(_) => Operation::ExtractText,
             SearchQueueMessage::RemoveChannelMessage(_) => Operation::Remove,
+            // Calls
+            SearchQueueMessage::CallRecord(_) => Operation::ExtractText,
+            SearchQueueMessage::RemoveCallRecord(_) => Operation::Remove,
             // Users
             SearchQueueMessage::RemoveUserProfile(_) => Operation::Remove,
         }

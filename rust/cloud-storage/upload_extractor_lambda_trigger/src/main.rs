@@ -1,7 +1,6 @@
 use std::sync::Arc;
 
 use anyhow::Context;
-use aws_config::{Region, meta::region::RegionProviderChain};
 use aws_lambda_events::event::eventbridge::EventBridgeEvent;
 use dynamodb_client::DynamodbClient;
 use lambda_runtime::{
@@ -37,14 +36,12 @@ async fn handler(
 ) -> Result<(), Error> {
     let key = event.payload.detail.object.key;
 
-    if !key.starts_with("extract/") {
-        tracing::warn!("Skipping object that doesn't start with extract/: {}", key);
-        return Err(Error::from(
-            "Skipping object that doesn't start with extract/: {}",
-        ));
-    }
+    let staging_key = s3_key::BulkUploadStagingKey::from_s3_key(&key).map_err(|e| {
+        tracing::warn!(error=?e, key=%key, "skipping non-extract key");
+        Error::from("key is not a bulk upload staging key")
+    })?;
 
-    let upload_request_id = key.trim_start_matches("extract/");
+    let upload_request_id = staging_key.request_id.as_str();
 
     tracing::info!("Processing request: {}", upload_request_id);
 
@@ -75,7 +72,7 @@ async fn handler(
     sqs_client
         .enqueue_upload_extractor_unzip(
             upload_request_id,
-            key.as_str(),
+            &staging_key.to_key(),
             bulk_upload_request.user_id.as_str(),
             &bulk_upload_request.name,
             &bulk_upload_request.parent_id,
@@ -100,8 +97,7 @@ async fn main() -> Result<(), Error> {
 
     tracing::trace!("initialized env vars");
 
-    let region_provider = RegionProviderChain::default_provider().or_else(Region::new("us-east-1"));
-    let config = aws_config::from_env().region(region_provider).load().await;
+    let config = macro_aws_config::get_macro_aws_config().await;
     let dynamodb_client = DynamodbClient::new(&config, Some(dynamo_table_name.clone()));
 
     tracing::trace!("initialized dynamodb client");

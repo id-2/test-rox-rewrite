@@ -1,7 +1,10 @@
+import { internalDrag } from '@core/directive/internalDragState';
+false && internalDrag;
 import { DeprecatedIconButton } from '@core/component/DeprecatedIconButton';
 import { toast } from '@core/component/Toast/Toast';
 import { debouncedDependent } from '@core/util/debounce';
 import { isErr } from '@core/util/maybeResult';
+import { cn } from '@ui/utils/classname';
 import ImageIcon from '@icon/regular/image-broken.svg';
 import LoadingSpinner from '@icon/regular/spinner.svg';
 import XIcon from '@icon/regular/x.svg';
@@ -21,6 +24,7 @@ import {
   createEffect,
   createMemo,
   createSignal,
+  on,
   onCleanup,
   onMount,
   Show,
@@ -244,14 +248,16 @@ export function MarkdownImage(props: ImageDecoratorProps) {
   });
 
   const debouncedScale = debouncedDependent(scale, 60);
-  createEffect(() => {
-    editor()?.update(() => {
-      const node = $getNodeByKey(props.key);
-      if (node && $isImageNode(node)) {
-        node.setScale(debouncedScale(), false);
-      }
-    });
-  });
+  createEffect(
+    on(debouncedScale, (value) => {
+      editor()?.update(() => {
+        const node = $getNodeByKey(props.key);
+        if (node && $isImageNode(node)) {
+          node.setScale(value, false);
+        }
+      });
+    })
+  );
 
   const debouncedSetHover = debounce((state: boolean) => {
     setImageHover(state);
@@ -261,13 +267,13 @@ export function MarkdownImage(props: ImageDecoratorProps) {
     <Dialog open={viewerOpen()} onOpenChange={setViewerOpen}>
       <div
         ref={containerRef}
-        class="relative max-w-full my-4 grid place-items-center"
-        classList={{
-          'bracket-offset-4 bracket': isSelectedAsNode(),
-          'media-error min-h-44': state() === 'error',
+        class={cn(
+          'relative max-w-full my-4 grid place-items-center',
+          isSelectedAsNode() && 'ring-3 ring-edge-muted',
+          state() === 'error' && 'media-error min-h-44',
           // If there are no constrained dimensions, center the image
-          'mx-auto': !props.constrainedWidth && !props.constrainedHeight,
-        }}
+          !props.constrainedWidth && !props.constrainedHeight && 'mx-auto'
+        )}
         style={{
           'max-width': `${effectiveDims()[0] ? effectiveDims()[0] * scale() : 640}px`,
           'aspect-ratio':
@@ -291,36 +297,30 @@ export function MarkdownImage(props: ImageDecoratorProps) {
           setImageHover(false);
         }}
       >
-        <Show
-          when={
-            state() === 'ok' &&
-            editor()?.isEditable() &&
-            !props.constrainedWidth &&
-            !props.constrainedHeight
-          }
-        >
+        <Show when={state() === 'ok' && editor()?.isEditable()}>
           <ResizeHandle
             scale={scale}
             setScale={setScale}
             side="left"
-            imageDims={imageDims}
+            imageDims={effectiveDims}
             containerRef={containerRef}
           />
           <ResizeHandle
             scale={scale}
             setScale={setScale}
             side="right"
-            imageDims={imageDims}
+            imageDims={effectiveDims}
             containerRef={containerRef}
           />
         </Show>
         <img
           crossorigin="anonymous"
-          class="h-full object-contain"
-          draggable={false}
-          classList={{
-            invisible: state() === 'loading' || state() === 'error',
-          }}
+          class={cn(
+            'h-full object-contain',
+            (state() === 'loading' || state() === 'error') && 'invisible'
+          )}
+          draggable={true}
+          use:internalDrag={true}
           ref={imageRef}
           src={imageUrl()}
           style={{
@@ -338,7 +338,7 @@ export function MarkdownImage(props: ImageDecoratorProps) {
         </Show>
 
         <Show when={state() === 'loading'}>
-          <div class="absolute top-0 left-0 w-full h-full flex flex-col justify-center items-center gap-2 text-ink-extra-muted">
+          <div class="absolute top-0 left-0 w-full h-full flex flex-col justify-center items-center gap-2 text-ink-extra-muted bg-hover/50">
             <Spinner />
           </div>
         </Show>
@@ -356,7 +356,7 @@ export function MarkdownImage(props: ImageDecoratorProps) {
             (state() === 'ok' || state() === 'error')
           }
         >
-          <div class="w-full h-full absolute top-0 left-0 pointer-events-none bg-edge/20" />
+          <div class="w-full h-full absolute top-0 left-0 pointer-events-none bg-edge/10" />
           <MediaButtons
             delete={interactable() ? deleteImage : undefined}
             enlarge={state() === 'ok' ? viewFull : undefined}

@@ -5,20 +5,39 @@ use uuid::Uuid;
 
 use crate::{
     ChatFilters,
-    ast::{ExpandErr, ParseFromStr, UnknownValue},
+    ast::{ExpandErr, ParseFromStr, UnknownValue, date::DateLiteral},
 };
 
 /// the literal ast type for the chat entity
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub enum ChatLiteral {
     /// the chat is in some nested project structure where [Uuid] is a parent node
+    #[serde(rename = "pid")]
     ProjectId(Uuid),
     /// the chat has role [ChatRole]
+    #[serde(rename = "r")]
     Role(ChatRole),
     /// the chat has the id [Uuid]
+    #[serde(rename = "cid")]
     ChatId(Uuid),
     /// the chat is owned by [MacroUserIdStr]
+    #[serde(rename = "o")]
     Owner(MacroUserIdStr<'static>),
+    /// this node value filters by chat importance. false short-circuits to match nothing.
+    #[serde(rename = "imp")]
+    Importance(bool),
+    /// this node value filters by notification done state for chats.
+    #[serde(rename = "nd")]
+    NotificationDone(bool),
+    /// this node value filters by notification seen state for chats.
+    #[serde(rename = "ns")]
+    NotificationSeen(bool),
+    /// this node value filters by chat createdAt timestamp
+    #[serde(rename = "ca")]
+    CreatedAt(DateLiteral),
+    /// this node value filters by chat updatedAt timestamp
+    #[serde(rename = "ua")]
+    UpdatedAt(DateLiteral),
 }
 
 /// the possible roles for a chat
@@ -55,6 +74,8 @@ impl ExpandFrame<ChatLiteral> for ChatFilters {
             chat_ids,
             project_ids,
             owners,
+            importance,
+            notification_filters,
         } = filter_request;
 
         let project_ids = project_ids
@@ -77,8 +98,24 @@ impl ExpandFrame<ChatLiteral> for ChatFilters {
             .map(|s| MacroUserIdStr::parse_from_str(s).map(CowLike::into_owned))
             .try_expand(|r| r.map(ChatLiteral::Owner), Expr::or)?;
 
-        Ok([project_ids, chat_ids, role, owners]
-            .into_iter()
-            .fold_with(Expr::and))
+        let importance_node = importance.map(|imp| Expr::Literal(ChatLiteral::Importance(imp)));
+        let notification_done_node = notification_filters
+            .done
+            .map(|done| Expr::Literal(ChatLiteral::NotificationDone(done)));
+        let notification_seen_node = notification_filters
+            .seen
+            .map(|seen| Expr::Literal(ChatLiteral::NotificationSeen(seen)));
+
+        Ok([
+            project_ids,
+            chat_ids,
+            role,
+            owners,
+            importance_node,
+            notification_done_node,
+            notification_seen_node,
+        ]
+        .into_iter()
+        .fold_with(Expr::and))
     }
 }

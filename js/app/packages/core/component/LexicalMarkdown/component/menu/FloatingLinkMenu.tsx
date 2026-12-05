@@ -123,8 +123,6 @@ export function FloatingLinkMenu(props: { closePopup?: () => void }) {
     setTimeout(() => setPreviewHover(true));
   };
 
-  const [unfurlData] = useUnfurl(linkInfo()?.url);
-
   // Passed to link plugin in to be called when the a link is clicked.
   const onClickLink = (link?: ILinkInfo) => {
     if (link === undefined) {
@@ -322,7 +320,7 @@ export function FloatingLinkMenu(props: { closePopup?: () => void }) {
   const unfurledDetails = createMemo(() => {
     const url = linkInfo()?.url;
     if (!url) return null;
-    const data = unfurlData();
+    const data = useUnfurl(url)[0]();
     if (!data || data.type !== 'success') {
       return {
         url,
@@ -354,7 +352,7 @@ export function FloatingLinkMenu(props: { closePopup?: () => void }) {
       <Show when={linkInfo()?.linkRef || linkInfo()?.selection}>
         <ScopedPortal scope="block">
           <div
-            class="p-2 fixed bg-menu top-0 left-0 text-sm z-modal-content ring ring-edge rounded-md shadow-lg min-w-80"
+            class="p-2 fixed bg-menu top-0 left-0 text-sm z-modal-content ring ring-edge-muted rounded-sm shadow-lg min-w-80"
             use:floatWithElement={floatWithElementProps()}
             use:floatWithSelection={floatWithSelectionProps()}
             use:clickOutside={() => {
@@ -377,7 +375,7 @@ export function FloatingLinkMenu(props: { closePopup?: () => void }) {
           {(link) => (
             <ScopedPortal>
               <div
-                class="p-2 absolute top-0 left-0 z-10 bg-menu w-80 shadow-lg ring-edge ring-1"
+                class="p-2 absolute top-0 left-0 z-10 bg-menu w-80 shadow-lg ring-edge-muted rounded-sm ring-1"
                 use:floatWithElement={{
                   element: () => link().linkRef,
                   useBlockBoundary: true,
@@ -431,7 +429,7 @@ export function FloatingLinkMenu(props: { closePopup?: () => void }) {
                   // setActiveInput();
                 }}
                 placeholder="https://example.com"
-                class="grow overflow-ellipsis ease-in-out placeholder-gray-400"
+                class="grow text-ellipsis ease-in-out placeholder-gray-400"
               />
             </div>
             <div class="relative flex items-center justify-end shrink">
@@ -509,7 +507,7 @@ export function FloatingLinkMenu(props: { closePopup?: () => void }) {
                   setActiveInput();
                 }}
                 placeholder="Link text"
-                class="grow overflow-ellipsis ease-in-out placeholder-gray-400"
+                class="grow text-ellipsis ease-in-out placeholder-gray-400"
               />
             </div>
           </div>

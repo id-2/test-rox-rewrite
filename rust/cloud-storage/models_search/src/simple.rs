@@ -1,3 +1,4 @@
+use chrono::{DateTime, Utc};
 use schemars::JsonSchema;
 use utoipa::ToSchema;
 
@@ -38,7 +39,7 @@ pub struct SearchGotoEmail {
     pub bcc: Vec<String>,
     pub cc: Vec<String>,
     pub labels: Vec<String>,
-    pub sent_at: Option<i64>,
+    pub sent_at: Option<DateTime<Utc>>,
     pub sender: String,
     pub recipients: Vec<String>,
 }
@@ -49,6 +50,17 @@ pub struct SearchGotoChannel {
     pub channel_message_id: uuid::Uuid,
 }
 
+#[derive(Debug, serde::Serialize, serde::Deserialize, Clone, ToSchema, JsonSchema)]
+pub struct SearchGotoCallRecord {
+    pub channel_id: uuid::Uuid,
+    pub transcript_id: uuid::Uuid,
+    pub speaker_id: String,
+    pub sequence_num: i32,
+    pub started_at: DateTime<Utc>,
+    pub ended_at: Option<DateTime<Utc>>,
+    pub participant_ids: Vec<String>,
+}
+
 /// The search service version of a goto
 #[derive(Debug, serde::Serialize, serde::Deserialize, ToSchema, JsonSchema)]
 #[serde(untagged)]
@@ -57,6 +69,7 @@ pub enum SearchGotoContent {
     Chats(SearchGotoChat),
     Emails(SearchGotoEmail),
     Channels(SearchGotoChannel),
+    CallRecords(SearchGotoCallRecord),
 }
 
 impl From<opensearch_client::search::model::SearchGotoContent> for SearchGotoContent {
@@ -88,6 +101,17 @@ impl From<opensearch_client::search::model::SearchGotoContent> for SearchGotoCon
             opensearch_client::search::model::SearchGotoContent::Channels(a) => {
                 SearchGotoContent::Channels(SearchGotoChannel {
                     channel_message_id: a.channel_message_id,
+                })
+            }
+            opensearch_client::search::model::SearchGotoContent::CallRecords(a) => {
+                SearchGotoContent::CallRecords(SearchGotoCallRecord {
+                    channel_id: a.channel_id,
+                    transcript_id: a.transcript_id,
+                    speaker_id: a.speaker_id,
+                    sequence_num: a.sequence_num,
+                    started_at: a.started_at,
+                    ended_at: a.ended_at,
+                    participant_ids: a.participant_ids,
                 })
             }
         }

@@ -1,17 +1,17 @@
-import { BozzyBracket } from '@core/component/BozzyBracket';
 import {
   CustomEntityIcon,
   EntityIcon,
-  getIconConfig,
+  getEntityIconConfig,
 } from '@core/component/EntityIcon';
+import { cn } from '@ui/utils/classname';
 import { ExplorerSpacer } from '@core/component/FileList/ExplorerSpacer';
 import { registerHotkey, useHotkeyDOMScope } from '@core/hotkey/hotkeys';
 import Fragment from '@core/util/Fragment';
 import { scrollToKeepGap } from '@core/util/scrollToKeepGap';
 import CaretRight from '@icon/regular/caret-right.svg';
 import ArrowRight from '@phosphor-icons/core/regular/arrow-right.svg?component-solid';
+import { useProjectsQuery } from '@queries/storage/projects';
 import type { Project } from '@service-storage/generated/schemas';
-import { useProjects } from '@service-storage/projects';
 import {
   createEffect,
   createMemo,
@@ -22,8 +22,8 @@ import {
 import { createStore, reconcile } from 'solid-js/store';
 import { Dynamic } from 'solid-js/web';
 import { VList } from 'virtua/solid';
-import { createMoveToProjectDssEntityMutation } from '../../../macro-entity/src/queries/dss';
-import type { EntityData } from '../../../macro-entity/src/types/entity';
+import { createMoveToProjectDssEntityMutation } from '@macro-entity';
+import type { EntityData } from '@entity';
 import { EntityModalActionFooter, EntityModalTitle } from './EntityModal';
 
 export const MoveToProjectView = (props: {
@@ -33,7 +33,8 @@ export const MoveToProjectView = (props: {
 }) => {
   let listRef!: HTMLDivElement;
   const moveToProjectMutation = createMoveToProjectDssEntityMutation();
-  const projects = useProjects();
+  const projectsQuery = useProjectsQuery();
+  const projects = () => projectsQuery.data ?? [];
   const [searchQuery, setSearchQuery] = createSignal('');
   const [selectedProject, setSelectedProject] = createSignal<Project | null>(
     null
@@ -356,39 +357,16 @@ export const MoveToProjectView = (props: {
         props.entity.type === 'chat' ||
         props.entity.type === 'project'
       ) {
-        // Find the project name for the toast message
-        const projectName = selectedProject()?.name || 'Unknown Project';
-
         await moveToProjectMutation.mutateAsync({
           entity: props.entity,
-          project: { id: projectId, name: projectName },
+          project: { id: projectId },
         });
       }
     }
     props.onFinish();
   };
 
-  const getIcon = createMemo(() => {
-    switch (props.entity.type) {
-      case 'channel':
-        switch (props.entity.channelType) {
-          case 'direct_message':
-            return getIconConfig('directMessage');
-          case 'organization':
-            return getIconConfig('company');
-          default:
-            return getIconConfig('channel');
-        }
-      case 'document':
-        return getIconConfig(props.entity.fileType || 'default');
-      case 'chat':
-        return getIconConfig('chat');
-      case 'project':
-        return getIconConfig('project');
-      case 'email':
-        return getIconConfig(props.entity.isRead ? 'emailRead' : 'email');
-    }
-  });
+  const getIcon = createMemo(() => getEntityIconConfig(props.entity));
 
   return (
     <div class="" ref={rootScopeId} tabindex={-1}>
@@ -399,7 +377,7 @@ export const MoveToProjectView = (props: {
             <div class="size-5 flex items-center justify-center">
               <Dynamic
                 component={getIcon().icon}
-                class={`flex size-full ${getIcon().foreground}`}
+                class={cn('flex size-full', getIcon().foreground)}
               />
             </div>
 
@@ -435,16 +413,16 @@ export const MoveToProjectView = (props: {
         </div>
       </div>
 
-      <div class="w-full h-fit suppress-css-brackets mb-3">
+      <div class="w-full h-fit mb-3">
         <input
           type="text"
           placeholder="Search folders..."
           value={searchQuery()}
           onInput={(e) => setSearchQuery(e.currentTarget.value)}
-          class="w-full p-2 text-sm border-1 border-edge/20 bg-menu text-ink placeholder:text-ink-placeholder focus:outline-none selection:bg-ink selection:text-panel"
+          class="w-full p-2 text-sm border border-edge bg-menu text-ink placeholder:text-ink-placeholder focus:outline-none selection:bg-ink selection:text-panel"
         />
       </div>
-      <div class="w-full max-h-64 h-[300px] overflow-hidden">
+      <div class="w-full max-h-64 h-75 overflow-hidden">
         <Fragment ref={listRef}>
           <VList data={flattenedProjects.items} class="[&>div]:overflow-clip">
             {(project, index) => {
@@ -481,10 +459,7 @@ export const MoveToProjectView = (props: {
                     focused: isFocused(),
                   }}
                 >
-                  <BozzyBracket
-                    active={isSelected() || isFocused()}
-                    class="flex h-5"
-                  >
+                  <div class="flex h-5">
                     <div
                       class="w-full"
                       style={{
@@ -503,7 +478,7 @@ export const MoveToProjectView = (props: {
 
                         {/* Expand/collapse caret */}
                         <div
-                          class="flex items-center justify-center w-4 h-4 cursor-pointer hover:bg-edge/10 rounded"
+                          class="flex items-center justify-center w-4 h-4 hover:bg-edge rounded"
                           onClick={(e) => {
                             e.stopPropagation();
                             toggleExpanded(project.id);
@@ -513,7 +488,10 @@ export const MoveToProjectView = (props: {
                           }}
                         >
                           <CaretRight
-                            class={`w-3 h-3 transition-transform duration-150 ${isExpanded() && !searchQuery() ? 'rotate-90' : ''}`}
+                            class={cn(
+                              'w-3 h-3 transition-transform duration-150',
+                              isExpanded() && !searchQuery() && 'rotate-90'
+                            )}
                           />
                         </div>
 
@@ -533,7 +511,7 @@ export const MoveToProjectView = (props: {
                         </Show>
                       </div>
                     </div>
-                  </BozzyBracket>
+                  </div>
                 </div>
               );
             }}

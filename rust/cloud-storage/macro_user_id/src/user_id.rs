@@ -5,7 +5,7 @@ use crate::{
     error::ParseErr,
     lowercased::Lowercase,
 };
-use nom::{Finish, IResult, Parser, bytes::complete::tag, character::char};
+use nom::{Finish, IResult, Parser, bytes::complete::tag, character::complete::char};
 use serde::{Deserialize, Serialize};
 use std::ops::Deref;
 
@@ -31,11 +31,20 @@ fn macro_user_id(input: &str) -> IResult<&str, MacroUserId<ArcCowStr<'_>>> {
 }
 
 /// A structure that encapsulates a macro user id
-#[derive(Debug, Clone, Copy)]
+#[derive(Clone, Copy)]
 pub struct MacroUserId<T> {
     email_part: Email<()>,
     email_part_offset: usize,
     user_id: T,
+}
+
+impl<T> std::fmt::Debug for MacroUserId<T>
+where
+    T: AsRef<str>,
+{
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", self.user_id.as_ref())
+    }
 }
 
 impl<T> PartialEq for MacroUserId<T>
@@ -62,14 +71,40 @@ where
 
 /// The standard inner type for a [MacroUserId]
 /// This is a value which is guaranteed to be unmodified from its original input
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Hash)]
+#[derive(Clone, Serialize, Deserialize, PartialEq, Eq, Hash)]
 #[serde(try_from = "String", into = "String")]
 pub struct MacroUserIdStr<'a>(pub MacroUserId<Lowercase<'a>>);
 
+#[cfg(feature = "schema")]
+impl<'a> utoipa::ToSchema for MacroUserIdStr<'a> {
+    fn name() -> std::borrow::Cow<'static, str> {
+        std::borrow::Cow::Borrowed("MacroUserIdStr")
+    }
+}
+
+#[cfg(feature = "schema")]
+impl<'a> utoipa::PartialSchema for MacroUserIdStr<'a> {
+    fn schema() -> utoipa::openapi::RefOr<utoipa::openapi::schema::Schema> {
+        String::schema()
+    }
+}
+
+impl<'a> std::fmt::Debug for MacroUserIdStr<'a> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", self.0.as_ref())
+    }
+}
+
 /// Deserialize a MacroUserId to a guaranteed borrowed lifetime from the 'de argument
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(try_from = "&str")]
 pub struct BorrowedUserIdStr<'a>(#[serde(borrow)] pub MacroUserId<ArcCowStr<'a>>);
+
+impl<'a> std::fmt::Debug for BorrowedUserIdStr<'a> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", self.0.as_ref())
+    }
+}
 
 impl<'a> doppleganger::Primitive for MacroUserIdStr<'a> {}
 
@@ -89,11 +124,20 @@ impl<'a> Deref for MacroUserIdStr<'a> {
 
 impl<'a> MacroUserIdStr<'a> {
     /// parse the inner value from the input string
-    #[tracing::instrument(err)]
     pub fn parse_from_str(s: &'a str) -> Result<Self, ParseErr> {
         MacroUserId::parse_from_str(s)
             .map(|id| id.lowercase())
             .map(MacroUserIdStr)
+    }
+}
+
+impl<'a> From<MacroUserIdStr<'a>> for MacroUserId<String> {
+    fn from(value: MacroUserIdStr<'a>) -> Self {
+        MacroUserId {
+            email_part: value.email_part,
+            email_part_offset: value.email_part_offset,
+            user_id: value.0.user_id.as_ref().into(),
+        }
     }
 }
 
@@ -169,9 +213,14 @@ where
 {
     /// return the [EmailParts] contained within self
     pub fn email_part<'a>(&'a self) -> Email<ArcCowStr<'a>> {
-        let id_str = self.user_id.as_ref();
-        let email_str = &id_str[self.email_part_offset..];
+        let email_str = self.email_str();
         self.email_part.map(|_| ArcCowStr::Borrowed(email_str))
+    }
+
+    /// return the email as a string slice
+    pub fn email_str(&self) -> &str {
+        let id_str = self.user_id.as_ref();
+        &id_str[self.email_part_offset..]
     }
 }
 
@@ -196,6 +245,7 @@ where
 
 impl<'a> MacroUserId<ArcCowStr<'a>> {
     /// attempt to create a borrowed version of self from an input string
+    #[tracing::instrument(err, level = "warn")]
     pub fn parse_from_str(input: &'a str) -> Result<Self, ParseErr> {
         let (_, out) = macro_user_id(input).finish().map_err(|e| e.cloned())?;
         Ok(out)

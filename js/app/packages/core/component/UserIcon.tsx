@@ -1,14 +1,13 @@
-import { toast } from '@core/component/Toast/Toast';
 import { macroIdToEmail, tryMacroId, useDisplayName } from '@core/user';
 import { isOk } from '@core/util/maybeResult';
 import Trash from '@phosphor-icons/core/regular/trash.svg?component-solid';
 import { commsServiceClient } from '@service-comms/client';
-import { debounce } from '@solid-primitives/scheduled';
-import { createMemo, createSignal, Match, Show, Switch } from 'solid-js';
+import { createMemo, Match, Show, Switch } from 'solid-js';
 import { useSplitLayout } from '../../app/component/split-layout/layout';
 import { ProfilePicture } from './ProfilePicture';
 import { Tooltip } from './Tooltip';
 import { UserTooltip } from './UserTooltip';
+import { cn } from '@ui/utils/classname';
 
 export type UserIconProps = {
   isDeleted?: boolean;
@@ -18,6 +17,7 @@ export type UserIconProps = {
   // TODO: remove imageUrl. not actively used.
   imageURL?: string;
   fetchUrl?: boolean;
+  class?: string;
 } & ({ id: string; email?: never } | { email: string; id?: never });
 
 export type SizeClass = {
@@ -75,9 +75,9 @@ export function UserIcon(props: UserIconProps) {
         };
       case 'fill':
         return {
-          container: 'w-full h-full',
+          container: 'w-full h-full @container',
           icon: 'w-full h-full',
-          text: 'text-[min(85%,3rem)] leading-none',
+          text: 'text-[min(calc(50cqw),3rem)] leading-none',
         };
     }
   });
@@ -102,44 +102,35 @@ export function UserIcon(props: UserIconProps) {
   const icon = createMemo(() => (
     <div
       onMouseDown={props.suppressClick ? undefined : getOrCreateDm}
-      class={`${sizeClasses().container} shrink-0 rounded-full bg-ink-extra-muted text-panel`}
+      class={cn(
+        'relative shrink-0 overflow-hidden rounded-full bg-ink-extra-muted text-panel',
+        sizeClasses().container,
+        props.class
+      )}
     >
-      <Switch>
-        <Match when={props.isDeleted}>
-          <div
-            class={`${sizeClasses().container} shrink-0 rounded-full bg-ink-extra-muted/50 items-center`}
-          >
-            <Trash class={`${sizeClasses().icon} shrink-0`} />
-          </div>
-        </Match>
-        <Match when={props.id}>
-          <ProfilePicture id={props.id} sizeClass={sizeClasses()} />
-        </Match>
-        <Match when={!props.id && props.email}>
-          <ProfilePicture
-            id={undefined}
-            email={props.email}
-            sizeClass={sizeClasses()}
-          />
-        </Match>
-      </Switch>
+      <div class="absolute inset-0 flex min-h-0 min-w-0 items-center justify-center">
+        <Switch>
+          <Match when={props.isDeleted}>
+            <div class="flex size-full min-h-0 min-w-0 items-center justify-center rounded-full bg-ink-extra-muted/50">
+              <Trash class={cn(sizeClasses().icon, 'block shrink-0')} />
+            </div>
+          </Match>
+          <Match when={props.id} keyed>
+            {(id) => <ProfilePicture id={id} sizeClass={sizeClasses()} />}
+          </Match>
+          <Match when={!props.id && props.email} keyed>
+            {(email) => (
+              <ProfilePicture
+                id={undefined}
+                email={email}
+                sizeClass={sizeClasses()}
+              />
+            )}
+          </Match>
+        </Switch>
+      </div>
     </div>
   ));
-
-  const [copied, setCopied] = createSignal(false);
-
-  const resetCopied = debounce(() => setCopied(false), 800);
-
-  function handleCopyEmail(e: MouseEvent) {
-    e.stopPropagation();
-    const email_ = email();
-    if (!email_) return;
-
-    setCopied(true);
-    navigator.clipboard.writeText(email_);
-    toast.success('Email copied');
-    resetCopied();
-  }
 
   return (
     <Show
@@ -149,19 +140,18 @@ export function UserIcon(props: UserIconProps) {
       fallback={icon()}
     >
       <Tooltip
-        placement="bottom"
+        placement="left"
         class={sizeClasses().container}
         unstyled
-        tooltip={
+        tooltip={(close) => (
           <UserTooltip
             displayName={displayName()() || ''}
             email={email()}
             id={props.id}
             isDeleted={props.isDeleted}
-            copied={copied()}
-            onCopyEmail={handleCopyEmail}
+            onClose={close}
           />
-        }
+        )}
       >
         {icon()}
       </Tooltip>

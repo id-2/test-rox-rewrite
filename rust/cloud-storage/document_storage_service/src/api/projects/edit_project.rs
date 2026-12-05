@@ -1,4 +1,5 @@
 use crate::api::context::ApiContext;
+use crate::api::context::EntityAccessService;
 use anyhow::Context;
 use axum::{
     Extension,
@@ -6,14 +7,16 @@ use axum::{
     http::StatusCode,
     response::{IntoResponse, Response},
 };
-use macro_middleware::cloud_storage::ensure_access::project::{
+use entity_access::domain::models::EntityPermission;
+use entity_access::inbound::axum_extractors::{
     ProjectAccessLevelExtractor, ProjectBodyAccessLevelExtractor,
 };
-use macro_share_permissions::user_item_access::update_user_item_access;
+use entity_access_management::domain::ports::EntityAccessManagementService;
 use model::response::{GenericErrorResponse, SuccessResponse};
 use model::{project::BasicProject, response::GenericSuccessResponse};
 use model::{project::request::PatchProjectRequestV2, response::ErrorResponse, user::UserContext};
 use models_permissions::share_permission::access_level::{AccessLevel, EditAccessLevel};
+use unicode_segmentation::UnicodeSegmentation;
 
 #[derive(serde::Deserialize)]
 pub struct Params {
@@ -45,14 +48,18 @@ pub async fn edit_project_handler_v2(
 }
 
 /// Edits a project.
-#[tracing::instrument(skip(ctx, user_context, project, id), fields(user_id=?user_context.user_id, project_id=?id))]
+#[tracing::instrument(skip(ctx, user_context, project, id, access), fields(user_id=?user_context.user_id, project_id=?id))]
 pub async fn edit_project_handler(
-    ProjectAccessLevelExtractor { access_level, .. }: ProjectAccessLevelExtractor<EditAccessLevel>,
+    access: ProjectAccessLevelExtractor<EditAccessLevel, EntityAccessService>,
     State(ctx): State<ApiContext>,
     user_context: Extension<UserContext>,
     project_context: Extension<BasicProject>,
     Path(Params { id }): Path<Params>,
-    project: ProjectBodyAccessLevelExtractor<EditAccessLevel, PatchProjectRequestV2>,
+    project: ProjectBodyAccessLevelExtractor<
+        EditAccessLevel,
+        PatchProjectRequestV2,
+        EntityAccessService,
+    >,
 ) -> Result<Response, Response> {
     let req = project.into_inner();
 
@@ -60,11 +67,16 @@ pub async fn edit_project_handler(
         return Err((
             StatusCode::BAD_REQUEST,
             Json(ErrorResponse {
-                message: "cannot modify deleted project",
+                message: "cannot modify deleted project".into(),
             }),
         )
             .into_response());
     }
+
+    let access_level = match access.entity_access_receipt.entity_permission() {
+        EntityPermission::AccessLevel { access_level } => *access_level,
+        _ => AccessLevel::Edit,
+    };
 
     edit_project_v2(&ctx, user_context, project_context, access_level, id, req)
         .await
@@ -98,6 +110,12 @@ async fn edit_project_v2(
     id: String,
     req: PatchProjectRequestV2,
 ) -> Result<(), (StatusCode, String)> {
+    if let Some(name) = req.name.as_ref()
+        && name.graphemes(true).count() > 100
+    {
+        return Err((StatusCode::BAD_REQUEST, "name too long".to_string()));
+    }
+
     // Need to ensure we are not nesting the project
     if let Some(project_parent_id) = req.project_parent_id.as_ref() {
         if users_access_level != AccessLevel::Owner {
@@ -168,7 +186,6 @@ async fn edit_project_v2(
     // Update the project you are editting
     macro_project_utils::update_project_modified(
         &ctx.db,
-        &ctx.macro_notify_client,
         macro_project_utils::ProjectModifiedArgs {
             project_id: Some(id.clone()), // The project you edited
             old_project_id: None,
@@ -177,10 +194,26 @@ async fn edit_project_v2(
     )
     .await;
 
+    let _ = ctx
+        .entity_access_management_service
+        .move_project(
+            &macro_uuid::string_to_uuid(&id).unwrap(),
+            project_context
+                .parent_id
+                .as_ref()
+                .map(|p| macro_uuid::string_to_uuid(p).unwrap())
+                .as_ref(),
+            req.project_parent_id
+                .as_ref()
+                .map(|p| macro_uuid::string_to_uuid(p).unwrap())
+                .as_ref(),
+        )
+        .await
+        .inspect_err(|e| tracing::error!(error=?e, "unable to update entity access for project"));
+
     // Update the project you moved from and moved to
     macro_project_utils::update_project_modified(
         &ctx.db,
-        &ctx.macro_notify_client,
         macro_project_utils::ProjectModifiedArgs {
             project_id: req.project_parent_id, // The new project you've placed your item in
             old_project_id: project_context.parent_id.clone(), // The old project you've moved your item from
@@ -219,20 +252,6 @@ async fn patch_project_transaction(
     )
     .await
     .context("failed to patch project")?;
-
-    // Update user access if share permissions are provided
-    if let Some(share_permission) = share_permission {
-        update_user_item_access(
-            &mut transaction,
-            &ctx.comms_service_client,
-            &user_context.user_id,
-            &project_context.id,
-            "project",
-            share_permission,
-        )
-        .await
-        .context("failed to update user item access")?;
-    }
 
     transaction
         .commit()

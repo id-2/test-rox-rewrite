@@ -4,11 +4,15 @@ import type { PropertyScope } from '../../service-clients/service-properties/gen
 
 export const propertiesKeys = createQueryKeys('properties', {
   all: null,
-  entity: (params: { entityType: EntityType; entityId: string }) => ({
-    queryKey: ['entity', params.entityType, params.entityId],
-  }),
-  bulk: (params: { entityType: EntityType; entityIds: readonly string[] }) => ({
-    queryKey: ['bulk', params.entityType, [...params.entityIds].sort()],
+  entity: (params: {
+    entityType: EntityType;
+    entityId: string;
+    includeMetadata?: boolean;
+  }) => ({
+    queryKey:
+      params.includeMetadata !== undefined
+        ? ['entity', params.entityType, params.entityId, params.includeMetadata]
+        : ['entity', params.entityType, params.entityId],
   }),
   options: (params: { propertyDefinitionId: string }) => ({
     queryKey: ['options', params.propertyDefinitionId],

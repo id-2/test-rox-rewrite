@@ -1,13 +1,16 @@
+import ArrowCounterClockwise from '@phosphor-icons/core/regular/arrow-counter-clockwise.svg?component-solid';
+import { toast } from '@core/component/Toast/Toast';
 import { DEFAULT_THREAD_MESSAGES_LIMIT } from '@core/constant/pagination';
 import { catchToResult, isErr, ok, throwOnErr } from '@core/util/maybeResult';
-import { queryKeys } from '@macro-entity';
+import { optimisticUpdateSoupEntity } from '../soup/cache';
+import { invalidateAllSoup } from '../soup/normalized-cache';
 import { emailClient } from '@service-email/client';
 import type {
-  MessageToSend,
+  ApiDraftInput,
   SendMessageResponse,
-  APIThread as Thread,
+  ApiThread as Thread,
+  UpsertScheduledResponse,
 } from '@service-email/generated/schemas';
-import type { SoupPage } from '@service-storage/generated/schemas';
 import {
   type InfiniteData,
   type SolidInfiniteQueryOptions,
@@ -19,6 +22,7 @@ import type { Accessor } from 'solid-js';
 import { queryClient } from '../client';
 import { type MutationCallbacks, withCallbacks } from '../utils';
 import { emailKeys } from './keys';
+import { useAnalytics } from '@app/component/analytics-context';
 
 const THREAD_STALE_TIME = 5 * 60 * 1000;
 
@@ -124,7 +128,7 @@ export function useThreadQuery<Options extends UseThreadQueryOptions>(
   threadId: Accessor<string>,
   options: Accessor<Options>
 ): UseInfiniteQueryResult<
-  Options['select'] extends undefined
+  Extract<Options, { select: unknown }> extends never
     ? ThreadQueryData
     : ReturnType<NonNullable<Options['select']>>,
   Error
@@ -149,53 +153,18 @@ export function useThreadQuery<Options extends UseThreadQueryOptions>(
 type MarkThreadAsSeenParams = { threadId: string };
 
 /**
- * Optimistically update thread and soup queries when marking as seen.
- * Does not await cancelQueries to avoid triggering suspense boundaries.
+ * Optimistically update soup queries when marking as seen.
+ * Note: We intentionally don't update the thread messages cache here.
+ * Doing so triggers Suspense boundaries which unmount/remount the email view,
+ * causing scroll position to reset. The is_read property isn't used in the
+ * email view anyway - only the soup/list view needs it.
  */
 function threadSeenOnMutate(params: MarkThreadAsSeenParams): void {
-  queryClient.cancelQueries({
-    queryKey: emailKeys.threadMessages(params.threadId).queryKey,
+  optimisticUpdateSoupEntity({
+    tag: 'emailThread',
+    data: { id: params.threadId, isRead: true },
+    frecency_score: 0,
   });
-
-  queryClient.setQueryData<InfiniteData<Thread, number>>(
-    emailKeys.threadMessages(params.threadId).queryKey,
-    (old) =>
-      old && {
-        ...old,
-        pages: old.pages.map((page) => ({
-          ...page,
-          is_read: true,
-        })),
-      }
-  );
-
-  queryClient.setQueriesData<InfiniteData<SoupPage, unknown>>(
-    { queryKey: queryKeys.all.dss },
-    (old) => {
-      if (!old) return old;
-      return {
-        ...old,
-        pages: old.pages.map((page) => ({
-          ...page,
-          items: page.items.map((item) => {
-            if (
-              item.tag === 'emailThread' &&
-              item.data.id === params.threadId
-            ) {
-              return {
-                ...item,
-                data: {
-                  ...item.data,
-                  isRead: true,
-                },
-              };
-            }
-            return item;
-          }),
-        })),
-      };
-    }
-  );
 }
 
 /**
@@ -213,14 +182,9 @@ export function useMarkThreadAsSeenMutation(
     ...withCallbacks<void, Error, MarkThreadAsSeenParams>(
       {
         onMutate: threadSeenOnMutate,
-        onSuccess: (_, params) => {
-          queryClient.invalidateQueries({
-            queryKey: emailKeys.threadMessages(params.threadId).queryKey,
-          });
-          queryClient.invalidateQueries({
-            queryKey: queryKeys.all.dss,
-          });
-        },
+        // Note: We intentionally don't invalidate thread messages in onSuccess.
+        // The optimistic update already sets isRead in soup, and invalidating
+        // thread messages triggers Suspense which resets scroll position.
       },
       callbacks
     ),
@@ -301,7 +265,7 @@ export function useArchiveThreadMutation(
   }));
 }
 
-type SendMessageParams = { message: MessageToSend };
+type SendMessageParams = { message: ApiDraftInput };
 
 /**
  * Mutation to send an email message.
@@ -309,6 +273,8 @@ type SendMessageParams = { message: MessageToSend };
 export function useSendMessageMutation(
   callbacks?: MutationCallbacks<SendMessageResponse, Error, SendMessageParams>
 ) {
+  const analytics = useAnalytics();
+
   return useMutation(() => ({
     mutationFn: async (vars: SendMessageParams) =>
       await throwOnErr(
@@ -316,11 +282,12 @@ export function useSendMessageMutation(
       ),
     ...withCallbacks<SendMessageResponse, Error, SendMessageParams>(
       {
-        onSuccess: (_data, params) => {
-          if (params.message.thread_db_id) {
+        onSuccess: (data) => {
+          analytics.track('email_message_sent');
+          const threadID = data.message.thread_db_id;
+          if (threadID) {
             queryClient.invalidateQueries({
-              queryKey: emailKeys.threadMessages(params.message.thread_db_id)
-                .queryKey,
+              queryKey: emailKeys.threadMessages(threadID).queryKey,
             });
           }
           queryClient.invalidateQueries({
@@ -332,3 +299,160 @@ export function useSendMessageMutation(
     ),
   }));
 }
+
+type ScheduleMessageParams = {
+  draftID: string;
+  sendTime: Date;
+  threadID?: string;
+};
+
+/**
+ * Mutation to send an email message.
+ */
+export function useScheduleMessageMutation(
+  callbacks?: MutationCallbacks<
+    UpsertScheduledResponse,
+    Error,
+    ScheduleMessageParams
+  >
+) {
+  return useMutation(() => ({
+    mutationFn: async (vars: ScheduleMessageParams) =>
+      await throwOnErr(
+        async () =>
+          await emailClient.scheduleMessage({
+            draftID: vars.draftID,
+            send_time: vars.sendTime.toISOString(),
+          })
+      ),
+    ...withCallbacks<UpsertScheduledResponse, Error, ScheduleMessageParams>(
+      {
+        onSuccess: (_data, vars) => {
+          if (vars.threadID) {
+            queryClient.invalidateQueries({
+              queryKey: emailKeys.threadMessages(vars.threadID).queryKey,
+            });
+          }
+          queryClient.invalidateQueries({
+            queryKey: emailKeys.previews._def,
+          });
+        },
+      },
+      callbacks
+    ),
+  }));
+}
+
+type UnscheduleMessageParams = { draftID: string };
+
+/**
+ * Mutation to send an email message.
+ */
+export function useUnscheduleMessageMutation(
+  callbacks?: MutationCallbacks<void, Error, UnscheduleMessageParams>
+) {
+  return useMutation(() => ({
+    mutationFn: async (vars: UnscheduleMessageParams) => {
+      await throwOnErr(
+        async () =>
+          await emailClient.unscheduleMessage({
+            draftID: vars.draftID,
+          })
+      );
+    },
+    ...withCallbacks<void, Error, UnscheduleMessageParams>(
+      {
+        onSuccess: () => {
+          queryClient.invalidateQueries({
+            queryKey: emailKeys.previews._def,
+          });
+        },
+      },
+      callbacks
+    ),
+  }));
+}
+
+/**
+ * Blocks a sender and shows appropriate toasts with undo support.
+ * Shared by the email thread view and soup context menu.
+ */
+export async function blockSenderWithToast(senderEmail: string) {
+  const result = await emailClient.blockSender({
+    email_address: senderEmail,
+  });
+
+  if (isErr(result)) {
+    toast.failure('Failed to block sender', senderEmail);
+    return;
+  }
+
+  toast.success(
+    'Sender blocked',
+    `All new messages will be trashed for ${senderEmail}`,
+    [
+      {
+        label: 'Undo',
+        icon: ArrowCounterClockwise,
+        onClick: async () => {
+          const undoResult = await emailClient.unblockSender({
+            email_address: senderEmail,
+          });
+          if (isErr(undoResult)) {
+            toast.failure('Failed to unblock sender', senderEmail);
+          } else {
+            toast.success('Sender unblocked');
+          }
+        },
+      },
+    ]
+  );
+}
+
+async function upsertSenderFilterWithToast(
+  senderEmail: string,
+  isImportant: boolean
+) {
+  const label = isImportant ? 'Signal' : 'Noise';
+
+  const result = await emailClient.upsertEmailFilter({
+    email_address: senderEmail,
+    is_important: isImportant,
+  });
+
+  if (isErr(result)) {
+    toast.failure(`Failed to mark sender as ${label}`, senderEmail);
+    return;
+  }
+
+  const filterId = result[1].filter.id;
+  invalidateAllSoup();
+
+  toast.success(
+    `Sender marked as ${label}`,
+    `Messages from ${senderEmail} will appear in ${label}`,
+    [
+      {
+        label: 'Undo',
+        icon: ArrowCounterClockwise,
+        onClick: async () => {
+          const undoResult = await emailClient.deleteEmailFilter({
+            id: filterId,
+          });
+          if (isErr(undoResult)) {
+            toast.failure('Failed to undo', senderEmail);
+          } else {
+            invalidateAllSoup();
+            toast.success('Sender filter removed');
+          }
+        },
+      },
+    ]
+  );
+}
+
+export const markSenderSignalWithToast = (senderEmail: string) =>
+  upsertSenderFilterWithToast(senderEmail, true);
+
+export const markSenderNoiseWithToast = (senderEmail: string) =>
+  upsertSenderFilterWithToast(senderEmail, false);

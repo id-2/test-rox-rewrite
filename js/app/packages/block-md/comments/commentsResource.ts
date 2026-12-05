@@ -5,12 +5,14 @@ import {
   useBlockName,
 } from '@core/block';
 import { isErr } from '@core/util/maybeResult';
+import { compareDateAsc } from '@core/util/date';
 import { createConnectionBlockWebsocketEffect } from '@service-connection/websocket';
 import { storageServiceClient } from '@service-storage/client';
 import type { AnnotationIncrementalUpdate } from '@service-storage/generated/schemas/annotationIncrementalUpdate';
 import type { Comment } from '@service-storage/generated/schemas/comment';
 import type { CommentThread } from '@service-storage/generated/schemas/commentThread';
 import type { CreateCommentRequest } from '@service-storage/generated/schemas/createCommentRequest';
+import type { CreateCommentRequestMentions } from '@service-storage/generated/schemas/createCommentRequestMentions';
 import type { CreateCommentResponse } from '@service-storage/generated/schemas/createCommentResponse';
 import type { DeleteCommentRequest } from '@service-storage/generated/schemas/deleteCommentRequest';
 import type { DeleteCommentResponse } from '@service-storage/generated/schemas/deleteCommentResponse';
@@ -33,7 +35,7 @@ export const sortComments = (a: Comment, b: Comment) => {
   } else if (b.order != null) {
     return 1;
   }
-  return a.createdAt - b.createdAt;
+  return compareDateAsc(a.createdAt, b.createdAt);
 };
 
 async function fetchComments() {
@@ -205,7 +207,11 @@ export function useDeleteCommentResource() {
 export function useCreateHighlightCommentResource() {
   const createComment = useCreateComment();
 
-  return async (text: string, markId: MarkId) => {
+  return async (
+    text: string,
+    markId: MarkId,
+    mentions?: CreateCommentRequestMentions
+  ) => {
     const metadata: ThreadMetadata = {
       markId,
     };
@@ -213,6 +219,7 @@ export function useCreateHighlightCommentResource() {
       text: text,
       threadId: undefined,
       threadMetadata: metadata,
+      mentions,
     };
 
     return createComment(body);

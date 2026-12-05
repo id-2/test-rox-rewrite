@@ -1,41 +1,43 @@
 use super::types::{PAGE_SIZE, SearchToolResponse};
-use crate::tool_context::{RequestContext, ToolServiceContext};
-use ai::tool::{AsyncTool, ToolCallError, ToolResult};
+use ai_toolset::{AsyncTool, RequestContext, ServiceContext, ToolCallError, ToolResult};
 use async_trait::async_trait;
+use item_filters::{EmailFilters, EntityFilters};
 use models_search::{
     MatchType,
-    unified::{UnifiedSearchIndex, UnifiedSearchRequest},
+    unified::{UnifiedSearchIndex, UnifiedSearchRequest, entity_filters_from_include},
 };
 use schemars::JsonSchema;
+use search_service_client::SearchServiceClient;
 use serde::Deserialize;
+use std::sync::Arc;
 
 #[derive(Debug, JsonSchema, Deserialize, Clone)]
 #[serde(rename_all = "camelCase")]
 #[schemars(
-    description = "Search for items by their content. For documents, this searches the document body text. For emails, this searches the email message body. For chats, this searches the message content. This tool finds items based on what's inside them, not their titles or names.",
+    description = "Search for items by their content. For documents, this searches the document body text. For emails, this searches the email message body. For chats, this searches the message content. For call records, this searches the call transcript text. This tool finds items based on what's inside them, not their titles or names.",
     title = "ContentSearch"
 )]
 pub struct ContentSearch {
     #[schemars(
-        description = "The text content to search for. This searches within the body of documents, emails, and messages."
+        description = "The text content to search for. This searches within the body of documents, emails, messages, and call transcripts."
     )]
     pub query: String,
 
     #[schemars(
-        description = "Which types of items to search. Leave empty to search all types. Examples: ['documents'], ['emails', 'documents'], ['channels']"
+        description = "Which types of items to search. Leave empty to search all types. Examples: ['documents'], ['emails', 'documents'], ['channels'], ['call_records']"
     )]
     #[serde(default)]
     pub entity_types: Vec<UnifiedSearchIndex>,
 }
 
 #[async_trait]
-impl AsyncTool<ToolServiceContext, RequestContext> for ContentSearch {
+impl AsyncTool<Arc<SearchServiceClient>> for ContentSearch {
     type Output = SearchToolResponse;
 
-    #[tracing::instrument(skip_all, fields(user_id=?request_context.user_id), err)]
+    #[tracing::instrument(skip_all, fields(user_id=?(*request_context.user_id).as_ref()), err)]
     async fn call(
         &self,
-        context: ToolServiceContext,
+        search_client: ServiceContext<Arc<SearchServiceClient>>,
         request_context: RequestContext,
     ) -> ToolResult<Self::Output> {
         tracing::info!(self=?self, "Content search params");
@@ -47,20 +49,28 @@ impl AsyncTool<ToolServiceContext, RequestContext> for ContentSearch {
             });
         }
 
+        let base_filters = EntityFilters {
+            email_filters: EmailFilters {
+                importance: Some(true),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
         let search_request = UnifiedSearchRequest {
-            query: Some(self.query.to_owned()),
-            terms: None,
+            query: self.query.to_owned(),
             match_type: MatchType::Partial,
-            filters: None,
+            filters: entity_filters_from_include(self.entity_types.clone(), base_filters),
             search_on: models_search::SearchOn::Content,
             collapse: Some(true),
-            include: self.entity_types.clone(),
-            disable_recency: false,
         };
 
-        let response = context
-            .search_service_client
-            .search_unified(&request_context.user_id, search_request, None, PAGE_SIZE)
+        let response = search_client
+            .search_unified(
+                (*request_context.user_id).as_ref(),
+                search_request,
+                None,
+                PAGE_SIZE,
+            )
             .await
             .map_err(|e| ToolCallError {
                 description: format!("failed to perform content search: {}", e),
@@ -76,8 +86,8 @@ impl AsyncTool<ToolServiceContext, RequestContext> for ContentSearch {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ai::generate_tool_input_schema;
-    use ai::tool::types::tool_object::validate_tool_schema;
+    use ai_toolset::generate_tool_input_schema;
+    use ai_toolset::tool_object::validate_tool_schema;
 
     #[test]
     fn test_content_search_schema_validation() {

@@ -1,7 +1,13 @@
 import * as aws from '@pulumi/aws';
 import * as pulumi from '@pulumi/pulumi';
-import { Database, Queue } from '../../packages/resources';
-import { config, getMacroApiToken, stack } from '../../packages/shared';
+import { Queue } from '../../packages/resources';
+import {
+  config,
+  getMacroApiToken,
+  getServiceUrl,
+  ServiceUrl,
+  stack,
+} from '../../packages/shared';
 import { get_coparse_api_vpc } from '../../packages/vpc';
 import { PushNotificationEventHandler } from './push';
 import { NotificationService } from './service';
@@ -21,12 +27,6 @@ const INTERNAL_API_SECRET_KEY = config.require(`internal_api_key`);
 const internalApiKeyArn: pulumi.Output<string> = aws.secretsmanager
   .getSecretVersionOutput({ secretId: INTERNAL_API_SECRET_KEY })
   .apply((secret) => secret.arn);
-
-const password = aws.secretsmanager
-  .getSecretVersionOutput({
-    secretId: config.require('db-password-secret-key'),
-  })
-  .apply((secret) => secret.secretString);
 
 const fusionauthClientIdSecretKey = config.require(`fusionauth_client_id`);
 const AUDIENCE = aws.secretsmanager
@@ -52,6 +52,11 @@ const APNS_KEY_ID = aws.secretsmanager
   .getSecretVersionOutput({ secretId: apnsKeyId })
   .apply((secret) => secret.secretString);
 const APNS_PRIVATE_KEY = config.requireSecret(`apns_private_key`);
+
+const UNSUBSCRIBE_HMAC_SECRET_KEY = `url-signing-hmac-${stack}`;
+const unsubscribeHmacSecretArn: pulumi.Output<string> = aws.secretsmanager
+  .getSecretVersionOutput({ secretId: UNSUBSCRIBE_HMAC_SECRET_KEY })
+  .apply((secret) => secret.arn);
 
 const FCM_SECRET_KEY = config.require(`fcm_secret_key`);
 const fcmCredentials: pulumi.Output<string> = aws.secretsmanager
@@ -89,29 +94,17 @@ const cloudStorageClusterName: pulumi.Output<string> = cloudStorageStack
   .getOutput('cloudStorageClusterName')
   .apply((arn) => arn as string);
 
-// Create notification db
-// Create notification service
-const notificationDb = new Database('notification-db', {
-  publiclyAccessible: stack !== 'prod', // Lock down prod db only
-  tags,
-  vpc: coparse_api_vpc,
-  dbArgs: {
-    dbName: 'notificationdb',
-    instanceClass: stack === 'prod' ? 'db.t4g.large' : 'db.t4g.micro',
-    password,
-    allocatedStorage: 25,
-  },
-});
-
-export const notificationDatabaseEndpoint = notificationDb.endpoint;
-
-const DATABASE_URL = pulumi.all([notificationDatabaseEndpoint, password]).apply(
-  // eslint-disable-next-line @typescript-eslint/no-shadow
-  ([endpoint, password]) =>
-    `postgresql://macrouser:${password}@${endpoint}/notificationdb`
-);
+const DATABASE_URL = aws.secretsmanager
+  .getSecretVersionOutput({
+    secretId: config.require(`macro_db_secret_key`),
+  })
+  .apply((secret) => secret.secretString);
 
 const notificationQueue = new Queue('notification', {
+  tags,
+});
+
+const notificationIngressQueue = new Queue('notification-ingress', {
   tags,
 });
 
@@ -155,8 +148,10 @@ const notificationFcmPlatform = new aws.sns.PlatformApplication(
   }
 );
 
-export const notificationQueueArn = notificationQueue.queue.arn;
-export const notificationQueueName = notificationQueue.queue.name;
+const notificationQueueArn = notificationQueue.queue.arn;
+const notificationQueueName = notificationQueue.queue.name;
+export const notificationIngressQueueArn = notificationIngressQueue.queue.arn;
+export const notificationIngressQueueName = notificationIngressQueue.queue.name;
 export const notificationSnsPlatformArns = [
   notificationApnsPlatform.arn,
   notificationFcmPlatform.arn,
@@ -174,8 +169,13 @@ const notificationService = new NotificationService('notification-service', {
     internalApiKeyArn,
     MACRO_API_TOKENS.macroApiTokenPublicKeyArn,
     authenticationServiceInternalApiKeyArn,
+    unsubscribeHmacSecretArn,
   ],
-  queueArns: [pushNotificationEventHandlerQueueArn, notificationQueueArn],
+  queueArns: [
+    pushNotificationEventHandlerQueueArn,
+    notificationQueueArn,
+    notificationIngressQueueArn,
+  ],
   snsPlatformArns: notificationSnsPlatformArns,
   serviceContainerPort: 8080,
   isPrivate: false,
@@ -184,7 +184,7 @@ const notificationService = new NotificationService('notification-service', {
   containerEnvVars: [
     {
       name: 'RUST_LOG',
-      value: `error,notification_service=${stack === 'prod' ? 'debug' : 'trace'},notification_db_client=${stack === 'prod' ? 'info' : 'debug'},tower_http=info`,
+      value: `error,notification_service=${stack === 'prod' ? 'debug' : 'trace'},notification=${stack === 'prod' ? 'debug' : 'trace'},notification_db_client=${stack === 'prod' ? 'info' : 'debug'},tower_http=info`,
     },
     {
       name: 'ENVIRONMENT',
@@ -215,38 +215,24 @@ const notificationService = new NotificationService('notification-service', {
       value: pulumi.interpolate`${notificationQueueName}`,
     },
     {
+      name: 'NOTIFICATION_INGRESS_QUEUE',
+      value: pulumi.interpolate`${notificationIngressQueueName}`,
+    },
+    {
       name: 'PUSH_NOTIFICATION_EVENT_HANDLER_QUEUE',
       value: pulumi.interpolate`${pushNotificationEventHandlerQueueName}`,
     },
     {
-      name: 'DOCUMENT_STORAGE_SERVICE_URL',
-      value: `https://cloud-storage${
-        stack === 'prod' ? '' : `-${stack}`
-      }.macro.com`,
+      name: ServiceUrl.DOCUMENT_STORAGE_SERVICE_URL,
+      value: getServiceUrl(ServiceUrl.DOCUMENT_STORAGE_SERVICE_URL),
     },
     {
-      name: 'DOCUMENT_COGNITION_SERVICE_URL',
-      value: `https://document-cognition${
-        stack === 'prod' ? '' : `-${stack}`
-      }.macro.com`,
+      name: ServiceUrl.DOCUMENT_COGNITION_SERVICE_URL,
+      value: getServiceUrl(ServiceUrl.DOCUMENT_COGNITION_SERVICE_URL),
     },
     {
-      name: 'COMMS_SERVICE_URL',
-      value: `https://comms-service${
-        stack === 'prod' ? '' : `-${stack}`
-      }.macro.com`,
-    },
-    {
-      name: 'CONNECTION_GATEWAY_URL',
-      value: `https://connection-gateway${
-        stack === 'prod' ? '' : `-${stack}`
-      }.macro.com`,
-    },
-    {
-      name: 'ORGANIZATION_SERVICE_URL',
-      value: `https://organization-service${
-        stack === 'prod' ? '' : `-${stack}`
-      }.macro.com`,
+      name: ServiceUrl.CONNECTION_GATEWAY_URL,
+      value: getServiceUrl(ServiceUrl.CONNECTION_GATEWAY_URL),
     },
     {
       name: 'SNS_APNS_PLATFORM_ARN',
@@ -277,12 +263,25 @@ const notificationService = new NotificationService('notification-service', {
       value: pulumi.interpolate`${MACRO_API_TOKENS.macroApiTokenPublicKey}`,
     },
     {
-      name: 'AUTHENTICATION_SERVICE_URL',
-      value: pulumi.interpolate`https://auth-service${stack === 'prod' ? '' : `-${stack}`}.macro.com`,
+      name: ServiceUrl.AUTHENTICATION_SERVICE_URL,
+      value: getServiceUrl(ServiceUrl.AUTHENTICATION_SERVICE_URL),
     },
     {
       name: 'AUTHENTICATION_SERVICE_SECRET_KEY',
       value: pulumi.interpolate`${AUTHENTICATION_SERVICE_INTERNAL_API_KEY}`,
+    },
+    {
+      name: 'URL_SIGNING_HMAC',
+      value: UNSUBSCRIBE_HMAC_SECRET_KEY,
+    },
+    // OpenTelemetry / Datadog tracing configuration
+    {
+      name: 'DD_SERVICE',
+      value: 'notification-service',
+    },
+    {
+      name: 'DD_ENV',
+      value: stack,
     },
   ],
 });

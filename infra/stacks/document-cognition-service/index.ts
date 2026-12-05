@@ -2,9 +2,12 @@ import * as aws from '@pulumi/aws';
 import * as pulumi from '@pulumi/pulumi';
 import {
   config,
+  getAiToolsInfra,
   getMacroApiToken,
   getMacroNotify,
   getSearchEventQueue,
+  getServiceUrl,
+  ServiceUrl,
   stack,
 } from '../../packages/shared';
 import { get_coparse_api_vpc } from '../../packages/vpc';
@@ -17,11 +20,6 @@ const tags = {
   project: 'document-cognition-service',
   service: 'document-cognition-service',
 };
-
-const SYNC_SERVICE_AUTH_KEY = config.require(`sync_service_auth_key`);
-const syncServiceAuthKeyArn: pulumi.Output<string> = aws.secretsmanager
-  .getSecretVersionOutput({ secretId: SYNC_SERVICE_AUTH_KEY })
-  .apply((secret) => secret.arn);
 
 // NOTE: NEVER EVER EVER EXPORT THIS. ITS A SECRET VALUE
 const DATABASE_URL = aws.secretsmanager
@@ -47,12 +45,6 @@ const FUSIONAUTH_ISSUER = config.require(`fusionauth_issuer`);
 const OPEN_ROUTER_API_KEY = aws.secretsmanager
   .getSecretVersionOutput({
     secretId: config.require('open-router-api-key'),
-  })
-  .apply((secret) => secret.secretString);
-
-const INTERNAL_AUTH_KEY = aws.secretsmanager
-  .getSecretVersionOutput({
-    secretId: config.require(`internal_auth_key`),
   })
   .apply((secret) => secret.secretString);
 
@@ -87,7 +79,44 @@ const PERPLEXITY_API_KEY = aws.secretsmanager
   })
   .apply((secret) => secret.secretString);
 
+const AUTHENTICATION_SERVICE_INTERNAL_API_KEY_SECRET_NAME = config.require(
+  'authentication_service_internal_api_key'
+);
+
+const authenticationServiceInternalApiKeyArn: pulumi.Output<string> =
+  aws.secretsmanager
+    .getSecretVersionOutput({
+      secretId: AUTHENTICATION_SERVICE_INTERNAL_API_KEY_SECRET_NAME,
+    })
+    .apply((secret) => secret.arn);
+
 export const coparse_api_vpc = get_coparse_api_vpc();
+
+// ── AI tools infra ───────────────────────────────────────────────────────────
+
+const aiTools = getAiToolsInfra();
+
+// ── Stack references ─────────────────────────────────────────────────────────
+
+const connectionGatewayStack = new pulumi.StackReference(
+  'connection-gateway-stack',
+  {
+    name: `macro-inc/connection-gateway/${stack}`,
+  }
+);
+
+const connectionGatewayRedisUrl: pulumi.Output<string> = connectionGatewayStack
+  .getOutput('connectionGatewayRedisUrl')
+  .apply((url) => url as string);
+
+const connectionGatewayTableName: pulumi.Output<string> = connectionGatewayStack
+  .getOutput('connectionGatewayTableName')
+  .apply((name) => name as string);
+
+const connectionGatewayTablePolicyArn: pulumi.Output<string> =
+  connectionGatewayStack
+    .getOutput('connectionGatewayTablePolicyArn')
+    .apply((arn) => arn as string);
 
 const cloudStorageStack = new pulumi.StackReference('cloud-storage-stack', {
   name: `macro-inc/document-storage/${stack}`,
@@ -100,10 +129,15 @@ const cloudStorageServiceStack = new pulumi.StackReference(
   }
 );
 
-export const documentStorageServiceUrl: pulumi.Output<string> =
+export const deleteChatQueueArn: pulumi.Output<string> =
   cloudStorageServiceStack
-    .getOutput('cloudStorageServiceUrl')
-    .apply((cloudStorageServiceUrl) => cloudStorageServiceUrl as string);
+    .getOutput('deleteChatQueueArn')
+    .apply((arn) => arn as string);
+
+export const deleteChatQueueName: pulumi.Output<string> =
+  cloudStorageServiceStack
+    .getOutput('deleteChatQueueName')
+    .apply((name) => name as string);
 
 const documentTextExtractorStack = new pulumi.StackReference(
   'document-text-extractor',
@@ -130,35 +164,13 @@ const cloudStorageClusterName: pulumi.Output<string> = cloudStorageStack
   .getOutput('cloudStorageClusterName')
   .apply((arn) => arn as string);
 
-const documentStorageBucketId: pulumi.Output<string> = cloudStorageStack
-  .getOutput('documentStorageBucketId')
-  .apply((id) => id as string);
-
-export const deleteChatQueueArn: pulumi.Output<string> =
-  cloudStorageServiceStack
-    .getOutput('deleteChatQueueArn')
-    .apply((arn) => arn as string);
-
-export const deleteChatQueueName: pulumi.Output<string> =
-  cloudStorageServiceStack
-    .getOutput('deleteChatQueueName')
-    .apply((name) => name as string);
-
-const { notificationQueueName, notificationQueueArn } = getMacroNotify();
+const { notificationIngressQueueName, notificationIngressQueueArn } =
+  getMacroNotify();
 
 const { searchEventQueueName, searchEventQueueArn } = getSearchEventQueue();
 
-const searchServiceStack = new pulumi.StackReference('search-service-stack', {
-  name: `macro-inc/search-service/${stack}`,
-});
-
-const searchServiceUrl: pulumi.Output<string> = searchServiceStack
-  .getOutput('searchServiceUrl')
-  .apply((arn) => arn as string);
-
 const MACRO_API_TOKENS = getMacroApiToken();
 
-// Import the search text extractor queue stack
 const documentCognitionService = new DocumentCognitionService(
   `document-cognition-service-${stack}`,
   {
@@ -171,18 +183,23 @@ const documentCognitionService = new DocumentCognitionService(
     },
     secretKeyArns: [
       jwtSecretKeyArn,
-      syncServiceAuthKeyArn,
       MACRO_API_TOKENS.macroApiTokenPublicKeyArn,
+      authenticationServiceInternalApiKeyArn,
+      ...aiTools.secretArns,
     ],
     serviceContainerPort: 8080,
     healthCheckPath: '/health',
+    bucketArns: [...aiTools.bucketArns],
     queueArns: [
       documentTextExtractorQueueArn,
       deleteChatQueueArn,
       searchEventQueueArn,
-      notificationQueueArn,
+      notificationIngressQueueArn,
+      ...aiTools.queueArns,
     ],
+    connectionTablePolicyArn: connectionGatewayTablePolicyArn,
     containerEnvVars: [
+      ...aiTools.envVars,
       {
         name: 'DATABASE_URL',
         value: pulumi.interpolate`${DATABASE_URL}`,
@@ -194,10 +211,6 @@ const documentCognitionService = new DocumentCognitionService(
       {
         name: 'RUST_LOG',
         value: `info`,
-      },
-      {
-        name: 'INTERNAL_API_SECRET_KEY',
-        value: pulumi.interpolate`${INTERNAL_AUTH_KEY}`,
       },
       {
         name: 'OPEN_ROUTER_API_KEY',
@@ -224,14 +237,6 @@ const documentCognitionService = new DocumentCognitionService(
         value: pulumi.interpolate`${deleteChatQueueName}`,
       },
       {
-        name: 'DOCUMENT_STORAGE_BUCKET',
-        value: pulumi.interpolate`${documentStorageBucketId}`,
-      },
-      {
-        name: 'DOCUMENT_STORAGE_SERVICE_URL',
-        value: pulumi.interpolate`${documentStorageServiceUrl}`,
-      },
-      {
         name: 'GCP_SERVICE_ACCOUNT',
         value: pulumi.interpolate`${GCP_SERVICE_ACCOUNT}`,
       },
@@ -246,37 +251,15 @@ const documentCognitionService = new DocumentCognitionService(
       },
       {
         name: 'NOTIFICATION_QUEUE',
-        value: pulumi.interpolate`${notificationQueueName}`,
+        value: pulumi.interpolate`${notificationIngressQueueName}`,
       },
       {
-        name: 'STATIC_FILE_SERVICE_URL',
-        value: `https://static-file-service${
-          stack === 'prod' ? '' : `-${stack}`
-        }.macro.com`,
-      },
-      {
-        name: 'COMMS_SERVICE_URL',
-        value: `https://comms-service${
-          stack === 'prod' ? '' : `-${stack}`
-        }.macro.com`,
-      },
-      {
-        name: 'CONNECTION_GATEWAY_URL',
-        value: `https://connection-gateway${
-          stack === 'prod' ? '' : `-${stack}`
-        }.macro.com`,
+        name: ServiceUrl.CONNECTION_GATEWAY_URL,
+        value: getServiceUrl(ServiceUrl.CONNECTION_GATEWAY_URL),
       },
       {
         name: 'SEARCH_EVENT_QUEUE',
         value: pulumi.interpolate`${searchEventQueueName}`,
-      },
-      {
-        name: 'SYNC_SERVICE_AUTH_KEY',
-        value: pulumi.interpolate`${SYNC_SERVICE_AUTH_KEY}`,
-      },
-      {
-        name: 'SYNC_SERVICE_URL',
-        value: `https://sync-service-${stack === 'dev' ? 'dev3' : 'prod2'}.macroverse.workers.dev`,
       },
       {
         name: 'MACRO_API_TOKEN_ISSUER',
@@ -287,26 +270,33 @@ const documentCognitionService = new DocumentCognitionService(
         value: pulumi.interpolate`${MACRO_API_TOKENS.macroApiTokenPublicKey}`,
       },
       {
-        name: 'SEARCH_SERVICE_URL',
-        value: pulumi.interpolate`${searchServiceUrl}`,
-      },
-      {
         name: 'PERPLEXITY_API_KEY',
         value: pulumi.interpolate`${PERPLEXITY_API_KEY}`,
       },
       {
-        name: 'LEXICAL_SERVICE_URL',
-        value: `https://lexical-service-${stack}.macroverse.workers.dev`,
+        name: ServiceUrl.AUTHENTICATION_SERVICE_URL,
+        value: getServiceUrl(ServiceUrl.AUTHENTICATION_SERVICE_URL),
       },
       {
-        name: 'EMAIL_SERVICE_URL',
-        value: `https://email-service${
-          stack === 'prod' ? '' : `-${stack}`
-        }.macro.com`,
+        name: 'AUTHENTICATION_SERVICE_SECRET_KEY',
+        value: AUTHENTICATION_SERVICE_INTERNAL_API_KEY_SECRET_NAME,
       },
       {
-        name: 'STATIC_FILE_SERVICE_URL',
-        value: `https://static-file-service${stack === 'prod' ? '' : `-${stack}`}.macro.com`,
+        name: 'REDIS_HOST',
+        value: pulumi.interpolate`redis://${connectionGatewayRedisUrl}`,
+      },
+      {
+        name: 'CONNECTION_GATEWAY_TABLE',
+        value: pulumi.interpolate`${connectionGatewayTableName}`,
+      },
+      // OpenTelemetry / Datadog tracing configuration
+      {
+        name: 'DD_SERVICE',
+        value: 'document-cognition-service',
+      },
+      {
+        name: 'DD_ENV',
+        value: stack,
       },
     ],
     isPrivate: false,
@@ -319,3 +309,5 @@ export const documentCognitionServiceSgId =
 export const documentCognitionServiceAlbSgId =
   documentCognitionService.serviceAlbSg.id;
 export const documentCognitionServiceUrl = pulumi.interpolate`${documentCognitionService.domain}`;
+export const documentCognitionServiceRoleArn =
+  documentCognitionService.role.arn;

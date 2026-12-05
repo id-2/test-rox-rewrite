@@ -1,0 +1,97 @@
+import { SoupViewContextSort } from '@app/component/next-soup/soup-view/filters-bar/soup-view-context-sort';
+import { useFilterRefinements } from '@app/component/next-soup/soup-view/filters-bar/use-filter-refinements';
+import { useSplitPanelOrThrow } from '@app/component/split-layout/layoutUtils';
+import { createMemo, createSignal, Show } from 'solid-js';
+import { UnifiedFilterDropdown } from '@app/component/next-soup/soup-view/filters-bar/unified-filter-dropdown';
+import { ActiveFilterChips } from '@app/component/next-soup/soup-view/filters-bar/active-filter-chips';
+import { isMobile } from '@core/mobile/isMobile';
+import { LabelAndHotKey, Tooltip } from '@core/component/Tooltip';
+import { Button } from './button';
+import { AnimatedPreviewIcon } from '@macro-icons/wide/animating/preview';
+import { useSoup } from '../../soup-context';
+import { registerHotkey } from '@core/hotkey/hotkeys';
+import { useAnalytics } from '@app/component/analytics-context';
+
+export const SoupFiltersBar = () => {
+  const {
+    resetToTabDefaults,
+    activeFiltersList,
+    removeFilter,
+    replaceFilter,
+    isOptionActive,
+  } = useFilterRefinements();
+
+  const analytics = useAnalytics();
+
+  const [previewBtnHovering, setPreviewBtnHovering] = createSignal(false);
+
+  const soup = useSoup();
+  const panel = useSplitPanelOrThrow();
+
+  const togglePreview = () => {
+    const currentPreview = soup.previewEntity();
+    if (currentPreview) {
+      soup.setPreviewEntity(undefined);
+      return;
+    }
+
+    const focused = soup.focus.id();
+
+    if (!focused) return;
+
+    analytics.track('preview_panel_use');
+    soup.setPreviewEntity(focused);
+  };
+
+  registerHotkey({
+    hotkey: 'space',
+    scopeId: panel.splitHotkeyScope,
+    description: 'Toggle preview',
+    keyDownHandler: () => {
+      togglePreview();
+      return true;
+    },
+  });
+
+  const isSearchView = createMemo(() => {
+    const content = panel.handle.content();
+    return content.type === 'component' && content.id === 'search';
+  });
+
+  return (
+    <Show when={!isMobile()}>
+      <div
+        class="flex items-start gap-2 border-b border-edge-muted w-full"
+        classList={{
+          'p-2': isSearchView(),
+          'px-2 py-1.5': !isSearchView(),
+        }}
+      >
+        <UnifiedFilterDropdown />
+        <ActiveFilterChips
+          filters={activeFiltersList()}
+          onRemove={removeFilter}
+          onReplace={replaceFilter}
+          onClearAll={resetToTabDefaults}
+          isOptionActive={isOptionActive}
+        />
+        <div class="flex-1" />
+        <Tooltip tooltip={<LabelAndHotKey label="Preview" shortcut="space" />}>
+          <Button
+            variant={soup.previewEntity() ? 'primary' : 'ghost'}
+            size="sm"
+            class="rounded-xs [&_svg]:size-4 px-1 border border-transparent"
+            onClick={togglePreview}
+            onMouseEnter={() => setPreviewBtnHovering(true)}
+            onMouseLeave={() => setPreviewBtnHovering(false)}
+          >
+            <AnimatedPreviewIcon triggerAnimation={previewBtnHovering()} />
+          </Button>
+        </Tooltip>
+        <Show when={!isSearchView()}>
+          <SoupViewContextSort />
+        </Show>
+      </div>
+    </Show>
+  );
+};

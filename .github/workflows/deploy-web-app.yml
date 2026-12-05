@@ -39,7 +39,7 @@ on:
         required: true
       SEGMENT_WRITE_KEY:
         required: true
-      NPMRC_GH_TOKEN:
+      POSTHOG_API_KEY:
         required: true
 
 concurrency:
@@ -47,22 +47,17 @@ concurrency:
   # We do not want to cancel a deployment if it's in progress. That could lead to a broken deployment.
   cancel-in-progress: false
 
-env:
-  WEB_APP_VERSION: ${{ github.ref_type == 'tag' && github.ref_name || '0.0.0' }}
-
 jobs:
   build-deploy:
     runs-on: linux-latest-beefy
     env:
       CI: "true"
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v6
         with:
           ref: ${{ github.ref_name }}
       - name: Setup
         uses: ./.github/actions/setup-reqs-web
-        with:
-          npm-rc-token: ${{ secrets.NPMRC_GH_TOKEN }}
       - name: Build
         working-directory: js/app
         run: just build-${{ inputs.environment }}
@@ -71,6 +66,7 @@ jobs:
           VITE_DD_WEB_APP_TOKEN: ${{ secrets.DD_WEB_APP_TOKEN }}
           VITE_DD_HASH: ${{ github.sha }}
           VITE_SEGMENT_WRITE_KEY: ${{ secrets.SEGMENT_WRITE_KEY }}
+          VITE_POSTHOG_API_KEY: ${{ secrets.POSTHOG_API_KEY }}
       - name: Install infra dependencies
         run: |
           cd infra

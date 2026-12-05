@@ -1,5 +1,5 @@
 use crate::domain::{
-    models::{FrecencySoupItem, SoupErr, SoupQuery, SoupRequest, SoupType},
+    models::{FrecencySoupItem, IntoSoupReqAst, SoupErr, SoupQuery, SoupRequest, SoupType},
     ports::SoupService,
 };
 use axum::{
@@ -15,19 +15,27 @@ use email::{
         models::{Link, PreviewView},
         ports::EmailService,
     },
-    inbound::{EmailLinkErr, EmailLinkExtractor, EmailPreviewState},
+    inbound::{EmailLinkErr, EmailLinkExtractor, EmailRouterState},
 };
+use filter_ast::{Expr, ExprFrame};
 use item_filters::{
     EntityFilters,
-    ast::{EntityFilterAst, ExpandErr},
+    ast::{
+        EntityFilterAst, ExpandErr, LiteralTree, call::CallLiteral, channel::ChannelLiteral,
+        chat::ChatLiteral, document::DocumentLiteral, email::EmailLiteral, project::ProjectLiteral,
+        properties::PropertiesLiteral,
+    },
 };
 use macro_user_id::user_id::MacroUserIdStr;
 use model_error_response::ErrorResponse;
 use model_user::axum_extractor::MacroUserExtractor;
 use models_pagination::{
-    CursorExtractor, Frecency, PaginatedOpaqueCursor, SimpleSortMethod, SortMethod, TypeEraseCursor,
+    CursorWithValAndFilter, Frecency, PaginatedOpaqueCursor, SimpleSortMethod, SortMethod,
+    TypeEraseCursor,
 };
 use models_soup::item::SoupItem;
+use recursion::CollapsibleExt;
+use rootcause::{Report, report};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use thiserror::Error;
@@ -81,7 +89,7 @@ pub struct SoupPage {
 
 pub struct SoupRouterState<T, U> {
     service: Arc<T>,
-    email: EmailPreviewState<U>,
+    email: EmailRouterState<U>,
 }
 
 impl<T, U> Clone for SoupRouterState<T, U> {
@@ -93,7 +101,7 @@ impl<T, U> Clone for SoupRouterState<T, U> {
     }
 }
 
-impl<T, U> FromRef<SoupRouterState<T, U>> for EmailPreviewState<U> {
+impl<T, U> FromRef<SoupRouterState<T, U>> for EmailRouterState<U> {
     fn from_ref(input: &SoupRouterState<T, U>) -> Self {
         input.email.clone()
     }
@@ -107,48 +115,44 @@ where
     pub fn new(service: T, email: U) -> Self {
         SoupRouterState {
             service: Arc::new(service),
-            email: EmailPreviewState::new(email),
+            email: EmailRouterState::new(email),
         }
     }
 
-    async fn handle(
+    async fn handle<R>(
         &self,
         macro_user_id: MacroUserIdStr<'static>,
         email_link: Option<Link>,
-        PostSoupRequest {
+        ApiSoupRequestInner {
             filters,
             params,
             email_view,
-        }: PostSoupRequest,
-        cursor: SoupCursor,
-    ) -> Result<Json<PaginatedOpaqueCursor<SoupApiItem>>, SoupHandlerErr> {
-        let filters = EntityFilterAst::new_from_filters(filters)?;
-
-        let create_fallback = move || {
+        }: ApiSoupRequestInner<R>,
+        cursor: SoupCursor<R>,
+    ) -> Result<Json<PaginatedOpaqueCursor<SoupApiItem>>, SoupHandlerErr>
+    where
+        SoupRequest<R>: IntoSoupReqAst,
+        R: Clone + Serialize + Send,
+    {
+        let create_fallback = move || -> SoupQuery<R> {
             let params_sort = params
                 .sort_method
                 .map(|s| s.into_sort_method())
                 .unwrap_or(SortMethod::Simple(SimpleSortMethod::ViewedAt));
             match params_sort {
                 SortMethod::Simple(simple_sort_method) => {
-                    SoupQuery::Simple(models_pagination::Query::Sort(simple_sort_method, filters))
+                    SoupQuery::new_sort_simple(simple_sort_method, filters)
                 }
-                SortMethod::Advanced(frecency) => {
-                    SoupQuery::Frecency(models_pagination::Query::Sort(frecency, filters))
-                }
+                SortMethod::Advanced(frecency) => SoupQuery::new_sort_frecency(frecency, filters),
             }
         };
 
-        let cursor = match cursor {
+        let cursor: SoupQuery<R> = match cursor {
             Either::E1(l) => l
-                .into_option()
-                .map(models_pagination::Query::Cursor)
-                .map(SoupQuery::Simple)
+                .map(SoupQuery::new_cursor_simple)
                 .unwrap_or_else(create_fallback),
             Either::E2(r) => r
-                .into_option()
-                .map(models_pagination::Query::Cursor)
-                .map(SoupQuery::Frecency)
+                .map(SoupQuery::new_cursor_frecency)
                 .unwrap_or_else(create_fallback),
         };
 
@@ -182,6 +186,7 @@ where
     Router::new()
         .route("/soup", get(get_soup_handler))
         .route("/soup", post(post_soup_handler))
+        .route("/soup/ast", post(post_soup_ast_handler))
         .with_state(state)
 }
 
@@ -210,19 +215,34 @@ impl SoupApiItem {
 #[derive(Debug, Error)]
 pub enum SoupHandlerErr {
     #[error("An internal server error has occurred")]
-    Internal(#[from] SoupErr),
+    Internal(SoupErr),
     #[error("An internal email server error has occurred")]
     EmailLinkErr(#[from] EmailLinkErr),
     #[error("Invalid filter arguments provided")]
-    ExpandErr(#[from] ExpandErr),
+    ExpandErr(ExpandErr),
+    #[error("Invalid compound filter could not be expanded")]
+    Expand,
+}
+
+impl From<SoupErr> for SoupHandlerErr {
+    fn from(value: SoupErr) -> Self {
+        match value {
+            SoupErr::AstErr(expand_err) => SoupHandlerErr::ExpandErr(expand_err),
+            err => SoupHandlerErr::Internal(err),
+        }
+    }
 }
 
 impl IntoResponse for SoupHandlerErr {
     fn into_response(self) -> axum::response::Response {
+        let status_code = match &self {
+            SoupHandlerErr::ExpandErr(_) | SoupHandlerErr::Expand => StatusCode::BAD_REQUEST,
+            _ => StatusCode::INTERNAL_SERVER_ERROR,
+        };
         (
-            StatusCode::INTERNAL_SERVER_ERROR,
+            status_code,
             Json(ErrorResponse {
-                message: &self.to_string(),
+                message: self.to_string().into(),
             }),
         )
             .into_response()
@@ -248,7 +268,7 @@ pub async fn get_soup_handler<T, U>(
     Cached(MacroUserExtractor { macro_user_id, .. }): Cached<MacroUserExtractor>,
     email_link: Result<Cached<EmailLinkExtractor<U>>, EmailLinkErr>,
     Query(params): Query<Params>,
-    cursor: SoupCursor,
+    cursor: SoupCursor<EntityFilters>,
 ) -> Result<Json<PaginatedOpaqueCursor<SoupApiItem>>, SoupHandlerErr>
 where
     T: SoupService,
@@ -263,9 +283,9 @@ where
         .handle(
             macro_user_id,
             link,
-            PostSoupRequest {
+            ApiSoupRequestInner {
                 params,
-                filters: Default::default(),
+                filters: EntityFilters::default(),
                 email_view: Default::default(),
             },
             cursor,
@@ -286,9 +306,15 @@ pub struct PostSoupRequest {
     email_view: PreviewView,
 }
 
-type SoupCursor = axum_extra::either::Either<
-    CursorExtractor<Uuid, SimpleSortMethod, Option<EntityFilterAst>>,
-    CursorExtractor<Uuid, Frecency, Option<EntityFilterAst>>,
+struct ApiSoupRequestInner<T> {
+    filters: T,
+    params: Params,
+    email_view: PreviewView,
+}
+
+type SoupCursor<R> = axum_extra::either::Either<
+    Option<CursorWithValAndFilter<Uuid, SimpleSortMethod, R>>,
+    Option<CursorWithValAndFilter<Uuid, Frecency, R>>,
 >;
 
 /// Gets the items the user has access to
@@ -309,8 +335,12 @@ pub async fn post_soup_handler<T, U>(
     State(service): State<SoupRouterState<T, U>>,
     Cached(MacroUserExtractor { macro_user_id, .. }): Cached<MacroUserExtractor>,
     email_link: Result<Cached<EmailLinkExtractor<U>>, EmailLinkErr>,
-    cursor: SoupCursor,
-    Json(post_soup_request): Json<PostSoupRequest>,
+    cursor: SoupCursor<EntityFilters>,
+    Json(PostSoupRequest {
+        filters,
+        params,
+        email_view,
+    }): Json<PostSoupRequest>,
 ) -> Result<Json<PaginatedOpaqueCursor<SoupApiItem>>, SoupHandlerErr>
 where
     T: SoupService,
@@ -322,6 +352,168 @@ where
         Err(e) => Err(e)?,
     };
     service
-        .handle(macro_user_id, link, post_soup_request, cursor)
+        .handle(
+            macro_user_id,
+            link,
+            ApiSoupRequestInner {
+                filters,
+                params,
+                email_view,
+            },
+            cursor,
+        )
         .await
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct PostSoupAstRequest {
+    #[serde(default, flatten)]
+    #[schema(value_type = EntityFilterAst)]
+    filters: ApiEntityFilterAst,
+    #[serde(default, flatten)]
+    params: Params,
+    /// the view of specific emails to display
+    #[serde(default)]
+    #[schema(value_type = String)]
+    email_view: PreviewView,
+}
+
+/// Gets the items the user has access to using AST filters
+#[utoipa::path(
+    post,
+    operation_id = "post_items_soup_ast",
+    path = "/items/soup/ast",
+    params(
+        ("cursor" = Option<String>, Query, description = "Base64 encoded cursor value."),
+    ),
+    request_body = PostSoupAstRequest,
+    responses(
+        (status = 200, body=SoupPage),
+        (status = 500, body=ErrorResponse),
+    )
+)]
+#[tracing::instrument(err, skip_all)]
+pub async fn post_soup_ast_handler<T, U>(
+    State(service): State<SoupRouterState<T, U>>,
+    Cached(MacroUserExtractor { macro_user_id, .. }): Cached<MacroUserExtractor>,
+    email_link: Result<Cached<EmailLinkExtractor<U>>, EmailLinkErr>,
+    cursor: SoupCursor<EntityFilterAst>,
+    Json(PostSoupAstRequest {
+        filters,
+        params,
+        email_view,
+    }): Json<PostSoupAstRequest>,
+) -> Result<Json<PaginatedOpaqueCursor<SoupApiItem>>, SoupHandlerErr>
+where
+    T: SoupService,
+    U: EmailService,
+{
+    let link = match email_link {
+        Ok(l) => Some(l.0.0),
+        Err(EmailLinkErr::NotFound) => None,
+        Err(e) => Err(e)?,
+    };
+    let filters = filters
+        .into_entity_ast()
+        .map_err(|_| SoupHandlerErr::Expand)?;
+    service
+        .handle(
+            macro_user_id,
+            link,
+            ApiSoupRequestInner {
+                filters,
+                params,
+                email_view,
+            },
+            cursor,
+        )
+        .await
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct ApiEntityFilterAst {
+    /// the filters that should be applied to the document entity
+    #[serde(default, rename = "df")]
+    pub document_filter: LiteralTree<ApiDocumentLiteral>,
+    /// the filters that should be applied to the project entity
+    #[serde(default, rename = "pf")]
+    pub project_filter: LiteralTree<ProjectLiteral>,
+    /// the filters that should be applied to the chat entity
+    #[serde(default, rename = "cf")]
+    pub chat_filter: LiteralTree<ChatLiteral>,
+    /// the filters that should be applied to the email entity
+    #[serde(default, rename = "ef")]
+    pub email_filter: LiteralTree<EmailLiteral>,
+    /// the filters that should be applied to the channel entity
+    #[serde(default, rename = "chanf")]
+    pub channel_filter: LiteralTree<ChannelLiteral>,
+    /// the filters that should be applied to the call entity
+    #[serde(default, rename = "callf")]
+    pub call_filter: LiteralTree<CallLiteral>,
+    /// the filters that should be applied based on entity properties
+    #[serde(default, rename = "propf")]
+    pub properties_filter: LiteralTree<PropertiesLiteral>,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+#[serde(untagged)]
+pub enum ApiDocumentLiteral {
+    Plain(DocumentLiteral),
+    FileAssoc(CompoundDocumentLiteral),
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub enum CompoundDocumentLiteral {
+    #[serde(rename = "fa")]
+    FileAssoc(String),
+}
+
+impl ApiEntityFilterAst {
+    #[tracing::instrument(err, skip(self))]
+    fn into_entity_ast(self) -> Result<EntityFilterAst, Report> {
+        let ApiEntityFilterAst {
+            document_filter,
+            project_filter,
+            chat_filter,
+            email_filter,
+            channel_filter,
+            call_filter,
+            properties_filter,
+        } = self;
+
+        let document_filter = document_filter
+            .map(|tree| {
+                tree.as_ref().try_collapse_frames(|frame| match frame {
+                    ExprFrame::And(a, b) => Ok(Expr::and(a, b)),
+                    ExprFrame::Or(a, b) => Ok(Expr::or(a, b)),
+                    ExprFrame::Not(a) => Ok(Expr::is_not(a)),
+                    ExprFrame::Literal(ApiDocumentLiteral::Plain(doc_lit)) => {
+                        Ok(Expr::val(doc_lit))
+                    }
+                    ExprFrame::Literal(ApiDocumentLiteral::FileAssoc(compound)) => match compound {
+                        CompoundDocumentLiteral::FileAssoc(s) => {
+                            let (_, file_types) =
+                                item_filters::ast::document::parse_to_file_types(&s)?;
+                            file_types
+                                .map(|ft| Expr::val(DocumentLiteral::FileType(ft)))
+                                .reduce(Expr::or)
+                                .ok_or(report!("File association list cannot be empty"))
+                        }
+                    },
+                })
+            })
+            .transpose()?
+            .map(Arc::new);
+
+        Ok(EntityFilterAst {
+            document_filter,
+            project_filter,
+            chat_filter,
+            email_filter,
+            channel_filter,
+            call_filter,
+            properties_filter,
+        })
+    }
 }

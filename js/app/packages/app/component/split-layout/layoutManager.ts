@@ -4,13 +4,14 @@ import type {
   BlockComponentProps,
   BlockName,
 } from '@core/block';
+import { useFocusLock } from '@core/util/createControlledOpenSignal';
 import type { ResizeZoneCtx } from '@core/component/Resize/types';
 import { isBlockAlias, resolveBlockAlias } from '@core/constant/allBlocks';
 import type {
   BlockInstanceHandle,
   BlockOrchestrator,
 } from '@core/orchestrator';
-import { isRightPanelOpen, isSettingsPanelOpen } from '@core/signal/layout';
+
 import {
   type Accessor,
   createMemo,
@@ -24,8 +25,9 @@ import {
   resolveComponent,
 } from './componentRegistry';
 import { createHistory, type History } from './history';
+import { LIST_VIEW_ID } from '@app/constants/list-views';
 
-const ENABLE_DEFAULT_ALWAYS_IN_HISTORY = true;
+const ENABLE_DEFAULT_ALWAYS_IN_HISTORY = false;
 
 export type SplitId = string & { readonly SplitId: unique symbol };
 type SplitKey = `${BlockName | BlockAlias | 'component'}:${string}`;
@@ -40,7 +42,7 @@ export type SplitContent =
   | {
       type: 'component';
       id: string;
-      params?: Record<string, string>;
+      params?: Record<string, unknown>;
     };
 
 export type SplitContentType = SplitContent['type'];
@@ -95,11 +97,12 @@ export type PopoverSplitHandle = {
 };
 
 export type ReferredFrom =
-  | 'unified-list'
+  | 'list-view'
   | 'kommand-menu'
   | 'mention'
   | 'attachment'
   | 'launcher'
+  | 'sidebar'
   | 'dock'
   | 'entity-actions-menu'
   | 'hotkey'
@@ -119,8 +122,35 @@ export type SplitState = {
 export type CreateNewSplitOptions = {
   content?: SplitContent;
   activate?: boolean;
+  allowDuplicate?: boolean;
   referredFrom: ReferredFrom;
+  /**
+   * Optional prior navigation entries to pre-populate this split's history stack.
+   * The `content` field is appended as the final (current) entry.
+   */
+  initialHistory?: SplitContent[];
 };
+
+export type OpenWithSplitOptions = {
+  mergeHistory?: boolean;
+  activate?: boolean;
+  referredFrom?: ReferredFrom;
+  allowDuplicate?: boolean;
+  replaceWhenFull?: boolean;
+  /** If true, prefers opening in a new split. May still replace if layout is at capacity. */
+  preferNewSplit?: boolean;
+  handle?: SplitHandle;
+};
+
+/**
+ * A navigation interceptor registered by, e.g. mobile swipe layout.
+ * Called at the start of `openWithSplit`. Return `{ handled: true }` to consume
+ * the navigation; return `{ handled: false }` to let the normal split logic run.
+ */
+export type NavigationInterceptor = (
+  content: SplitContent,
+  options: OpenWithSplitOptions
+) => { handled: boolean };
 
 function keyOfSplitState(s: SplitState): SplitKey {
   return `${s.content.type}:${s.content.id}`;
@@ -189,6 +219,7 @@ function attachAliasContext(content: SplitContent): SplitContent {
 export type SplitManager = {
   readonly splits: Accessor<ReadonlyArray<SplitState>>;
   readonly activeSplitId: Accessor<SplitId | undefined>;
+  readonly activeSplit: Accessor<SplitHandle | undefined>;
   readonly lastActiveSplitId: Accessor<SplitId | undefined>;
   readonly events: Accessor<SplitEventWithType>;
   readonly resizeContext: Accessor<ResizeZoneCtx | undefined>;
@@ -203,6 +234,11 @@ export type SplitManager = {
   /** Create a new split with the provided initial content and activate it */
   createNewSplit: (options: CreateNewSplitOptions) => SplitHandle;
 
+  openWithSplit: (
+    content: SplitContent,
+    options?: OpenWithSplitOptions
+  ) => SplitHandle | undefined;
+
   /** Set a split as active by its split id  */
   activateSplit: (id: SplitId) => void;
 
@@ -214,6 +250,8 @@ export type SplitManager = {
 
   getOrchestrator: () => BlockOrchestrator;
 
+  canAppendSplit: () => boolean;
+
   /**
    * Reconcile the splits with the provided list of splits.
    * Useful for when the url changes.
@@ -224,6 +262,12 @@ export type SplitManager = {
    * @param splits The new list of splits
    */
   reconcile: (splits: SplitContent[]) => void;
+
+  /** Replace all splits with a single split containing the given content. */
+  replaceAllSplits: (
+    content: SplitContent,
+    options?: { referredFrom?: string | null }
+  ) => SplitHandle;
 
   /** Check if a split exists by its split id */
   hasSplit: (type: SplitContentType, id: string) => boolean;
@@ -255,6 +299,24 @@ export type SplitManager = {
   /** Close all popover splits */
   closeAllPopovers: () => void;
 
+  /** Count of splits not excluded by the current exclusion filter. */
+  getVisibleSplitCount: () => number;
+
+  /**
+   * Register a predicate that marks certain splits as excluded — excluded splits
+   * are hidden from URL encoding, duplicate detection, and content lookup.
+   * Used for mobile swipe back behavior, where we want to ignore the bg split.
+   */
+  setExclusionFilter: (
+    fn: ((split: SplitState) => boolean) | undefined
+  ) => void;
+
+  /**
+   * Register a navigation interceptor. Called at the start of `openWithSplit`;
+   * if it returns `{ handled: true }` the normal split logic is skipped.
+   */
+  setNavigationInterceptor: (fn: NavigationInterceptor | undefined) => void;
+
   /** Get reactive accessor to popovers map */
   popovers: () => Map<
     string,
@@ -264,6 +326,7 @@ export type SplitManager = {
       mount: SplitMount;
       isOpen: boolean;
       options: PopoverSplitOptions;
+      handle: PopoverSplitHandle;
     }
   >;
 } & UrlCapabilities;
@@ -297,6 +360,12 @@ export type SplitHandle<TMeta extends ComponentMeta = ComponentMeta> = {
   goBack: () => void;
   close: () => void;
   reset: () => void;
+  /** Returns the content item one step back in this split's history, without mutating. */
+  previousContent: () => SplitContent | null;
+  /**
+   * Returns all history items up to and including the current one.
+   */
+  history: () => SplitContent[];
   id: SplitId;
   /** Component metadata store (only available for component splits) */
   meta: () => Store<TMeta> | undefined;
@@ -362,11 +431,12 @@ function sameNonComponentIdentity(a: SplitContent, b: SplitContent): boolean {
 
 function isDuplicateSplit(
   splits: SplitState[],
-  content: SplitContent
+  content: SplitContent,
+  isExcluded: (split: SplitState) => boolean = () => false
 ): boolean {
-  return splits.some((split) =>
-    sameNonComponentIdentity(split.content, content)
-  );
+  return splits
+    .filter((s) => !isExcluded(s))
+    .some((split) => sameNonComponentIdentity(split.content, content));
 }
 
 export function createSplitLayout(
@@ -388,6 +458,7 @@ export function createSplitLayout(
         mount: SplitMount;
         isOpen: boolean;
         options: PopoverSplitOptions;
+        handle: PopoverSplitHandle;
       }
     >;
   }>({
@@ -401,6 +472,14 @@ export function createSplitLayout(
 
   const [resizeContext, setResizeContext] = createSignal<ResizeZoneCtx>();
 
+  let exclusionFilter: ((split: SplitState) => boolean) | undefined;
+  let navigationInterceptor: NavigationInterceptor | undefined;
+  const isExcluded = (split: SplitState) => exclusionFilter?.(split) ?? false;
+
+  const canAppendSplit = createMemo(
+    () => resizeContext()?.canFit({ minSize: 400 }) ?? true
+  );
+
   const [splitNamesById, setSplitNamesById] = createStore<{
     [id: SplitId]: string;
   }>({});
@@ -412,7 +491,7 @@ export function createSplitLayout(
 
   const DEFAULT_SPLIT_CONTENT = defaultSplitContent ?? {
     type: 'component',
-    id: 'unified-list',
+    id: LIST_VIEW_ID.inbox,
   };
 
   function dispatchEvent(
@@ -425,19 +504,31 @@ export function createSplitLayout(
     ]);
   }
 
+  const findSplitById = (id: SplitId) => state.splits.find((s) => s.id === id);
+  const splitIndexById = (id: SplitId) =>
+    state.splits.findIndex((s) => s.id === id);
+
   function buildSplit(options: {
     initialContent: SplitContent;
     isDefault?: boolean;
     referredFrom?: ReferredFrom;
+    initialHistory?: SplitContent[];
   }): SplitState {
-    const { initialContent, isDefault, referredFrom } = options;
+    const { initialContent, isDefault, referredFrom, initialHistory } = options;
     const id = newSplitId();
     const history = createHistory<SplitContent>();
     const content = attachAliasContext(initialContent);
 
-    // If enabled, we always want to be able to go back to the default split
-    if (!isDefault && ENABLE_DEFAULT_ALWAYS_IN_HISTORY) {
-      history.push(DEFAULT_SPLIT_CONTENT);
+    if (initialHistory && initialHistory.length > 0) {
+      // Pre-populate prior navigation entries so previousContent() is accurate.
+      for (const item of initialHistory) {
+        history.push(attachAliasContext(item));
+      }
+    } else {
+      // If enabled, we always want to be able to go back to the default split
+      if (!isDefault && ENABLE_DEFAULT_ALWAYS_IN_HISTORY) {
+        history.push(DEFAULT_SPLIT_CONTENT);
+      }
     }
 
     history.push(content);
@@ -461,8 +552,15 @@ export function createSplitLayout(
     const content = attachAliasContext(next);
     if (isDuplicateSplit(otherSplits, next)) return;
 
-    const splitIndex = state.splits.findIndex((s) => s.id === split.id);
+    const splitIndex = splitIndexById(split.id);
     if (splitIndex >= 0 && !sameIdentity(split.content, content)) {
+      setSplitNamesById(
+        produce((map) => {
+          delete map[split.id];
+          return map;
+        })
+      );
+
       const payload: SplitEventPayload[SplitEvent.ContentChange] = {
         splitId: split.id,
         splitIndex,
@@ -474,7 +572,9 @@ export function createSplitLayout(
 
       const listeners = contentChangeListeners.get(split.id);
       if (listeners) {
-        listeners.forEach((listener) => listener(payload));
+        listeners.forEach((listener) => {
+          listener(payload);
+        });
       }
     }
 
@@ -512,7 +612,7 @@ export function createSplitLayout(
   }
 
   function back(id: SplitId) {
-    const i = state.splits.findIndex((s) => s.id === id);
+    const i = splitIndexById(id);
     if (i < 0) return console.error(`Split with id ${id} not found`);
 
     const split = state.splits[i];
@@ -525,7 +625,7 @@ export function createSplitLayout(
   }
 
   function forward(id: SplitId) {
-    const i = state.splits.findIndex((s) => s.id === id);
+    const i = splitIndexById(id);
     if (i < 0) return console.error(`Split with id ${id} not found`);
 
     const split = state.splits[i];
@@ -541,7 +641,7 @@ export function createSplitLayout(
     id: SplitId,
     predicate: (content: SplitContent) => boolean
   ) {
-    const i = state.splits.findIndex((s) => s.id === id);
+    const i = splitIndexById(id);
     if (i < 0) return console.error(`Split with id ${id} not found`);
 
     const split = state.splits[i];
@@ -563,15 +663,8 @@ export function createSplitLayout(
     }
   ) {
     const { next, mergeHistory, referredFrom } = options;
-    const i = state.splits.findIndex((s) => s.id === id);
+    const i = splitIndexById(id);
     if (i < 0) return console.error(`Split with id ${id} not found`);
-
-    setSplitNamesById(
-      produce((map) => {
-        delete map[id];
-        return map;
-      })
-    );
 
     const content = attachAliasContext(next);
 
@@ -586,7 +679,7 @@ export function createSplitLayout(
   }
 
   function reset(id: SplitId) {
-    const i = state.splits.findIndex((s) => s.id === id);
+    const i = splitIndexById(id);
     if (i < 0) return console.error(`Split with id ${id} not found`);
 
     const split = state.splits[i];
@@ -596,20 +689,22 @@ export function createSplitLayout(
 
   const getUrlSegments = () => {
     return state.splits
+      .filter((s) => !isExcluded(s))
       .flatMap((s) => [getAliasOrType(s.content), s.content.id])
       .map(String);
   };
 
   const getUrl = () => {
+    const visibleSplits = state.splits.filter((s) => !isExcluded(s));
     return (
-      state.splits.map((s) => getAliasOrType(s.content)).join('/') +
+      visibleSplits.map((s) => getAliasOrType(s.content)).join('/') +
       '/' +
-      state.splits.map((s) => s.content.id).join('/')
+      visibleSplits.map((s) => s.content.id).join('/')
     );
   };
 
   function activateSplit(id: SplitId) {
-    let current = state.activeSplitId;
+    const current = state.activeSplitId;
     setState('lastActiveSplitId', current);
     if (state.spotlightId && state.spotlightId !== id) {
       setState('spotlightId', undefined);
@@ -618,14 +713,10 @@ export function createSplitLayout(
   }
 
   function spotlightSplit(id: SplitId) {
-    if (
-      state.splits.length <= 1 &&
-      !isSettingsPanelOpen() &&
-      !isRightPanelOpen()
-    ) {
+    if (state.splits.length <= 1) {
       return;
     }
-    const split = state.splits.find((s) => s.id === id);
+    const split = findSplitById(id);
     if (!split) {
       console.error(`Split with id ${id} not found`);
       return;
@@ -656,10 +747,18 @@ export function createSplitLayout(
   }
 
   const getSplit = (id: SplitId): SplitHandle | undefined => {
-    const s = () => state.splits.find((x) => x.id === id);
+    const s = () => findSplitById(id);
     const currentSplit = s();
     if (!currentSplit) return;
-    const content = () => s()!.content;
+    // s() can return undefined if this split is removed from state.splits before
+    // all reactive consumers have stopped reading it. lastKnownContent prevents
+    // this error and ensures consumers see the most recent content, not the initial one.
+    let lastKnownContent: SplitContent = currentSplit.content;
+    const content = () => {
+      const current = s()?.content;
+      if (current !== undefined) lastKnownContent = current;
+      return lastKnownContent;
+    };
 
     return {
       id: currentSplit.id,
@@ -674,6 +773,17 @@ export function createSplitLayout(
         replace(currentSplit.id, { next, mergeHistory, referredFrom }),
       removeFromHistory: (predicate: (content: SplitContent) => boolean) => {
         removeFromHistory(currentSplit.id, predicate);
+      },
+      previousContent: () => {
+        const s = findSplitById(currentSplit.id);
+        if (!s) return null;
+        const idx = s.history.index;
+        return idx > 0 ? (s.history.items[idx - 1] ?? null) : null;
+      },
+      history: () => {
+        const s = findSplitById(currentSplit.id);
+        if (!s) return [];
+        return s.history.items.slice(0, s.history.index + 1) as SplitContent[];
       },
       close: () => {
         // If there's only one split and it's the default split, then no-op
@@ -736,11 +846,15 @@ export function createSplitLayout(
   };
 
   function createNewSplit(options: CreateNewSplitOptions): SplitHandle {
-    const { content, activate, referredFrom } = options;
+    const { content, activate, referredFrom, allowDuplicate, initialHistory } =
+      options;
     const initialContent = content ?? DEFAULT_SPLIT_CONTENT;
     const isDefault = sameContent(initialContent, DEFAULT_SPLIT_CONTENT);
 
-    if (isDuplicateSplit(state.splits, initialContent)) {
+    if (
+      !allowDuplicate &&
+      isDuplicateSplit(state.splits, initialContent, isExcluded)
+    ) {
       const existingSplit = state.splits.find(
         (s) =>
           s.content.type === initialContent.type &&
@@ -750,7 +864,12 @@ export function createSplitLayout(
       return getSplit(existingSplit!.id)!;
     }
 
-    const split = buildSplit({ initialContent, isDefault, referredFrom });
+    const split = buildSplit({
+      initialContent,
+      isDefault,
+      referredFrom,
+      initialHistory,
+    });
 
     setState('splits', (previousSplits) => [...previousSplits, split]);
 
@@ -770,7 +889,7 @@ export function createSplitLayout(
   }
 
   function removeSplit(id: SplitId, createNewOnEmpty: boolean = true) {
-    const idx = state.splits.findIndex((s) => s.id === id);
+    const idx = splitIndexById(id);
     if (idx < 0) return;
 
     contentChangeListeners.delete(id);
@@ -802,65 +921,79 @@ export function createSplitLayout(
     id: string
   ): SplitHandle | undefined {
     const match = state.splits.find(
-      (s) => s.content.type === type && s.content.id === id
+      (s) => s.content.type === type && s.content.id === id && !isExcluded(s)
     );
     if (!match) return;
     return getSplit(match.id);
   }
 
   function reconcileSplits(newSplits: SplitContent[]) {
-    let newState: SplitState[] = [];
-    const currentCompositeSplits = state.splits.map(keyOfSplitState);
-    const newCompositeSplits = newSplits.map(keyOfSplitContent);
-    let changed =
-      newCompositeSplits.join(',') !== currentCompositeSplits.join(',');
+    // URL segments are produced by getUrlSegments(), which excludes excluded splits.
+    const visibleSplits = state.splits.filter((s) => !isExcluded(s));
+    const currentKeys = visibleSplits.map(keyOfSplitState);
+    const newKeys = newSplits.map(keyOfSplitContent);
+    const changed = newKeys.join(',') !== currentKeys.join(',');
 
     if (!changed) return;
 
-    const originalSplits = [...state.splits];
+    // Build the result array by position, preserving excluded splits unchanged.
+    const resultSplits: SplitState[] = [];
+    const usedIds = new Set<SplitId>();
 
-    const lookup = (type: BlockName | BlockAlias, id: string) =>
-      originalSplits.find(
-        (s) => s.content.type === type && s.content.id === id
-      );
-
-    const splitsToRemove = [
-      // just remount all the components
-      ...state.splits.filter((s) => s.content.type === 'component'),
-      // previous blocks that are not in the new splits
-      ...state.splits.filter(
-        (s) =>
-          s.content.type !== 'component' &&
-          !newCompositeSplits.includes(keyOfSplitState(s))
-      ),
-    ];
-
-    for (const splitToRemove of splitsToRemove) {
-      removeSplit(splitToRemove.id, false);
+    for (const split of state.splits) {
+      if (isExcluded(split)) {
+        resultSplits.push(split);
+        usedIds.add(split.id);
+      }
     }
 
-    for (const split of newSplits) {
-      if (split.type === 'component') {
-        newState.push(
-          buildSplit({
-            initialContent: split,
-            isDefault: false,
-            referredFrom: null,
-          })
-        );
+    for (let i = 0; i < newSplits.length; i++) {
+      const newContent = newSplits[i];
+      const splitAtSameIndex = visibleSplits[i];
+
+      // Reuse split at same index if content matches
+      if (
+        splitAtSameIndex &&
+        sameContent(splitAtSameIndex.content, newContent)
+      ) {
+        resultSplits.push(splitAtSameIndex);
+        usedIds.add(splitAtSameIndex.id);
       } else {
-        newState.push(
-          lookup(split.type, split.id) ??
-            buildSplit({
-              initialContent: split,
-              isDefault: false,
-              referredFrom: null,
+        // Build new split with fresh history
+        const newSplit = buildSplit({
+          initialContent: newContent,
+          referredFrom: null,
+        });
+        // Reuse the ID from the split at the same index to keep ids stable
+        if (splitAtSameIndex) {
+          newSplit.id = splitAtSameIndex.id;
+          usedIds.add(splitAtSameIndex.id);
+          setSplitNamesById(
+            produce((map) => {
+              delete map[splitAtSameIndex.id];
+              return map;
             })
+          );
+        }
+        resultSplits.push(newSplit);
+      }
+    }
+
+    // Clean up contentChangeListeners and splitNamesById for removed splits
+    for (const split of state.splits) {
+      if (!usedIds.has(split.id)) {
+        contentChangeListeners.delete(split.id);
+        setSplitNamesById(
+          produce((map) => {
+            delete map[split.id];
+            return map;
+          })
         );
       }
     }
 
-    setState('splits', reconcile(newState));
+    // Update state in a single batch
+    setState('splits', resultSplits);
   }
 
   const lastEvent = createMemo(() => state.events[state.events.length - 1]);
@@ -879,25 +1012,19 @@ export function createSplitLayout(
     options: PopoverSplitOptions
   ): PopoverSplitHandle {
     const id = `popover-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
+
+    // Acquire focus lock BEFORE any state updates to capture the correct element
+    const focusLock = useFocusLock(`popover-${id}`);
+    focusLock.acquire();
+
     const mount = createPinnedMount(orchestrator, options.content);
-
-    const popoverData = {
-      id,
-      content: options.content,
-      mount,
-      isOpen: true,
-      options,
-    };
-
-    setState('popovers', (prev) => {
-      const newMap = new Map(prev);
-      newMap.set(id, popoverData);
-      return newMap;
-    });
 
     const handle: PopoverSplitHandle = {
       id,
       close: () => {
+        // Release focus lock to return focus to previously focused element
+        focusLock.release();
+
         setState('popovers', (prev) => {
           const newMap = new Map(prev);
           const popover = newMap.get(id);
@@ -923,62 +1050,123 @@ export function createSplitLayout(
       content: () => options.content,
     };
 
+    const popoverData = {
+      id,
+      content: options.content,
+      mount,
+      isOpen: true,
+      options,
+      handle, // Store the handle so getActivePopovers can return it
+    };
+
+    setState('popovers', (prev) => {
+      const newMap = new Map(prev);
+      newMap.set(id, popoverData);
+      return newMap;
+    });
+
     return handle;
   }
 
   function getActivePopovers(): PopoverSplitHandle[] {
     return Array.from(state.popovers.values())
       .filter((popover) => popover.isOpen)
-      .map((popover) => ({
-        id: popover.id,
-        close: () => {
-          setState('popovers', (prev) => {
-            const newMap = new Map(prev);
-            const p = newMap.get(popover.id);
-            if (p) {
-              newMap.set(popover.id, { ...p, isOpen: false });
-              setTimeout(() => {
-                setState('popovers', (prev) => {
-                  const cleanupMap = new Map(prev);
-                  cleanupMap.delete(popover.id);
-                  return cleanupMap;
-                });
-              }, 300);
-            }
-            return newMap;
-          });
-          popover.options.onClose?.();
-        },
-        isOpen: () => {
-          const p = state.popovers.get(popover.id);
-          return p?.isOpen ?? false;
-        },
-        content: () => popover.content,
-      }));
+      .map((popover) => popover.handle);
   }
 
   function closeAllPopovers(): void {
-    setState('popovers', (prev) => {
-      const newMap = new Map();
-      for (const [id, popover] of prev) {
-        newMap.set(id, { ...popover, isOpen: false });
-        popover.options.onClose?.();
+    const popovers = Array.from(state.popovers.values());
+    for (const popover of popovers) {
+      popover.handle.close();
+    }
+  }
+
+  function openWithSplit(
+    content: SplitContent,
+    options: OpenWithSplitOptions = {}
+  ): SplitHandle | undefined {
+    if (navigationInterceptor) {
+      const result = navigationInterceptor(content, options);
+      if (result.handled) return undefined;
+    }
+
+    const existingSplit = getSplitByContent(content.type, content.id);
+
+    if (!options.allowDuplicate && existingSplit) {
+      if (options.activate !== false) {
+        existingSplit.activate();
       }
-      // Schedule cleanup
-      setTimeout(() => {
-        setState('popovers', () => new Map());
-      }, 300);
-      return newMap;
+
+      return existingSplit;
+    }
+
+    let splitHandle = options.handle;
+
+    if (!splitHandle) {
+      splitHandle = state.activeSplitId
+        ? getSplit(state.activeSplitId)
+        : undefined;
+    }
+
+    const shouldReplaceWhenFull =
+      options.replaceWhenFull !== false && !canAppendSplit();
+
+    const shouldReplace = !options.preferNewSplit || shouldReplaceWhenFull;
+
+    if (splitHandle && shouldReplace) {
+      splitHandle.replace({
+        next: content,
+        referredFrom: options.referredFrom ?? null,
+        mergeHistory: options.mergeHistory,
+      });
+
+      if (options.activate !== false) {
+        splitHandle.activate();
+      }
+
+      return splitHandle;
+    } else {
+      return createNewSplit({
+        content,
+        activate: options.activate ?? true,
+        referredFrom: options.referredFrom ?? null,
+        allowDuplicate: options.allowDuplicate,
+      });
+    }
+  }
+
+  function replaceAllSplits(
+    content: SplitContent,
+    options: { referredFrom?: ReferredFrom } = {}
+  ): SplitHandle {
+    reconcileSplits([content]);
+    const handle = getSplitByContent(content.type, content.id);
+    if (handle) {
+      handle.activate();
+      return handle;
+    }
+    return createNewSplit({
+      content,
+      activate: true,
+      referredFrom: options.referredFrom ?? null,
     });
   }
+
+  const activeSplit = () => {
+    const id = state.activeSplitId;
+    return id ? getSplit(id) : undefined;
+  };
 
   return {
     splits: () => state.splits,
     activeSplitId: () => state.activeSplitId,
+    activeSplit,
     lastActiveSplitId: () => state.lastActiveSplitId,
     events: lastEvent,
     reconcile: reconcileSplits,
+    replaceAllSplits,
     getSplit,
+    openWithSplit,
     removeSplit,
     createNewSplit,
     getUrlSegments,
@@ -998,5 +1186,14 @@ export function createSplitLayout(
     getActivePopovers,
     closeAllPopovers,
     popovers: () => state.popovers,
+    canAppendSplit,
+    getVisibleSplitCount: () =>
+      state.splits.filter((s) => !isExcluded(s)).length,
+    setExclusionFilter: (fn) => {
+      exclusionFilter = fn;
+    },
+    setNavigationInterceptor: (fn) => {
+      navigationInterceptor = fn;
+    },
   };
 }

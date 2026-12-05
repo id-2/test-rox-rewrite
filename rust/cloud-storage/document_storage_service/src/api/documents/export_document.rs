@@ -3,20 +3,22 @@ use std::{
     str::FromStr,
 };
 
-use crate::{api::context::ApiContext, service::s3::TEMP_FILE_PREFIX};
+use crate::api::context::ApiContext;
+use crate::api::context::EntityAccessService;
 use axum::{
     Extension, Json,
     extract::{Path, State},
     http::StatusCode,
     response::{IntoResponse, Response},
 };
+use entity_access::inbound::axum_extractors::DocumentAccessExtractor;
 use futures::StreamExt;
-use macro_middleware::cloud_storage::ensure_access::document::DocumentAccessExtractor;
 use model::{
     document::{DocumentBasic, FileType, response::LocationResponseData},
     response::{ErrorResponse, GenericErrorResponse},
     user::UserContext,
 };
+use s3_key::build_temp_docx_key;
 
 use models_permissions::share_permission::access_level::ViewAccessLevel;
 use serde::{Deserialize, Serialize};
@@ -61,7 +63,7 @@ pub struct ExportDocumentResponse {
     )]
 #[tracing::instrument(skip(state, user_context, _access), fields(user_id=?user_context.user_id))]
 pub async fn handler(
-    _access: DocumentAccessExtractor<ViewAccessLevel>,
+    _access: DocumentAccessExtractor<ViewAccessLevel, EntityAccessService>,
     Path(Params { .. }): Path<Params>,
     State(state): State<ApiContext>,
     user_context: Extension<UserContext>,
@@ -74,7 +76,7 @@ pub async fn handler(
             (
                 StatusCode::INTERNAL_SERVER_ERROR,
                 Json(ErrorResponse {
-                    message: "unable to convert file type",
+                    message: "unable to convert file type".into(),
                 }),
             )
                 .into_response()
@@ -97,7 +99,7 @@ pub async fn handler(
             (
                 StatusCode::INTERNAL_SERVER_ERROR,
                 Json(ErrorResponse {
-                    message: "unable to export document",
+                    message: "unable to export document".into(),
                 }),
             )
                 .into_response()
@@ -114,7 +116,7 @@ pub async fn handler(
         Ok((
             StatusCode::NOT_IMPLEMENTED,
             Json(ErrorResponse {
-                message: "cannot export document with no file type",
+                message: "cannot export document with no file type".into(),
             }),
         )
             .into_response())
@@ -140,13 +142,13 @@ async fn export_basic_document(
     match result {
         LocationResponseData::PresignedUrl(presigned_url) => Ok(presigned_url),
         LocationResponseData::PresignedUrls(_) => {
-            Err(anyhow::anyhow!("expected presigned url type only"))
+            anyhow::bail!("expected presigned url type only")
         }
     }
 }
 
 async fn export_docx_document(state: &ApiContext, document_id: &str) -> anyhow::Result<String> {
-    let docx_key = format!("{TEMP_FILE_PREFIX}/{document_id}.docx");
+    let docx_key = build_temp_docx_key(document_id);
     let exists = state.s3_client.exists(&docx_key).await?;
 
     if !exists {
@@ -171,7 +173,7 @@ async fn export_docx_document(state: &ApiContext, document_id: &str) -> anyhow::
                 .await;
 
         if downloaded_bom_parts.iter().any(|r| r.is_err()) {
-            return Err(anyhow::anyhow!("unable to download bom parts"));
+            anyhow::bail!("unable to download bom parts");
         }
 
         let downloaded_bom_parts: Vec<(String, Vec<u8>)> = downloaded_bom_parts
@@ -200,13 +202,24 @@ async fn sign_docx_url(state: &ApiContext, key: &str) -> anyhow::Result<String> 
     let encoded_key = urlencoding::encode(key);
 
     let signed_options = get_cloudfront_signed_options(
-        &state.config.vars.cloudfront_signer_public_key_id,
-        state.config.cloudfront_signer_private_key.as_ref(),
-        state.config.presigned_url_expiry_seconds,
+        &state
+            .config
+            .vars
+            .document_storage_service_cloudfront_signer_public_key_id,
+        state
+            .config
+            .document_storage_service_cloudfront_signer_private_key
+            .as_ref(),
+        state
+            .config
+            .document_storage_service_presigned_url_expiry_seconds,
     );
 
     let signed_url = get_presigned_url(
-        &state.config.vars.cloudfront_distribution_url,
+        &state
+            .config
+            .vars
+            .document_storage_service_cloudfront_distribution_url,
         &encoded_key,
         &signed_options,
     )?;

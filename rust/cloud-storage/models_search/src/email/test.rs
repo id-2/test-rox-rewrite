@@ -12,14 +12,16 @@ fn test_email_search_request_json_serialization() {
             cc: vec!["cc@example.com".to_string()],
             bcc: vec!["bcc@example.com".to_string()],
             recipients: vec![],
+            email_thread_ids: vec![],
+            importance: None,
+            ..Default::default()
         }),
         search_on: SearchOn::Content,
         collapse: None,
-        disable_recency: false,
     };
 
     let json = serde_json::to_string(&request).expect("Failed to serialize to JSON");
-    let expected = r#"{"query":"test query","terms":["term1","term2"],"match_type":"exact","disable_recency":false,"senders":["sender@example.com"],"cc":["cc@example.com"],"bcc":["bcc@example.com"],"search_on":"content"}"#;
+    let expected = r#"{"query":"test query","terms":["term1","term2"],"match_type":"exact","senders":["sender@example.com"],"cc":["cc@example.com"],"bcc":["bcc@example.com"],"search_on":"content"}"#;
 
     assert_eq!(json, expected);
 }
@@ -96,10 +98,12 @@ fn test_email_search_request_round_trip() {
             cc: vec![],
             bcc: vec!["secret@example.com".to_string()],
             recipients: vec![],
+            email_thread_ids: vec![],
+            importance: None,
+            ..Default::default()
         }),
         search_on: SearchOn::Content,
         collapse: None,
-        disable_recency: false,
     };
 
     let json = serde_json::to_string(&original).expect("Failed to serialize");

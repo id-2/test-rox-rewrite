@@ -15,6 +15,7 @@ import { DropdownMenuContent, MenuItem } from '../component/Menu';
 import { Permissions } from '../component/SharePermissions';
 import { Bar } from '../component/TopBar/Bar';
 import { Center } from '../component/TopBar/Center';
+import type { ItemType } from '@service-storage/client';
 
 const App: Component = () => {
   const Themes = [
@@ -134,7 +135,7 @@ const App: Component = () => {
         <div class={`flex justify-center ${Alignments[active()]}`}>
           <span
             contentEditable
-            class="w-64 p-0.5 border-1 border-edge rounded-lg"
+            class="w-64 p-0.5 border border-edge rounded-lg"
           >
             macro
           </span>
@@ -183,12 +184,7 @@ const App: Component = () => {
       <div class="w-full flex gap-2 justify-center flex-wrap">
         <For each={testIds}>
           {(item) => {
-            return (
-              <ItemPreview
-                itemId={item.id}
-                itemType={item.type as 'document' | 'chat' | undefined}
-              />
-            );
+            return <ItemPreview id={item.id} type={item.type as ItemType} />;
           }}
         </For>
       </div>

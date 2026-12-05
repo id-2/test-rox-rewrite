@@ -9,6 +9,8 @@ import {
   $createDocumentMentionNode,
   $createGroupMentionNode,
   $createInlineSearchNode,
+  $createSnapshotNode,
+  $createThemeMentionNode,
   $createUserMentionNode,
   $handleInlineSearchNodeMutation,
   $handleInlineSearchNodeTransform,
@@ -28,13 +30,15 @@ import {
   GroupMentionNode,
   InlineSearchNode,
   InlineSearchNodesType,
+  type SnapshotNodeInfo,
+  type ThemeMentionInfo,
   type UserMentionInfo,
   UserMentionNode,
   validTriggerPosition,
 } from '@lexical-core';
 import { $getId } from '@lexical-core/plugins/nodeIdPlugin';
 import type { MentionNode } from '@lexical-core/utils/mentions';
-import { blockNameToItemType } from '@service-storage/client';
+import { blockNameToItemType, type ItemType } from '@service-storage/client';
 import {
   $createParagraphNode,
   $createTextNode,
@@ -61,9 +65,13 @@ import type { Setter } from 'solid-js';
 import type { MenuOperations } from '../../shared/inlineMenu';
 import { $collapseSelection, $traverseNodes, nodeByKey } from '../../utils';
 import { mapRegisterDelete } from '../shared';
+import { match } from 'ts-pattern';
 
 export const INSERT_DOCUMENT_MENTION_COMMAND: LexicalCommand<DocumentMentionInfo> =
   createCommand('INSERT_DOCUMENT_MENTION_COMMAND');
+
+export const INSERT_SNAPSHOT_NODE_COMMAND: LexicalCommand<SnapshotNodeInfo> =
+  createCommand('INSERT_SNAPSHOT_NODE_COMMAND');
 
 export const INSERT_CONTACT_MENTION_COMMAND: LexicalCommand<ContactMentionInfo> =
   createCommand('INSERT_CONTACT_MENTION_COMMAND');
@@ -97,6 +105,9 @@ export const INSERT_USER_MENTION_COMMAND: LexicalCommand<UserMentionInfo> =
 export const INSERT_GROUP_MENTION_COMMAND: LexicalCommand<GroupMentionInfo> =
   createCommand('INSERT_GROUP_MENTION_COMMAND');
 
+export const INSERT_THEME_MENTION_COMMAND: LexicalCommand<ThemeMentionInfo> =
+  createCommand('INSERT_THEME_MENTION_COMMAND');
+
 export type ItemMention = {
   itemType:
     | 'document'
@@ -107,10 +118,12 @@ export type ItemMention = {
     | 'rss'
     | 'contact'
     | 'date'
-    | 'email'
+    | 'thread'
     | 'unknown'
     | 'color'
-    | 'group';
+    | 'call'
+    | 'group'
+    | 'automation';
   itemId: string;
   fileType?: string;
   documentName?: string;
@@ -134,6 +147,7 @@ export function $isMentionNode(
     $isGroupMentionNode(node)
   );
 }
+
 export function $mentionItemFromNode(node: MentionNode): ItemMention {
   if ($isDocumentMentionNode(node)) {
     let fileType = '';
@@ -155,11 +169,14 @@ export function $mentionItemFromNode(node: MentionNode): ItemMention {
     } else if (blockName === 'project') {
       fileType = 'project';
       itemType = 'project';
+    } else if (blockName === 'chat') {
+      fileType = 'chat';
+      itemType = 'chat';
     } else if (blockName === 'rss') {
       fileType = 'rss';
     } else if (blockName === 'email') {
       fileType = 'email';
-      itemType = 'email';
+      itemType = 'thread';
     } else if (blockName === 'unknown') {
       fileType = 'unknown';
     }
@@ -195,8 +212,8 @@ export function $mentionItemFromNode(node: MentionNode): ItemMention {
 }
 
 // Validators for the position of the @ trigger.
-const beforeRegex = /[(['"\`\s]$/;
-const afterRegex = /^[)\]'"\`\s]/;
+const beforeRegex = /[(['\"\`\s]$/;
+const afterRegex = /^[)\]'\"\`\s]/;
 
 /**
  * When mentions nodes are selected by using the arrow keys, we want to be able to delete them.
@@ -228,17 +245,16 @@ const getDocumentMentionItemType = (
 ): ItemMention['itemType'] => {
   const blockName = node.__blockName;
   const itemType = blockNameToItemType(verifyBlockName(blockName));
-  switch (itemType) {
-    case 'document':
-    case 'chat':
-    case 'channel':
-    case 'project':
-    case 'email':
-      return itemType;
-    default:
-      console.error(`Invalid item type: ${itemType} for document mention node`);
-      return 'document';
-  }
+  return match<ItemType, ItemMention['itemType']>(itemType)
+    .with('email', () => 'thread')
+    .with('document', () => 'document')
+    .with('chat', () => 'chat')
+    .with('channel', () => 'channel')
+    .with('project', () => 'project')
+    .with('channel_message', () => 'channel')
+    .with('automation', () => 'automation')
+    .with('call', () => 'call')
+    .exhaustive();
 };
 
 export type MentionsPluginProps = {
@@ -323,7 +339,10 @@ function registerMentionsPlugin(
       (payload) => {
         editor.update(() => {
           const selection = $getSelection();
-          const mentionNode = $createDocumentMentionNode(payload);
+          const mentionNode = $createDocumentMentionNode({
+            ...payload,
+            createdAt: payload.createdAt ?? Date.now(),
+          });
 
           if (payload.mentionUuid) {
             mentionNode.setMentionUuid(payload.mentionUuid);
@@ -341,6 +360,31 @@ function registerMentionsPlugin(
             $wrapNodeInElement(mentionNode, $createParagraphNode);
           }
           mentionNode.selectEnd();
+        });
+        return true;
+      },
+      COMMAND_PRIORITY_NORMAL
+    ),
+
+    editor.registerCommand(
+      INSERT_SNAPSHOT_NODE_COMMAND,
+      (payload) => {
+        editor.update(() => {
+          const selection = $getSelection();
+          const snapshotNode = $createSnapshotNode(payload);
+
+          // Do not paste snapshot nodes over range-selected text -- append after.
+          if ($isRangeSelection(selection) && !selection.isCollapsed()) {
+            $collapseSelection(selection);
+            $insertNodes([$createTextNode(' '), snapshotNode]);
+            snapshotNode.selectEnd();
+            return true;
+          }
+          $insertNodes([snapshotNode]);
+          if ($isRootOrShadowRoot(snapshotNode.getParentOrThrow())) {
+            $wrapNodeInElement(snapshotNode, $createParagraphNode);
+          }
+          snapshotNode.selectEnd();
         });
         return true;
       },
@@ -416,6 +460,33 @@ function registerMentionsPlugin(
         editor.update(() => {
           const mentionNode = $createGroupMentionNode(payload);
 
+          $insertNodes([mentionNode]);
+          if ($isRootOrShadowRoot(mentionNode.getParentOrThrow())) {
+            $wrapNodeInElement(mentionNode, $createParagraphNode);
+          }
+          mentionNode.selectEnd();
+        });
+        return true;
+      },
+      COMMAND_PRIORITY_NORMAL
+    ),
+
+    editor.registerCommand(
+      INSERT_THEME_MENTION_COMMAND,
+      (payload) => {
+        editor.update(() => {
+          const selection = $getSelection();
+          const mentionNode = $createThemeMentionNode(
+            payload.name,
+            payload.data
+          );
+
+          if ($isRangeSelection(selection) && !selection.isCollapsed()) {
+            $collapseSelection(selection);
+            $insertNodes([$createTextNode(' '), mentionNode]);
+            mentionNode.selectEnd();
+            return true;
+          }
           $insertNodes([mentionNode]);
           if ($isRootOrShadowRoot(mentionNode.getParentOrThrow())) {
             $wrapNodeInElement(mentionNode, $createParagraphNode);
@@ -564,7 +635,9 @@ function registerMentionsPlugin(
       (mutatedNodes, { prevEditorState }) => {
         for (const [nodeKey, mutation] of mutatedNodes) {
           const node = nodeByKey(
-            editor.getEditorState(),
+            mutation === 'destroyed'
+              ? prevEditorState
+              : editor.getEditorState(),
             nodeKey
           ) as DocumentMentionNode | null;
 
@@ -590,36 +663,7 @@ function registerMentionsPlugin(
             }
           } else if (mutation === 'created') {
             if (onCreateMention) {
-              let fileType = '';
-              const documentName = node.getDocumentName();
-              const blockName = node.getBlockName();
-              if (blockName === 'pdf') fileType = 'pdf';
-              else if (blockName === 'write') fileType = 'docx';
-              else if (blockName === 'md') fileType = 'md';
-              else if (blockName === 'canvas') fileType = 'canvas';
-              else if (blockName === 'code') {
-                const blockParams = node.getBlockParams();
-                fileType = blockParams?.fileType || 'txt';
-              } else if (blockName === 'image') {
-                fileType = 'png'; // Default to png
-              } else if (blockName === 'channel') {
-                fileType = 'channel';
-              } else if (blockName === 'project') {
-                fileType = 'project';
-              } else if (blockName === 'rss') {
-                fileType = 'rss';
-              } else if (blockName === 'email') {
-                fileType = 'email';
-              } else if (blockName === 'unknown') {
-                fileType = 'unknown';
-              }
-              onCreateMention({
-                itemType: blockName === 'email' ? 'email' : itemType,
-                itemId: node.getDocumentId(),
-                fileType,
-                documentName,
-                channelType: node.getChannelType(),
-              });
+              onCreateMention($mentionItemFromNode(node));
             }
           }
         }
@@ -631,25 +675,30 @@ function registerMentionsPlugin(
       UserMentionNode,
       (mutatedNodes, { prevEditorState }) => {
         for (const [nodeKey, mutation] of mutatedNodes) {
-          const node = nodeByKey(prevEditorState, nodeKey) as UserMentionNode;
-          if (node && mutation === 'destroyed') {
-            const mentionUuid = node.getMentionUuid();
-            if (mentionUuid && sourceDocumentId) {
-              untrackMention(sourceDocumentId, mentionUuid);
-            }
-            if (onRemoveMention) {
-              onRemoveMention({
-                itemType: 'user',
-                itemId: node.getUserId(),
-              });
-            }
-          }
-          if (node && mutation === 'created') {
-            if (onCreateMention) {
+          if (mutation === 'created') {
+            const node = nodeByKey(
+              editor.getEditorState(),
+              nodeKey
+            ) as UserMentionNode;
+            if (node && onCreateMention) {
               onCreateMention({
                 itemType: 'user',
                 itemId: node.getUserId(),
               });
+            }
+          } else if (mutation === 'destroyed') {
+            const node = nodeByKey(prevEditorState, nodeKey) as UserMentionNode;
+            if (node) {
+              const mentionUuid = node.getMentionUuid();
+              if (mentionUuid && sourceDocumentId) {
+                untrackMention(sourceDocumentId, mentionUuid);
+              }
+              if (onRemoveMention) {
+                onRemoveMention({
+                  itemType: 'user',
+                  itemId: node.getUserId(),
+                });
+              }
             }
           }
         }
@@ -661,28 +710,33 @@ function registerMentionsPlugin(
       ContactMentionNode,
       (mutatedNodes, { prevEditorState }) => {
         for (const [nodeKey, mutation] of mutatedNodes) {
-          const node = nodeByKey(
-            prevEditorState,
-            nodeKey
-          ) as ContactMentionNode;
-          if (node && mutation === 'destroyed') {
-            const mentionUuid = node.getMentionUuid();
-            if (mentionUuid && sourceDocumentId) {
-              untrackMention(sourceDocumentId, mentionUuid);
-            }
-            if (onRemoveMention) {
-              onRemoveMention({
-                itemType: 'contact',
-                itemId: node.getContactId(),
-              });
-            }
-          }
-          if (node && mutation === 'created') {
-            if (onCreateMention) {
+          if (mutation === 'created') {
+            const node = nodeByKey(
+              editor.getEditorState(),
+              nodeKey
+            ) as ContactMentionNode;
+            if (node && onCreateMention) {
               onCreateMention({
                 itemType: 'contact',
                 itemId: node.getContactId(),
               });
+            }
+          } else if (mutation === 'destroyed') {
+            const node = nodeByKey(
+              prevEditorState,
+              nodeKey
+            ) as ContactMentionNode;
+            if (node) {
+              const mentionUuid = node.getMentionUuid();
+              if (mentionUuid && sourceDocumentId) {
+                untrackMention(sourceDocumentId, mentionUuid);
+              }
+              if (onRemoveMention) {
+                onRemoveMention({
+                  itemType: 'contact',
+                  itemId: node.getContactId(),
+                });
+              }
             }
           }
         }
@@ -694,25 +748,30 @@ function registerMentionsPlugin(
       DateMentionNode,
       (mutatedNodes, { prevEditorState }) => {
         for (const [nodeKey, mutation] of mutatedNodes) {
-          const node = nodeByKey(prevEditorState, nodeKey) as DateMentionNode;
-          if (node && mutation === 'destroyed') {
-            const mentionUuid = node.getMentionUuid();
-            if (mentionUuid && sourceDocumentId) {
-              untrackMention(sourceDocumentId, mentionUuid);
-            }
-            if (onRemoveMention) {
-              onRemoveMention({
-                itemType: 'date',
-                itemId: node.getDate(),
-              });
-            }
-          }
-          if (node && mutation === 'created') {
-            if (onCreateMention) {
+          if (mutation === 'created') {
+            const node = nodeByKey(
+              editor.getEditorState(),
+              nodeKey
+            ) as DateMentionNode;
+            if (node && onCreateMention) {
               onCreateMention({
                 itemType: 'date',
                 itemId: node.getDate(),
               });
+            }
+          } else if (mutation === 'destroyed') {
+            const node = nodeByKey(prevEditorState, nodeKey) as DateMentionNode;
+            if (node) {
+              const mentionUuid = node.getMentionUuid();
+              if (mentionUuid && sourceDocumentId) {
+                untrackMention(sourceDocumentId, mentionUuid);
+              }
+              if (onRemoveMention) {
+                onRemoveMention({
+                  itemType: 'date',
+                  itemId: node.getDate(),
+                });
+              }
             }
           }
         }
@@ -724,19 +783,25 @@ function registerMentionsPlugin(
       GroupMentionNode,
       (mutatedNodes, { prevEditorState }) => {
         for (const [nodeKey, mutation] of mutatedNodes) {
-          const node = nodeByKey(prevEditorState, nodeKey) as GroupMentionNode;
-          if (node && mutation === 'destroyed') {
-            if (onRemoveMention) {
-              onRemoveMention({
+          if (mutation === 'created') {
+            const node = nodeByKey(
+              editor.getEditorState(),
+              nodeKey
+            ) as GroupMentionNode;
+            if (node && onCreateMention) {
+              onCreateMention({
                 itemType: 'group',
                 itemId: node.getGroupAlias(),
                 groupAlias: node.getGroupAlias(),
               });
             }
-          }
-          if (node && mutation === 'created') {
-            if (onCreateMention) {
-              onCreateMention({
+          } else if (mutation === 'destroyed') {
+            const node = nodeByKey(
+              prevEditorState,
+              nodeKey
+            ) as GroupMentionNode;
+            if (node && onRemoveMention) {
+              onRemoveMention({
                 itemType: 'group',
                 itemId: node.getGroupAlias(),
                 groupAlias: node.getGroupAlias(),

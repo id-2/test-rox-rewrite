@@ -19,7 +19,14 @@ import {
   onMount,
   Show,
 } from 'solid-js';
-import type { DisplayOptions } from './ViewConfig';
+
+export type DisplayOptions = {
+  layout: 'compact' | 'expanded' | 'visual';
+  unrollNotifications: boolean;
+  showUnreadIndicator: boolean;
+  displayProperties: string[];
+  limit?: number;
+};
 
 const MAX_DISPLAY_PROPERTIES = 4;
 
@@ -53,7 +60,7 @@ const PropertyDropdown: Component<PropertyDropdownProps> = (props) => {
     <Show when={props.isOpen()}>
       <div
         ref={props.dropdownRef}
-        class="absolute left-0 right-0 top-full mt-1 z-[100]
+        class="absolute left-0 right-0 top-full mt-1 z-full-page-modal-base
                border border-edge bg-menu shadow-lg
                max-h-48 overflow-y-auto
                font-mono"
@@ -104,7 +111,6 @@ const SuggestedPill: Component<SuggestedPillProps> = (props) => {
              text-xs text-ink
              bg-transparent hover:bg-hover
              border border-edge
-             cursor-pointer
              transition-colors"
     >
       <PropertyDataTypeIcon property={props.property} />

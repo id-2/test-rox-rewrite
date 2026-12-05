@@ -1,11 +1,15 @@
 use macro_db_client::document::get_document_history::DocumentHistoryInfo;
+use models_properties::service::property_definition::PropertyDefinition;
+use models_properties::service::property_value::PropertyValue;
+use models_properties::{DataType, shared::PropertyOwner};
+use models_soup::SoupProperty;
 use opensearch_client::search::model::Highlight;
 
 use super::*;
 
 #[test]
 fn test_construct_search_result_empty_input() {
-    let result = construct_search_result(vec![], HashMap::new());
+    let result = construct_search_result(vec![], HashMap::new(), HashMap::new(), None);
     assert!(result.is_ok());
     assert_eq!(result.unwrap().len(), 0);
 }
@@ -50,7 +54,8 @@ fn test_construct_search_result_single_document() {
         },
     );
 
-    let result = construct_search_result(search_results, document_histories).unwrap();
+    let result =
+        construct_search_result(search_results, document_histories, HashMap::new(), None).unwrap();
 
     assert_eq!(result.len(), 1);
     assert_eq!(
@@ -140,7 +145,8 @@ fn test_construct_search_result_multiple_nodes_same_document() {
         },
     );
 
-    let result = construct_search_result(search_results, document_histories).unwrap();
+    let result =
+        construct_search_result(search_results, document_histories, HashMap::new(), None).unwrap();
 
     assert_eq!(result.len(), 1);
     assert_eq!(
@@ -216,22 +222,13 @@ fn test_document_history_timestamps() {
     document_histories.insert("11111111-1111-1111-1111-111111111111".to_string(), history);
 
     // Call the function under test
-    let result = construct_search_result(input, document_histories).unwrap();
+    let result = construct_search_result(input, document_histories, HashMap::new(), None).unwrap();
 
     // Verify that timestamps were copied from the document history
     assert_eq!(result.len(), 1);
-    assert_eq!(
-        result[0].metadata.as_ref().unwrap().created_at,
-        now.timestamp()
-    );
-    assert_eq!(
-        result[0].metadata.as_ref().unwrap().updated_at,
-        now.timestamp()
-    );
-    assert_eq!(
-        result[0].metadata.as_ref().unwrap().viewed_at,
-        Some(now.timestamp())
-    );
+    assert_eq!(result[0].metadata.as_ref().unwrap().created_at, now);
+    assert_eq!(result[0].metadata.as_ref().unwrap().updated_at, now);
+    assert_eq!(result[0].metadata.as_ref().unwrap().viewed_at, Some(now));
 }
 
 #[test]
@@ -259,7 +256,7 @@ fn test_document_history_missing_entry() {
     document_histories.insert("22222222-2222-2222-2222-222222222222".to_string(), history);
 
     // Call the function under test
-    let result = construct_search_result(input, document_histories).unwrap();
+    let result = construct_search_result(input, document_histories, HashMap::new(), None).unwrap();
 
     // Documents without history info should not return
     assert_eq!(result.len(), 0);
@@ -290,18 +287,12 @@ fn test_document_history_null_viewed_at() {
     document_histories.insert("11111111-1111-1111-1111-111111111111".to_string(), history);
 
     // Call the function under test
-    let result = construct_search_result(input, document_histories).unwrap();
+    let result = construct_search_result(input, document_histories, HashMap::new(), None).unwrap();
 
     // Verify that timestamps were copied correctly and viewed_at is None
     assert_eq!(result.len(), 1);
-    assert_eq!(
-        result[0].metadata.as_ref().unwrap().created_at,
-        now.timestamp()
-    );
-    assert_eq!(
-        result[0].metadata.as_ref().unwrap().updated_at,
-        now.timestamp()
-    );
+    assert_eq!(result[0].metadata.as_ref().unwrap().created_at, now);
+    assert_eq!(result[0].metadata.as_ref().unwrap().updated_at, now);
     assert_eq!(result[0].metadata.as_ref().unwrap().viewed_at, None);
 }
 
@@ -348,7 +339,7 @@ fn test_document_history_multiple_documents() {
     document_histories.insert("22222222-2222-2222-2222-222222222222".to_string(), history2);
 
     // Call the function under test
-    let result = construct_search_result(input, document_histories).unwrap();
+    let result = construct_search_result(input, document_histories, HashMap::new(), None).unwrap();
 
     // Verify that timestamps were copied correctly for both documents
     assert_eq!(result.len(), 2);
@@ -364,13 +355,13 @@ fn test_document_history_multiple_documents() {
         .unwrap();
 
     let doc1_metadata = doc1_result.metadata.as_ref().unwrap();
-    assert_eq!(doc1_metadata.created_at, now.timestamp());
-    assert_eq!(doc1_metadata.updated_at, now.timestamp());
-    assert_eq!(doc1_metadata.viewed_at, Some(now.timestamp()));
+    assert_eq!(doc1_metadata.created_at, now);
+    assert_eq!(doc1_metadata.updated_at, now);
+    assert_eq!(doc1_metadata.viewed_at, Some(now));
 
     let doc2_metadata = doc2_result.metadata.as_ref().unwrap();
-    assert_eq!(doc2_metadata.created_at, earlier.timestamp());
-    assert_eq!(doc2_metadata.updated_at, earlier.timestamp());
+    assert_eq!(doc2_metadata.created_at, earlier);
+    assert_eq!(doc2_metadata.updated_at, earlier);
     assert_eq!(doc2_metadata.viewed_at, None);
 }
 
@@ -406,7 +397,7 @@ fn test_document_history_partial_missing_entries() {
     document_histories.insert("11111111-1111-1111-1111-111111111111".to_string(), history);
 
     // Call the function under test
-    let result = construct_search_result(input, document_histories).unwrap();
+    let result = construct_search_result(input, document_histories, HashMap::new(), None).unwrap();
 
     // We should have 2 results - one with real data, one not found
     assert_eq!(result.len(), 1);
@@ -418,9 +409,9 @@ fn test_document_history_partial_missing_entries() {
         .unwrap();
     assert!(existing_doc.metadata.is_some());
     let metadata = existing_doc.metadata.as_ref().unwrap();
-    assert_eq!(metadata.created_at, now.timestamp());
-    assert_eq!(metadata.updated_at, now.timestamp());
-    assert_eq!(metadata.viewed_at, Some(now.timestamp()));
+    assert_eq!(metadata.created_at, now);
+    assert_eq!(metadata.updated_at, now);
+    assert_eq!(metadata.viewed_at, Some(now));
 }
 
 #[test]
@@ -451,13 +442,14 @@ fn test_document_history_deleted() {
         },
     );
 
-    let result = construct_search_result(input_deleted, document_histories).unwrap();
+    let result =
+        construct_search_result(input_deleted, document_histories, HashMap::new(), None).unwrap();
 
     // Deleted document should be returned with metadata including deleted_at
     assert_eq!(result.len(), 1);
     assert!(result[0].metadata.is_some());
     let metadata = result[0].metadata.as_ref().unwrap();
-    assert_eq!(metadata.deleted_at, Some(now.timestamp()));
+    assert_eq!(metadata.deleted_at, Some(now));
     assert_eq!(metadata.project_id, Some("project_1".to_string()));
 
     // Test 2: Document that doesn't exist in DB (OpenSearch has stale data)
@@ -469,8 +461,13 @@ fn test_document_history_deleted() {
 
     let document_histories_not_found = HashMap::new(); // No entry = not found
 
-    let result_not_found =
-        construct_search_result(input_not_found, document_histories_not_found).unwrap();
+    let result_not_found = construct_search_result(
+        input_not_found,
+        document_histories_not_found,
+        HashMap::new(),
+        None,
+    )
+    .unwrap();
 
     // Document not in DB should not be returned
     assert_eq!(result_not_found.len(), 0);
@@ -602,9 +599,27 @@ fn test_sort_stability() {
         );
     }
 
-    let result1 = construct_search_result(input.clone(), document_histories.clone()).unwrap();
-    let result2 = construct_search_result(input.clone(), document_histories.clone()).unwrap();
-    let result3 = construct_search_result(input.clone(), document_histories.clone()).unwrap();
+    let result1 = construct_search_result(
+        input.clone(),
+        document_histories.clone(),
+        HashMap::new(),
+        None,
+    )
+    .unwrap();
+    let result2 = construct_search_result(
+        input.clone(),
+        document_histories.clone(),
+        HashMap::new(),
+        None,
+    )
+    .unwrap();
+    let result3 = construct_search_result(
+        input.clone(),
+        document_histories.clone(),
+        HashMap::new(),
+        None,
+    )
+    .unwrap();
 
     assert_eq!(result1.len(), 5);
     assert_eq!(result2.len(), 5);
@@ -628,4 +643,208 @@ fn test_sort_stability() {
         ],
         "Results should preserve original search result order"
     );
+}
+
+fn make_test_soup_property(name: &str) -> SoupProperty {
+    SoupProperty {
+        definition: PropertyDefinition {
+            id: Uuid::new_v4(),
+            owner: PropertyOwner::System,
+            display_name: name.to_string(),
+            data_type: DataType::Entity,
+            is_multi_select: true,
+            specific_entity_type: None,
+            created_at: chrono::Utc::now(),
+            updated_at: chrono::Utc::now(),
+            is_system: true,
+            is_metadata: false,
+        },
+        value: Some(PropertyValue::EntityRef(vec![])),
+    }
+}
+
+#[test]
+fn test_properties_enrichment_with_properties() {
+    let doc_id = "11111111-1111-1111-1111-111111111111";
+    let input = vec![create_test_document_response(doc_id, "node_1", None)];
+
+    let mut document_histories = HashMap::new();
+    let now = chrono::Utc::now();
+    document_histories.insert(
+        doc_id.to_string(),
+        DocumentHistoryInfo {
+            item_id: doc_id.to_string(),
+            created_at: now,
+            updated_at: now,
+            viewed_at: None,
+            project_id: None,
+            file_type: Some("md".to_string()),
+            file_name: "Test Task".to_string(),
+            owner: "user1".to_string(),
+            deleted_at: None,
+            sub_type: Some(document_sub_type::DocumentSubType::Task),
+        },
+    );
+
+    let mut properties_map = HashMap::new();
+    properties_map.insert(
+        doc_id.to_string(),
+        vec![make_test_soup_property("Assignees")],
+    );
+
+    let result = construct_search_result(input, document_histories, properties_map, None).unwrap();
+
+    assert_eq!(result.len(), 1);
+    let props = result[0]
+        .properties
+        .as_ref()
+        .expect("properties should be Some");
+    assert_eq!(props.len(), 1);
+    assert_eq!(props[0].definition.display_name, "Assignees");
+}
+
+#[test]
+fn test_properties_enrichment_empty_map() {
+    let doc_id = "11111111-1111-1111-1111-111111111111";
+    let input = vec![create_test_document_response(doc_id, "node_1", None)];
+
+    let mut document_histories = HashMap::new();
+    let now = chrono::Utc::now();
+    document_histories.insert(
+        doc_id.to_string(),
+        DocumentHistoryInfo {
+            item_id: doc_id.to_string(),
+            created_at: now,
+            updated_at: now,
+            viewed_at: None,
+            project_id: None,
+            file_type: Some("md".to_string()),
+            file_name: "Test Task".to_string(),
+            owner: "user1".to_string(),
+            deleted_at: None,
+            sub_type: Some(document_sub_type::DocumentSubType::Task),
+        },
+    );
+
+    let result = construct_search_result(input, document_histories, HashMap::new(), None).unwrap();
+
+    assert_eq!(result.len(), 1);
+    assert!(result[0].properties.is_none());
+}
+
+fn make_history(doc_id: &str, file_name: &str) -> DocumentHistoryInfo {
+    let now = chrono::Utc::now();
+    DocumentHistoryInfo {
+        item_id: doc_id.to_string(),
+        created_at: now,
+        updated_at: now,
+        viewed_at: None,
+        project_id: None,
+        file_type: Some("md".to_string()),
+        file_name: file_name.to_string(),
+        owner: "user1".to_string(),
+        deleted_at: None,
+        sub_type: None,
+    }
+}
+
+#[test]
+fn test_synthesizes_name_highlight_for_content_only_hit() {
+    let doc_id = "11111111-1111-1111-1111-111111111111";
+    let input = vec![create_test_document_response(
+        doc_id,
+        "node_1",
+        Some(vec!["<macro_em>test</macro_em>ing body".to_string()]),
+    )];
+
+    let mut document_histories = HashMap::new();
+    document_histories.insert(doc_id.to_string(), make_history(doc_id, "testingfoop"));
+
+    let result =
+        construct_search_result(input, document_histories, HashMap::new(), Some("test")).unwrap();
+
+    assert_eq!(result.len(), 1);
+    let hits = &result[0].extra.document_search_results;
+    assert_eq!(hits.len(), 2, "original content hit + synthesized name hit");
+
+    let name_hit = hits
+        .iter()
+        .find(|h| h.highlight.name.is_some())
+        .expect("synthesized name hit should exist");
+    assert_eq!(
+        name_hit.highlight.name.as_deref(),
+        Some("<macro_em>test</macro_em>ingfoop")
+    );
+    assert!(name_hit.node_id.is_none());
+    assert!(name_hit.raw_content.is_none());
+}
+
+#[test]
+fn test_does_not_synthesize_when_name_hit_already_present() {
+    let doc_id = "11111111-1111-1111-1111-111111111111";
+    let input = vec![opensearch_client::search::model::SearchHit {
+        entity_id: doc_id.parse().unwrap(),
+        entity_type: SearchEntityType::Documents,
+        goto: None,
+        score: None,
+        highlight: Highlight {
+            name: Some("<macro_em>test</macro_em> doc".to_string()),
+            ..Default::default()
+        },
+        updated_at: None,
+    }];
+
+    let mut document_histories = HashMap::new();
+    document_histories.insert(doc_id.to_string(), make_history(doc_id, "test doc"));
+
+    let result =
+        construct_search_result(input, document_histories, HashMap::new(), Some("test")).unwrap();
+
+    assert_eq!(result[0].extra.document_search_results.len(), 1);
+    assert_eq!(
+        result[0].extra.document_search_results[0]
+            .highlight
+            .name
+            .as_deref(),
+        Some("<macro_em>test</macro_em> doc")
+    );
+}
+
+#[test]
+fn test_does_not_synthesize_when_name_does_not_match() {
+    let doc_id = "11111111-1111-1111-1111-111111111111";
+    let input = vec![create_test_document_response(
+        doc_id,
+        "node_1",
+        Some(vec!["body matches test".to_string()]),
+    )];
+
+    let mut document_histories = HashMap::new();
+    document_histories.insert(doc_id.to_string(), make_history(doc_id, "unrelated name"));
+
+    let result =
+        construct_search_result(input, document_histories, HashMap::new(), Some("test")).unwrap();
+
+    let hits = &result[0].extra.document_search_results;
+    assert_eq!(hits.len(), 1);
+    assert!(hits[0].highlight.name.is_none());
+}
+
+#[test]
+fn test_does_not_synthesize_when_search_term_is_none() {
+    let doc_id = "11111111-1111-1111-1111-111111111111";
+    let input = vec![create_test_document_response(
+        doc_id,
+        "node_1",
+        Some(vec!["body".to_string()]),
+    )];
+
+    let mut document_histories = HashMap::new();
+    document_histories.insert(doc_id.to_string(), make_history(doc_id, "testingfoop"));
+
+    let result = construct_search_result(input, document_histories, HashMap::new(), None).unwrap();
+
+    let hits = &result[0].extra.document_search_results;
+    assert_eq!(hits.len(), 1);
+    assert!(hits[0].highlight.name.is_none());
 }

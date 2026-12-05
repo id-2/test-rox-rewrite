@@ -1,14 +1,22 @@
 import type { HotkeyToken } from '@core/hotkey/tokens';
-import { cornerClip } from '@core/util/clipPath';
 import CorvuTooltip, { type FloatingOptions } from '@corvu/tooltip';
 import type { Placement } from '@floating-ui/dom';
-import { type JSX, mergeProps, type ParentProps, Show } from 'solid-js';
+import { cn } from '@ui/utils/classname';
+import {
+  For,
+  type JSX,
+  mergeProps,
+  type ParentProps,
+  Show,
+  createSignal,
+} from 'solid-js';
 import { Hotkey } from './Hotkey';
+import { Layer } from '@ui';
 
 const TOOLTIP_DELAY = 250;
 
 export type TooltipProps = ParentProps<{
-  tooltip: JSX.Element;
+  tooltip?: JSX.Element | ((close: () => void) => JSX.Element);
   placement?: Placement;
   floatingOptions?: FloatingOptions;
   ref?: (el: HTMLDivElement | HTMLSpanElement) => void;
@@ -56,8 +64,20 @@ export function Tooltip(props: TooltipProps) {
     return 0;
   };
 
+  const [open, setOpen] = createSignal(false);
+  const close = () => setOpen(false);
+
+  const tooltipContent = () => {
+    if (typeof props.tooltip === 'function') {
+      return props.tooltip(close);
+    }
+    return props.tooltip;
+  };
+
   return (
     <CorvuTooltip
+      open={open()}
+      onOpenChange={setOpen}
       placement={props.placement}
       floatingOptions={props.floatingOptions}
       group={'tooltip-single-group'} // hardcoding implies we only allow one tooltip to be open at a time throughout app
@@ -81,13 +101,12 @@ export function Tooltip(props: TooltipProps) {
             'max-width': `calc(100vw - ${2 * padding()}px)`,
           }}
         >
-          <Show when={!props.unstyled} fallback={props.tooltip}>
-            <div
-              class="flex items-center justify-center bg-ink p-1.5 text-panel text-xs wrap-break-word"
-              style={{ 'clip-path': cornerClip('0.2rem', 0, 0, 0) }}
-            >
-              {props.tooltip}
-            </div>
+          <Show when={!props.unstyled} fallback={tooltipContent()}>
+            <Layer depth={3}>
+              <div class="border-edge bg-panel flex items-center justify-center p-1.5 text-ink-muted text-xs wrap-break-word rounded-sm shadow-md shadow-[#000]/5">
+                {tooltipContent()}
+              </div>
+            </Layer>
           </Show>
           {/* Note disabling arrows for now. I think its more on-brand - seamus */}
           {/*<CorvuTooltip.Arrow />*/}
@@ -108,20 +127,55 @@ export const NullTooltip = (props: ParentProps<{}>) => {
   );
 };
 
+export type HotkeySequenceStep = {
+  token?: HotkeyToken;
+  shortcut?: string;
+};
+
 export type LabelAndHotKeyProps = {
   label: string;
   hotkeyToken?: HotkeyToken;
   shortcut?: string;
+  hotkeySequence?: HotkeySequenceStep[];
 };
 
 export function LabelAndHotKey(props: LabelAndHotKeyProps) {
+  const hasSingleHotkey = () =>
+    !props.hotkeySequence && (!!props.hotkeyToken || !!props.shortcut);
+  const hasSequence = () =>
+    !!props.hotkeySequence && props.hotkeySequence.length > 0;
+  const hasPadding = () => !hasSingleHotkey() && !hasSequence();
+
   return (
     <div
-      class={`flex flex-row items-center space-x-2 ${props.hotkeyToken || props.shortcut ? 'px-0' : 'px-1'}`}
+      class={cn(
+        'flex flex-row items-center space-x-2',
+        hasPadding() ? 'px-1' : 'px-0'
+      )}
     >
       <div class="text-xs capitalize">{props.label}</div>
-      <Show when={props.hotkeyToken || props.shortcut}>
-        <div class="text-[0.625rem] text-page ml-auto border border-edge-muted/30 px-1.5 py-0.25">
+      <Show when={hasSequence()}>
+        <div class="flex items-center gap-1 ml-auto">
+          <For each={props.hotkeySequence}>
+            {(step, ndx) => (
+              <>
+                <div class="text-xxs rounded-sm border border-edge-muted px-1.5 py-px">
+                  <Hotkey
+                    token={step.token}
+                    shortcut={step.shortcut}
+                    class="flex gap-1"
+                  />
+                </div>
+                <Show when={ndx() < (props.hotkeySequence ?? []).length - 1}>
+                  <span class="text-ink-extra-muted">then</span>
+                </Show>
+              </>
+            )}
+          </For>
+        </div>
+      </Show>
+      <Show when={hasSingleHotkey()}>
+        <div class="text-xxs rounded-sm ml-auto border border-edge-muted px-1.5 py-px">
           {props.hotkeyToken
             ? Hotkey({ token: props.hotkeyToken, class: 'flex gap-1' })
             : Hotkey({ shortcut: props.shortcut, class: 'flex gap-1' })}

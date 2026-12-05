@@ -1,6 +1,6 @@
 import type { HotkeyToken } from '@core/hotkey/tokens';
-import { isMobileWidth } from '@core/mobile/mobileWidth';
 import { onKeyDownClick, onKeyUpClick } from '@core/util/click';
+import { cn } from '@ui/utils/classname';
 import CaretDown from '@phosphor-icons/core/regular/caret-down.svg';
 import {
   type Component,
@@ -20,7 +20,7 @@ type IconButton = ComponentProps<'button'> & {
   icon: Component<JSX.SvgSVGAttributes<SVGSVGElement>>;
   iconSize?: number;
   theme?: Theme;
-  size?: 'sm' | 'base' | 'lg' | 'xs';
+  size?: 'sm' | 'base' | 'lg' | 'xs' | 'xxs';
   showChevron?: boolean;
   onClick?: JSX.EventHandler<HTMLButtonElement, MouseEvent | KeyboardEvent>;
   border?: boolean;
@@ -125,6 +125,8 @@ export function DeprecatedIconButton(props: IconButtonProps) {
 
   const sizeClasses = createMemo(() => {
     switch (local.size ?? 'base') {
+      case 'xxs':
+        return 'h-4 w-4';
       case 'xs':
         return 'h-5 w-5';
       case 'sm':
@@ -138,6 +140,8 @@ export function DeprecatedIconButton(props: IconButtonProps) {
 
   const defaultIconSize = createMemo(() => {
     switch (local.size ?? 'base') {
+      case 'xxs':
+        return 12;
       case 'xs':
         return 12;
       case 'sm':
@@ -154,7 +158,17 @@ export function DeprecatedIconButton(props: IconButtonProps) {
       <button
         {...rest}
         disabled={local.disabled}
-        class={`${themeColors[local.theme ?? 'base']} ${themeStyles[local.theme ?? 'base']} ${local.border ? '' : 'border-0'} flex flex-row ${sizeClasses()} justify-center items-center gap-0.5 ${local.class ?? ''} ${local.disabled ? 'opacity-50 cursor-not-allowed' : ''} relative`}
+        class={cn(
+          themeColors[local.theme ?? 'base'],
+          themeStyles[local.theme ?? 'base'],
+          !local.border && 'border-0',
+          'flex flex-row',
+          sizeClasses(),
+          'justify-center items-center gap-0.5',
+          local.class,
+          local.disabled && 'opacity-50 cursor-not-allowed',
+          'relative'
+        )}
         onMouseDown={local.onClick}
         onKeyDown={local.onClick ? onKeyDownClick(local.onClick) : undefined}
         onKeyUp={local.onClick ? onKeyUpClick(local.onClick) : undefined}
@@ -188,10 +202,7 @@ export function DeprecatedIconButton(props: IconButtonProps) {
         <Show when={props.showShortcut && primaryHotkeyToken()}>
           {(token) => {
             return (
-              <div
-                class="absolute bottom-[-0.5px] right-[-0.5px] text-[7.5px] uppercase pointer-events-none font-semibold"
-                classList={{ invisible: isMobileWidth() }}
-              >
+              <div class="absolute bottom-[-0.5px] right-[-0.5px] text-[7.5px] uppercase pointer-events-none font-semibold mobile-width:invisible">
                 <BasicHotkey token={token()} />
               </div>
             );

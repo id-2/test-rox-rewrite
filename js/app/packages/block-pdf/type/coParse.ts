@@ -1,5 +1,4 @@
 import { isThreadPlaceable } from '@block-pdf/store/comments/freeComments';
-import { ENABLE_PINS } from '@core/constant/featureFlags';
 import { v7 as uuid7 } from 'uuid';
 import { z } from 'zod';
 import {
@@ -100,15 +99,12 @@ export interface IModificationData {
 }
 
 // NOTE: typing this way ensures that the parsed output matches the expected type
-export const IModificationDataSchema: z.ZodType<
-  IModificationData,
-  z.ZodTypeDef,
-  any
-> = z.object({
-  bookmarks: z.array(IBookmarkSchema),
-  placeables: z.array(IPlaceableSchema),
-  pinnedTermsNames: z.array(z.string()),
-});
+export const IModificationDataSchema: z.ZodType<IModificationData, any> =
+  z.object({
+    bookmarks: z.array(IBookmarkSchema),
+    placeables: z.array(IPlaceableSchema),
+    pinnedTermsNames: z.array(z.string()),
+  });
 
 // Transform server data to client data
 export function transformModificationDataToClient(
@@ -132,6 +128,7 @@ export function transformModificationDataToServer(
   data: IModificationData
 ): IModificationDataOnServer {
   return {
+    highlights: null,
     bookmarks: data.bookmarks,
     placeables: data.placeables
       .filter((p) => !isThreadPlaceable(p))
@@ -168,7 +165,7 @@ export interface ICoParse {
   documentData?: TDocumentData;
 }
 
-export const CoParseSchema: z.ZodType<ICoParse, z.ZodTypeDef, any> = z.object({
+export const CoParseSchema: z.ZodType<ICoParse, any> = z.object({
   bookmarks: z.array(IBookmarkSchema).optional(),
   hash: z.string().optional(),
   toc: z.string().optional(), // Stringified XML of the PDF table of contents
@@ -184,20 +181,10 @@ export const CoParseSchema: z.ZodType<ICoParse, z.ZodTypeDef, any> = z.object({
   defs: z.string().optional(),
   overlays: z.array(z.string()),
   anomalies: z.array(TAnomalySchema).optional(),
-  pinnedTermsNames: z.preprocess((data) => {
-    if (!ENABLE_PINS) return undefined;
-
-    // TODO: remove this when the API is fixed
-    if (data === '[]' || data === '') {
-      return [];
-    }
-
-    if (typeof data === 'string') {
-      return JSON.parse(data);
-    }
-
-    return data;
-  }, z.array(z.string()).optional()),
+  pinnedTermsNames: z.preprocess(
+    () => undefined,
+    z.array(z.string()).optional()
+  ),
   documentData: TDocumentDataSchema.optional(),
 });
 

@@ -4,22 +4,22 @@ import { proxyResource } from '@service-unfurl/client';
 import type { Component } from 'solid-js';
 import { createSignal, For, Show } from 'solid-js';
 import { createStore } from 'solid-js/store';
-import { usePropertiesContext } from '../../context/PropertiesContext';
 import {
   extractDomain,
   getLinkValues,
   isValidUrl,
   normalizeUrl,
 } from '../../utils';
+import DeleteIcon from '@icon/bold/x-bold.svg';
 import {
   AddPropertyValueButton,
   EmptyValue,
-  PropertyValueDeleteButton,
+  stubSaveHandler,
   type PropertyValueProps,
 } from './ValueComponents';
 
 export const LinkValue: Component<PropertyValueProps> = (props) => {
-  const { saveHandler } = usePropertiesContext();
+  const saveHandler = () => props.saveHandler ?? stubSaveHandler;
   const [isAdding, setIsAdding] = createSignal(false);
   const [inputValue, setInputValue] = createSignal('');
   const [error, setError] = createSignal<string | null>(null);
@@ -72,7 +72,7 @@ export const LinkValue: Component<PropertyValueProps> = (props) => {
         newValues = [normalized];
       }
 
-      await saveHandler.saveProperty(props.property, {
+      await saveHandler().saveProperty(props.property, {
         valueType: 'LINK',
         values: newValues,
       });
@@ -93,7 +93,7 @@ export const LinkValue: Component<PropertyValueProps> = (props) => {
     try {
       const newValues = linkValues.filter((link: string) => link !== url);
 
-      await saveHandler.saveProperty(props.property, {
+      await saveHandler().saveProperty(props.property, {
         valueType: 'LINK',
         values: newValues.length > 0 ? newValues : null,
       });
@@ -270,11 +270,14 @@ const LinkDisplay: Component<LinkDisplayProps> = (props) => {
         <span class="truncate flex-1 text-ink">{title()}</span>
       </button>
       <Show when={props.canEdit && isHovered() && !props.isRemoving}>
-        <div class="absolute right-1 inset-y-0 flex items-center">
-          <PropertyValueDeleteButton
+        <div class="absolute right-0 inset-y-0 flex items-center pr-1 pl-2 bg-linear-to-r from-transparent to-hover to-40%">
+          <button
             onClick={handleRemoveClick}
             disabled={props.isRemoving}
-          />
+            class="size-4 p-0.5 flex items-center justify-center text-ink-muted hover:text-failure-ink"
+          >
+            <DeleteIcon class="size-3" />
+          </button>
         </div>
       </Show>
     </div>

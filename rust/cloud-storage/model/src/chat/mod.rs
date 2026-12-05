@@ -2,7 +2,6 @@ mod message;
 pub mod preview;
 pub mod utils;
 
-use chrono::serde::ts_seconds_option;
 use macro_user_id::user_id::MacroUserIdStr;
 pub use message::*;
 use serde::{Deserialize, Serialize};
@@ -27,20 +26,14 @@ pub struct Chat {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub project_id: Option<String>,
     /// The time the chat was created
-    #[serde(with = "ts_seconds_option")]
-    #[schema(value_type = i64, nullable=false)]
     pub created_at: Option<chrono::DateTime<chrono::Utc>>,
     /// The time the chat was last updated
-    #[serde(with = "ts_seconds_option")]
-    #[schema(value_type = i64, nullable=false)]
     pub updated_at: Option<chrono::DateTime<chrono::Utc>>,
     // count of tokens in the chat
     pub token_count: Option<i64>,
     // whether the chat is persistent or not
     pub is_persistent: bool,
     /// The time the chat was deleted
-    #[serde(with = "ts_seconds_option")]
-    #[schema(value_type = i64, nullable=true)]
     pub deleted_at: Option<chrono::DateTime<chrono::Utc>>,
 }
 
@@ -107,35 +100,6 @@ pub enum AttachmentMetadata {
     Email {
         email_subject: String,
     },
-}
-
-#[derive(sqlx::FromRow, Serialize, Deserialize, Eq, PartialEq, Debug, Clone, ToSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct ChatAttachmentWithName {
-    /// Type of the attachment ['document' | 'chat' | 'project' | 'image' | 'channel']
-    pub attachment_type: AttachmentType,
-    /// Id of the attachment [Foreign Key to either document, chat or project]
-    pub attachment_id: String,
-    /// Incremented int id of the attachment (not really used for anything)
-    pub id: String,
-    /// Metadata about the attachment, depending on the type
-    pub metadata: Option<AttachmentMetadata>,
-}
-
-impl ChatAttachmentWithName {
-    pub fn name(&self) -> Option<&str> {
-        self.metadata.as_ref().map(|meta| match meta {
-            AttachmentMetadata::Channel { channel_name, .. } => channel_name.as_str(),
-            AttachmentMetadata::Document { document_name, .. } => document_name.as_str(),
-            AttachmentMetadata::Image { image_name, .. } => image_name.as_str(),
-            AttachmentMetadata::Email { email_subject, .. } => email_subject.as_str(),
-            AttachmentMetadata::Project { project_name: name } => name.as_str(),
-        })
-    }
-
-    pub fn name_infallible(&self) -> &str {
-        self.name().unwrap_or("unknown_attachment_name")
-    }
 }
 
 #[derive(Serialize, Deserialize, Eq, PartialEq, Debug, Clone, ToSchema)]

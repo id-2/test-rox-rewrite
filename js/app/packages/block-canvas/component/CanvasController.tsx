@@ -1,13 +1,8 @@
 import { useCanvasFileDrop } from '@block-canvas/signal/fileDrop';
-import {
-  canTryMindMapAgainSignal,
-  redoGenerateMindMap,
-} from '@block-canvas/signal/generateMindMap';
-import { useRenderMermaid } from '@block-canvas/util/mermaid';
-import { withAnalytics } from '@coparse/analytics';
+import { cn } from '@ui/utils/classname';
 import { type BlockName, useBlockId, useIsNestedBlock } from '@core/block';
 import { FileDropOverlay } from '@core/component/FileDropOverlay';
-import type { DragEventWithData } from '@core/component/FileList/DraggableItem';
+import type { EntityDragEvent } from '@entity';
 import { BasicHotkey } from '@core/component/Hotkey';
 import { OldMenu, OldMenuItem } from '@core/component/OldMenu';
 import {
@@ -41,7 +36,6 @@ import StackPlus from '@phosphor-icons/core/regular/stack-plus.svg?component-sol
 import { createCallback } from '@solid-primitives/rootless';
 import { throttle } from '@solid-primitives/scheduled';
 import { createDroppable, useDragDropContext } from '@thisbeyond/solid-dnd';
-import { toast } from 'core/component/Toast/Toast';
 import { registerHotkey } from 'core/hotkey/hotkeys';
 import { createMethodRegistration } from 'core/orchestrator';
 import { usePinch } from 'solid-gesture';
@@ -165,21 +159,6 @@ export function handleDelete() {
   });
 }
 
-export const renderMermaid = createCallback(async (args: { code: string }) => {
-  const redoGenerateMindMapCallback = createCallback(redoGenerateMindMap);
-  const [canTryMindMapAgain, _setCanTryMindMapAgain] = canTryMindMapAgainSignal;
-  try {
-    await renderMermaid(args);
-  } catch (err) {
-    console.error(err);
-    if (canTryMindMapAgain()) {
-      redoGenerateMindMapCallback();
-    } else {
-      toast.failure('Failed to generate Mind Map.');
-    }
-  }
-});
-
 export function CanvasController(props: ParentProps) {
   const scopeId = blockHotkeyScopeSignal.get;
   const canEdit = useCanEdit();
@@ -206,7 +185,6 @@ export function CanvasController(props: ParentProps) {
   const createGroup = useCreateGroup();
   const deleteGroup = useDeleteGroup();
   const deleteSelection = handleDelete();
-  const renderMermaid = useRenderMermaid();
   const blockId = useBlockId();
   const [middleMousePressed] = middleMousePressedSignal;
   const [handlersByTool] = handlersByToolSignal;
@@ -235,7 +213,6 @@ export function CanvasController(props: ParentProps) {
   const blockHandle = blockHandleSignal.get;
 
   createMethodRegistration(blockHandle, {
-    renderMermaid: async ({ code }: { code: string }) => renderMermaid(code),
     exportCanvas: async () => {
       const canvas = exportCanvasData();
       return canvas;
@@ -804,7 +781,6 @@ export function CanvasController(props: ParentProps) {
   const centerVec = createMemo(() => {
     return vec2(viewBox().x + viewBox().w / 2, viewBox().y + viewBox().h / 2);
   });
-  const { track, TrackingEvents } = withAnalytics();
   const highestOrder = highestOrderSignal.get;
 
   const droppable = createDroppable('canvas-input-' + _id);
@@ -816,7 +792,7 @@ export function CanvasController(props: ParentProps) {
     },
   ];
 
-  const wrapDndEvent = (event: DragEventWithData) => {
+  const wrapDndEvent = (event: EntityDragEvent) => {
     const currentPos = dragDropState?.active.sensor?.coordinates?.current;
     if (!currentPos) return;
     const mousePos = {
@@ -834,11 +810,8 @@ export function CanvasController(props: ParentProps) {
     };
   };
 
-  const attachImageOnDrag = (event: DragEventWithData) => {
+  const attachImageOnDrag = (event: EntityDragEvent) => {
     if (!event.droppable) return;
-    track(TrackingEvents.BLOCKCANVAS.IMAGES.DSSIMAGE, {
-      method: 'drag from sidebar',
-    });
     nodes.createNode(
       {
         type: 'image',
@@ -860,11 +833,8 @@ export function CanvasController(props: ParentProps) {
     setSelectedTool(Tools.Select);
   };
 
-  const attachVideoOnDrag = (event: DragEventWithData) => {
+  const attachVideoOnDrag = (event: EntityDragEvent) => {
     if (!event.droppable) return;
-    track(TrackingEvents.BLOCKCANVAS.VIDEOS.DSSVIDEO, {
-      method: 'drag from sidebar',
-    });
 
     nodes.createNode(
       {
@@ -888,29 +858,26 @@ export function CanvasController(props: ParentProps) {
     setSelectedTool(Tools.Move);
   };
 
-  const attachFileOnDrag = async (
-    event: DragEventWithData,
-    id: string,
-    isChat = false,
-    isRss = false,
-    isProject = false
-  ) => {
+  const attachFileOnDrag = async (event: EntityDragEvent, id: string) => {
     if (!event.droppable) return;
-    track(TrackingEvents.BLOCKCANVAS.FILES.SIDEBARDND);
+
+    const entityType = event.draggable.data.type;
+    // TODO: add channel message support
+    if (entityType === 'channel_message') return;
+    // Automation entities aren't yet renderable as canvas mentions.
+    if (entityType === 'automation') return;
 
     // Track document mention and get UUID
     let mentionUuid: string | undefined;
-    if (blockId && !isChat && !isRss) {
+    if (blockId && entityType === 'document') {
       mentionUuid = await trackMention(blockId, 'document', id);
     }
 
     nodes.createNode(
       {
-        type: 'file',
+        type: 'entitymention',
         file: id,
-        isChat,
-        isRss,
-        isProject,
+        entityType,
         mentionUuid,
         x: (dragPosition()?.x ?? centerVec().x) - fileWidth / 2,
         y: (dragPosition()?.y ?? centerVec().y) - fileHeight / 2,
@@ -927,7 +894,7 @@ export function CanvasController(props: ParentProps) {
     setSelectedTool(Tools.Select);
   };
 
-  const dndDragMove = throttle((event: DragEventWithData) => {
+  const dndDragMove = throttle((event: EntityDragEvent) => {
     if (!droppable.isActiveDroppable) {
       setDragPosition();
       return;
@@ -938,7 +905,7 @@ export function CanvasController(props: ParentProps) {
     setDragPosition(clientToCanvas(mousePos));
   }, 60);
 
-  const dndDragEnd = (event: DragEventWithData) => {
+  const dndDragEnd = (event: EntityDragEvent) => {
     if (!dragPosition()) return;
     if (!canEdit()) return;
 
@@ -953,22 +920,18 @@ export function CanvasController(props: ParentProps) {
       attachImageOnDrag(event);
     } else if (res.blockName === 'video' && ENABLE_CANVAS_VIDEO) {
       attachVideoOnDrag(event);
-    } else if (res.blockName === 'chat') {
-      attachFileOnDrag(event, res.id, true, false);
-    } else if (res.blockName === 'project') {
-      attachFileOnDrag(event, res.id, false, false, true);
     } else {
-      attachFileOnDrag(event, res.id, false, false);
+      attachFileOnDrag(event, res.id);
     }
   };
 
   onDragEnd((event) => {
     if (event.droppable?.id !== 'canvas-input-' + _id) return;
-    dndDragEnd(event as DragEventWithData);
+    dndDragEnd(event as EntityDragEvent);
   });
 
   onDragMove((event) => {
-    dndDragMove(event as DragEventWithData);
+    dndDragMove(event as EntityDragEvent);
   });
 
   const [_mouseDownPos, setMouseDownPos] = mouseDownPositionSignal;
@@ -1022,7 +985,10 @@ export function CanvasController(props: ParentProps) {
       use:droppable={!isDisabled()}
       use:observedSize={{ setSize: setDomRect }}
       // SCUFFED THEMING? The color-mix below is a little rough, not necessarily ideal
-      class={`relative w-full h-full overflow-hidden z-0 ${cursor()} bg-[oklch(from_color-mix(in_oklch,var(--color-panel)_75%,var(--color-ink)_25%)_l_0_var(--surface-h))]`}
+      class={cn(
+        'relative w-full h-full overflow-hidden z-0 bg-[oklch(from_color-mix(in_oklch,var(--color-panel)_75%,var(--color-ink)_25%)_l_0_var(--surface-h))]',
+        cursor()
+      )}
       use:fileDrop={{
         disabled: isDisabled(),
         acceptedMimeTypes: acceptedMimeTypes,
@@ -1030,9 +996,6 @@ export function CanvasController(props: ParentProps) {
         onDragStart: () => setIsDragging(true),
         onDragEnd: () => setIsDragging(false),
         onDrop: (files) => {
-          track(TrackingEvents.BLOCKCANVAS.IMAGES.STATICIMAGE, {
-            method: 'drag to canvas',
-          });
           handleFileDrop(files);
         },
         onMouseUp: handleMouseUp,

@@ -3,3 +3,9 @@
 **/.env
 .idea/
 **/.DS_Store
+.run/
+.claude/.local
+temp/
+.env.local
+run-local.fish
+**/node_modules

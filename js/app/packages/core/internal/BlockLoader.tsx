@@ -1,15 +1,13 @@
-import { type AllTrackingEventValues, withAnalytics } from '@coparse/analytics';
 import type { OwnedBlockHandle } from '@core/orchestrator';
 import type { AccessLevel as UserAccessLevel } from '@service-storage/generated/schemas/accessLevel';
 import { createAsync } from '@solidjs/router';
-import { createEffect, type JSX, onCleanup } from 'solid-js';
+import { createEffect, type JSX, onCleanup, useContext } from 'solid-js';
 import {
   type BlockDefinition,
   type BlockName,
   createBlockSignal,
   type FileOrTextLike,
   type LoadFunction,
-  NonDocumentBlockTypes,
   useIsNestedBlock,
 } from '../block';
 import {
@@ -26,22 +24,12 @@ import {
 } from '../signal/load';
 import type { Source, SourcePreload } from '../source';
 import { err, isErr, type ObjectLike, ok } from '../util/maybeResult';
+import { useQueryClient } from '@queries/client';
+import { SplitPanelContext } from '@app/component/split-layout/context';
+import { useAnalytics } from '@app/component/analytics-context';
 
 export const blockDataSignal = createBlockSignal<unknown>();
 export const blockLiveTrackingEnabledSignal = createBlockSignal<boolean>();
-const { track, TrackingEvents } = withAnalytics();
-
-const blockOpenEvents: Partial<Record<BlockName, AllTrackingEventValues>> = {
-  canvas: TrackingEvents.BLOCKCANVAS.OPEN,
-  md: TrackingEvents.BLOCKMARKDOWN.OPEN,
-  code: TrackingEvents.BLOCKCODE.OPEN,
-  image: TrackingEvents.BLOCKIMAGE.OPEN,
-  pdf: TrackingEvents.BLOCKPDF.OPEN,
-  write: TrackingEvents.BLOCKWRITER.OPEN,
-  chat: TrackingEvents.BLOCKCHAT.OPEN,
-  unknown: TrackingEvents.BLOCKUNKNOWN.OPEN,
-  video: TrackingEvents.BLOCKVIDEO.OPEN,
-} as const;
 
 export type BlockLoaderProps<
   D extends ObjectLike | FileOrTextLike,
@@ -74,6 +62,10 @@ export function BlockLoader<
   const setEditPermissionEnabled = blockEditPermissionEnabledSignal.set;
   const setHandle = blockHandleSignal.set;
   const isNested = useIsNestedBlock();
+  const splitPanelContext = useContext(SplitPanelContext);
+  // NOTE: not reactive but PreviewPanel component manually creates a true signal for the context provider
+  const isPreview = splitPanelContext?.previewState?.[0]() ?? false;
+  const analytics = useAnalytics();
 
   setLiveTrackingEnabled(props.definition.liveTrackingEnabled ?? false);
   setEditPermissionEnabled(props.definition.editPermissionEnabled ?? false);
@@ -133,19 +125,17 @@ Check that the load function does not return a preload source when the intent is
       return null;
     });
 
-    if (!isNested && data) {
-      // NOTE: refetch history causing full page reload so I am disabling it
-      if (!NonDocumentBlockTypes.includes(data.__block)) {
-        import('./trackAndReload').then(({ trackOpenAndRefetchHistory }) => {
-          trackOpenAndRefetchHistory(props.id, false);
+    if (!isNested && !isPreview && data) {
+      // we need to pass in a client accessor since the mutation is dynamically imported outside a query context provider
+      import('./trackBlockOpened').then(({ track }) => {
+        track({
+          itemId: props.id,
+          blockName: data.__block,
+          client: useQueryClient,
         });
-      }
+      });
 
-      // for analytics
-      const blockOpenEvent = blockOpenEvents[data.__block];
-      if (blockOpenEvent) {
-        track(blockOpenEvent);
-      }
+      analytics.pageView(data.__block);
     }
 
     setData(() => data);

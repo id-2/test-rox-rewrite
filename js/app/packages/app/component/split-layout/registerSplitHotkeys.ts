@@ -1,14 +1,7 @@
 import { TOKENS } from '@core/hotkey/tokens';
-import {
-  isRightPanelOpen,
-  useBigChat,
-  useToggleRightPanel,
-} from '@core/signal/layout';
-import type { ViewId } from '@core/types/view';
 import { registerHotkey } from 'core/hotkey/hotkeys';
 import { globalSplitManager } from '../../signal/splitLayout';
-import { fireMacroJump } from '../MacroJump';
-import type { ReferredFrom, SplitContent } from './layoutManager';
+import type { SplitContent } from './layoutManager';
 import { focusAdjacentSplit } from './layoutUtils';
 import { canSpotlight } from './utils/canSpotlight';
 
@@ -21,11 +14,7 @@ export function registerSplitHotkeys(args: {
   goBack: () => void;
   canGoForward: () => boolean;
   goForward: () => void;
-  setSelectedView: (view: ViewId) => void;
-  replaceSplit: (options: {
-    content: SplitContent;
-    referredFrom?: ReferredFrom;
-  }) => void;
+  goHome: () => void;
   splitName: () => string;
   getSplitCount: () => number;
   isNotUnifiedList: () => boolean;
@@ -38,22 +27,26 @@ export function registerSplitHotkeys(args: {
     goBack,
     canGoForward,
     goForward,
-    replaceSplit,
     splitName,
     getSplitCount,
     isNotUnifiedList,
+    goHome,
   } = args;
-  const splitManager = globalSplitManager();
   registerHotkey({
     scopeId: splitHotkeyScope,
-    hotkey: 'cmd+escape',
-    condition: () => getSplitCount() > 1,
-    description: `Close split`,
+    hotkey: ['cmd+escape', 'opt+escape'],
+    condition: () => isNotUnifiedList() || getSplitCount() > 1,
+    description: () => (isNotUnifiedList() ? 'Go home' : 'Close split'),
     keyDownHandler: () => {
-      closeSplit();
+      if (isNotUnifiedList()) {
+        goHome();
+      } else if (getSplitCount() > 1) {
+        closeSplit();
+      }
       return true;
     },
     hotkeyToken: TOKENS.split.close,
+    runWithInputFocused: true,
   });
 
   // Spotlight (maximize split) - legacy binding.
@@ -63,6 +56,7 @@ export function registerSplitHotkeys(args: {
     hotkeyToken: TOKENS.window.spotlight.toggle,
     description: () => `Maximize ${splitName()}`,
     condition: () => {
+      const splitManager = globalSplitManager();
       if (!splitManager) return false;
       return canSpotlight(splitManager);
     },
@@ -71,22 +65,6 @@ export function registerSplitHotkeys(args: {
       return true;
     },
     runWithInputFocused: true,
-  });
-
-  registerHotkey({
-    scopeId: splitHotkeyScope,
-    hotkey: 'h',
-    description: 'Go home',
-    condition: isNotUnifiedList,
-    keyDownHandler: () => {
-      replaceSplit({
-        content: { type: 'component', id: 'unified-list' },
-        referredFrom: 'hotkey',
-      });
-      return true;
-    },
-    hotkeyToken: TOKENS.split.goHome,
-    displayPriority: 8,
   });
 
   // History back/forward - legacy bindings.
@@ -116,41 +94,9 @@ export function registerSplitHotkeys(args: {
     runWithInputFocused: true,
   });
 
-  // AI side panel - legacy binding.
-  const [bigChatOpen] = useBigChat();
-  const toggleRightPanel = useToggleRightPanel();
-  registerHotkey({
-    hotkeyToken: TOKENS.split.go.toggleRightPanel,
-    hotkey: 'cmd+/',
-    scopeId: splitHotkeyScope,
-    description: () => {
-      return isRightPanelOpen() ? 'Close AI panel' : 'Open AI panel';
-    },
-    keyDownHandler: () => {
-      // Always allow closing. Only allow opening when big chat is not open.
-      toggleRightPanel(!isRightPanelOpen());
-      return true;
-    },
-    condition: () => !bigChatOpen() || isRightPanelOpen(),
-    runWithInputFocused: true,
-  });
-
-  // Macro Jump - legacy binding.
-  registerHotkey({
-    hotkeyToken: TOKENS.split.go.macroJump,
-    hotkey: 'cmd+m',
-    scopeId: splitHotkeyScope,
-    description: 'Macro Jump',
-    keyDownHandler: () => {
-      fireMacroJump();
-      return true;
-    },
-    runWithInputFocused: true,
-  });
-
   registerHotkey({
     hotkeyToken: TOKENS.window.focusSplitRight,
-    hotkey: ['arrowright'],
+    hotkey: ['shift+l', 'shift+arrowright'],
     scopeId: splitHotkeyScope,
     description: 'Focus split right',
     condition: () => getSplitCount() > 1,
@@ -158,11 +104,12 @@ export function registerSplitHotkeys(args: {
       focusAdjacentSplit('right');
       return true;
     },
+    registrationType: 'add',
   });
 
   registerHotkey({
     hotkeyToken: TOKENS.window.focusSplitLeft,
-    hotkey: ['arrowleft'],
+    hotkey: ['shift+h', 'shift+arrowleft'],
     scopeId: splitHotkeyScope,
     description: 'Focus split left',
     condition: () => getSplitCount() > 1,
@@ -170,6 +117,7 @@ export function registerSplitHotkeys(args: {
       focusAdjacentSplit('left');
       return true;
     },
+    registrationType: 'add',
   });
 
   return {};

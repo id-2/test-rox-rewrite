@@ -1,16 +1,11 @@
-import {
-  SUPPORTED_ATTACHMENT_EXTENSIONS,
-  SUPPORTED_CHAT_ATTACHMENT_BLOCKS,
-} from '@core/component/AI/constant';
+import { SUPPORTED_ATTACHMENT_EXTENSIONS } from '@core/component/AI/constant';
+import { globalAttachableHistory } from '@core/component/AI/signal/globalAttachments';
 import type { Attachment, Attachments } from '@core/component/AI/types';
 import { asFileType } from '@core/component/AI/util';
-import { useChannelsContext } from '@core/component/ChannelsProvider';
 import type { ItemMention } from '@core/component/LexicalMarkdown/plugins/mentions';
 import { ENABLE_CHAT_CHANNEL_ATTACHMENT } from '@core/constant/featureFlags';
-import { getItemBlockName } from '@core/util/getItemBlockName';
-import { useEmails } from '@macro-entity';
-import { useHistory } from '@service-storage/history';
-import { createMemo, createSignal } from 'solid-js';
+import { useChannelsContext } from '@core/context/channels';
+import { createSignal } from 'solid-js';
 
 export function useAttachments(initial?: Attachment[]): Attachments {
   const [attachments, setAttachments] = createSignal<Attachment[]>(
@@ -21,7 +16,7 @@ export function useAttachments(initial?: Attachment[]): Attachments {
     // dedup
     if (
       attachments().some(
-        (attached) => attached.attachmentId === newAttachment.attachmentId
+        (attached) => attached.entity_id === newAttachment.entity_id
       )
     )
       return;
@@ -30,7 +25,7 @@ export function useAttachments(initial?: Attachment[]): Attachments {
 
   const removeAttachment = (id: string) => {
     const attached = attachments();
-    const newAttachments = attached.filter((a) => a.attachmentId !== id);
+    const newAttachments = attached.filter((a) => a.entity_id !== id);
     setAttachments(newAttachments);
   };
 
@@ -43,20 +38,12 @@ export function useAttachments(initial?: Attachment[]): Attachments {
 }
 
 export const useChatAttachableHistory = () => {
-  const history = useHistory();
-
-  return createMemo(() => {
-    return history().filter((item) => {
-      const blockName = getItemBlockName(item, true);
-      return SUPPORTED_CHAT_ATTACHMENT_BLOCKS.includes(blockName);
-    });
-  });
+  return globalAttachableHistory;
 };
 
 export const useGetChatAttachmentInfo = () => {
   const history = useChatAttachableHistory();
   const { channels } = useChannelsContext();
-  const _emails = useEmails();
 
   const getDocumentAttachment = (id: string): Attachment | undefined => {
     const item = history().find((item) => item.id === id);
@@ -74,14 +61,8 @@ export const useGetChatAttachmentInfo = () => {
     }
 
     return {
-      id: `${item.id}-document-attachment`,
-      attachmentId: item.id,
-      attachmentType: 'document',
-      metadata: {
-        type: 'document',
-        document_type: fileType,
-        document_name: item.name,
-      },
+      entity_id: item.id,
+      entity_type: 'document',
     };
   };
 
@@ -89,13 +70,8 @@ export const useGetChatAttachmentInfo = () => {
     const item = history().find((item) => item.id === id);
     if (!item || item.type !== 'project') return;
     return {
-      attachmentType: 'project',
-      attachmentId: item.id,
-      id: item.id,
-      metadata: {
-        type: 'project',
-        project_name: item.name,
-      },
+      entity_id: item.id,
+      entity_type: 'project',
     };
   };
 
@@ -108,26 +84,15 @@ export const useGetChatAttachmentInfo = () => {
     if (!item) return;
 
     return {
-      id: `${item.id}-channel-attachment`,
-      attachmentId: item.id,
-      attachmentType: 'channel',
-      metadata: {
-        type: 'channel',
-        channel_type: item.channel_type,
-        channel_name: item.name ?? 'Channel',
-      },
+      entity_id: item.id,
+      entity_type: 'channel',
     };
   };
 
   const getEmailAttachment = (mention: ItemMention): Attachment | undefined => {
     return {
-      id: `${mention.itemId}-email-attachment`,
-      attachmentId: mention.itemId,
-      attachmentType: 'email',
-      metadata: {
-        type: 'email',
-        email_subject: mention.documentName ?? 'No Subject',
-      },
+      entity_id: mention.itemId,
+      entity_type: 'email_thread',
     };
   };
 
@@ -138,7 +103,7 @@ export const useGetChatAttachmentInfo = () => {
       return getDocumentAttachment(mention.itemId);
     } else if (mention.itemType === 'channel') {
       return getChannelAttachment(mention);
-    } else if (mention.itemType === 'email') {
+    } else if (mention.itemType === 'thread') {
       return getEmailAttachment(mention);
     } else if (mention.itemType === 'project') {
       return getProjectAttachment(mention.itemId);

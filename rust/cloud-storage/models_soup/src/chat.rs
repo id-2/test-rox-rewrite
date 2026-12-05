@@ -3,8 +3,9 @@ use macro_user_id::user_id::MacroUserIdStr;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use crate::SoupProperty;
+
 #[derive(Serialize, Clone, Deserialize, Debug)]
-#[cfg_attr(feature = "mock", derive(PartialEq, Eq))]
 #[serde(rename_all = "camelCase")]
 #[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
 pub struct SoupChat {
@@ -26,17 +27,17 @@ pub struct SoupChat {
     pub is_persistent: bool,
 
     /// The time the chat was created
-    #[serde(with = "chrono::serde::ts_milliseconds")]
-    #[cfg_attr(feature = "schema", schema(value_type = i64))]
     pub created_at: chrono::DateTime<Utc>,
 
     /// The time the chat was last updated
-    #[serde(with = "chrono::serde::ts_milliseconds")]
-    #[cfg_attr(feature = "schema", schema(value_type = i64))]
     pub updated_at: chrono::DateTime<Utc>,
 
     /// The time the chat was last viewed
-    #[serde(with = "chrono::serde::ts_milliseconds_option")]
-    #[cfg_attr(feature = "schema", schema(value_type = i64, nullable = true))]
     pub viewed_at: Option<chrono::DateTime<Utc>>,
+
+    /// The time the chat was deleted
+    pub deleted_at: Option<chrono::DateTime<Utc>>,
+
+    /// Properties
+    pub properties: Vec<SoupProperty>,
 }

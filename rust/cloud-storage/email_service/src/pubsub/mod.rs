@@ -1,7 +1,10 @@
 pub mod backfill;
 pub(crate) mod context;
+pub mod gmail_ops;
 pub mod inbox_sync;
 pub mod link_manager;
 pub mod scheduled;
+#[cfg(feature = "sfs_delete")]
+pub mod sfs_deleter;
 pub mod sfs_uploader;
 pub(crate) mod util;

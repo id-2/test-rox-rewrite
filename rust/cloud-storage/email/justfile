@@ -1,6 +1,6 @@
-DATABASE_URL := "postgres://user:password@localhost:5432/macrodb"
+import '../database.just'
 
 mod sqlx '../sqlx.just'
 
 prepare_db:
-    just sqlx::prepare_db {{ DATABASE_URL }} --all-features
+    just sqlx::prepare_db {{ DATABASE_URL }}

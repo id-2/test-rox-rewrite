@@ -3,6 +3,7 @@ import { isInBlock } from '@core/block';
 import clickOutside from '@core/directive/clickOutside';
 import { blockElementSignal } from '@core/signal/blockElement';
 import { Dialog } from '@kobalte/core/dialog';
+import { cn } from '@ui/utils/classname';
 import type { ComponentProps } from 'solid-js';
 import {
   type Accessor,
@@ -13,7 +14,7 @@ import {
   Show,
 } from 'solid-js';
 import { Portal } from 'solid-js/web';
-import type { EntityData } from '../../../macro-entity/src/types/entity';
+import type { EntityData } from '@entity';
 import { MoveToProjectView } from './MoveToProjectView';
 import { RenameView } from './RenameView';
 
@@ -33,11 +34,12 @@ export const EntityModalActionFooter = (props: {
         Cancel
       </button>
       <button
-        class={`uppercase py-1 px-3 font-mono text-sm ${
+        class={cn(
+          'uppercase py-1 px-3 font-mono text-sm',
           props.isDisabled
-            ? 'bg-edge/20 text-ink-placeholder cursor-not-allowed'
+            ? 'bg-edge text-ink-placeholder cursor-not-allowed'
             : 'bg-accent text-menu'
-        }`}
+        )}
         onClick={props.onConfirm}
         disabled={props.isDisabled}
       >
@@ -74,7 +76,7 @@ const EntityModalContent = (props: {
     >
       <div
         ref={entityModalContentRef}
-        class="pointer-events-auto w-full max-w-xl mx-auto mt-16 bg-menu border border-edge h-fit p-2"
+        class="pointer-events-auto w-full max-w-[min(36rem,calc(100%-1rem))] mx-auto mt-16 bg-menu border border-edge h-fit p-2"
       >
         <div class="w-full my-1">
           <Show when={props.view() === 'rename'}>
@@ -138,8 +140,7 @@ function SplitModal(
           as="div"
           class="absolute z-modal"
           classList={{
-            'left-[1px] right-[1px] bottom-[1px] top-[1px]':
-              props.mode === 'split',
+            'left-px right-px bottom-px top-px': props.mode === 'split',
             'inset-0': props.mode !== 'split',
             'bg-modal-overlay': props.scrim !== false,
           }}
@@ -149,8 +150,7 @@ function SplitModal(
         <div
           class="absolute z-modal pointer-events-none px-2"
           classList={{
-            'left-[1px] right-[1px] bottom-[1px] top-[1px]':
-              props.mode === 'split',
+            'left-px right-px bottom-px top-px': props.mode === 'split',
             'inset-0': props.mode !== 'split',
           }}
         >

@@ -11,8 +11,9 @@ use matchit::Router;
 use serde::{Deserialize, Serialize};
 use tracing::{debug, error, info, instrument, trace, warn};
 use worker::{
-    Cors, Date, Env, Error, Method, Request, Response, ResponseBody, ResponseBuilder, Result,
-    ScheduledTime, State, WebSocket, WebSocketIncomingMessage, WebSocketPair, durable_object,
+    Cors, Date, DurableObject, Env, Error, Method, Request, Response, ResponseBody,
+    ResponseBuilder, Result, ScheduledTime, State, WebSocket, WebSocketIncomingMessage,
+    WebSocketPair, durable_object,
 };
 
 use crate::{
@@ -187,7 +188,13 @@ impl<'a> Wsm<'a> {
             .lock("Wsm::maybe_update_ws_meta_map contains_key")
             .contains_key(&ws_id)
         {
-            let wsm: WebSocketMetadata = self.dss.state.storage().get(&ws_id).await?;
+            let wsm: WebSocketMetadata = self
+                .dss
+                .state
+                .storage()
+                .get(&ws_id)
+                .await?
+                .ok_or(Error::from("WebSocketMetadata not found in storage"))?;
             self.dss
                 .ws_meta_map
                 .lock("Wsm::maybe_update_ws_meta_map insert")
@@ -311,7 +318,7 @@ impl DocumentSyncSession {
                         path::SNAPSHOT => return self.snapshot_handler(req, document_id).await,
                         path::ACTIVE_PEERS_MARKER => return self.active_peer_ids_handler().await,
                         path::INITIALIZE => {
-                            or_unauth!(claims.has_permission(&AccessLevel::Owner).then_some(()));
+                            or_unauth!(claims.has_permission(&AccessLevel::Edit).then_some(()));
                             return self.initialize_handler(req, document_id).await;
                         }
                         path::DEBUG_DUMP_OPERATIONS => {
@@ -625,7 +632,8 @@ impl DocumentSyncSession {
                         "Could not get document_id via DOCUMENT_ID_KEY = [{}] from DO storage",
                         DOCUMENT_ID_KEY
                     )
-                })?,
+                })?
+                .ok_or(Error::from("DOCUMENT_ID not found in storage"))?,
         );
         *self
             .document_id
@@ -944,6 +952,15 @@ pub struct PeerResponse {
 pub static ALLOWED_ORIGINS: &[&str] = &[
     "http://localhost:5173",
     "http://localhost:3000",
+    "http://localhost:3001",
+    "http://localhost:3002",
+    "http://localhost:3003",
+    "http://localhost:3004",
+    "http://localhost:3005",
+    "http://localhost:3006",
+    "http://localhost:3007",
+    "http://localhost:3008",
+    "http://localhost:3009",
     "http://host.local:3000",
     "https://dev.macro.com",
     "https://staging.macro.com",

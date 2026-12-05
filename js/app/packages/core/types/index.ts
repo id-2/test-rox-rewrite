@@ -4,6 +4,8 @@ import { EntityType as BaseEntityType } from '@service-connection/generated/sche
 export const EntityType = {
   ...BaseEntityType,
   email: 'email',
+  channel_message: 'channel_message',
+  automation: 'automation',
 } as const;
 
 export type EntityType = (typeof EntityType)[keyof typeof EntityType];
@@ -15,7 +17,8 @@ export type Entity = {
 };
 
 export type { ApiPaginatedThreadCursor as ThreadPreview } from '@service-email/generated/schemas/apiPaginatedThreadCursor';
-export { NotificationEventType as NotificationType } from '@service-notification/generated/schemas/notificationEventType';
+import type { NotifEvent } from '@service-notification/generated/schemas';
+export type NotificationType = NotifEvent['tag'] | 'call-started';
 
 export type Nullable<T> = T | null;
 export type Maybe<T> = T | undefined;

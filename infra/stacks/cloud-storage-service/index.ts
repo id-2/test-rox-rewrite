@@ -6,6 +6,8 @@ import {
   getMacroApiToken,
   getMacroNotify,
   getSearchEventQueue,
+  getServiceUrl,
+  ServiceUrl,
   stack,
 } from '../../packages/shared';
 import { get_coparse_api_vpc } from '../../packages/vpc';
@@ -30,9 +32,21 @@ const DATABASE_URL = aws.secretsmanager
   })
   .apply((secret) => secret.secretString);
 
+const MACRO_CACHE = aws.secretsmanager
+  .getSecretVersionOutput({
+    secretId: config.require(`macro_cache_secret_key`),
+  })
+  .apply((secret) => secret.secretString);
+
 const DATABASE_URL_PROXY = aws.secretsmanager
   .getSecretVersionOutput({
     secretId: config.require(`macro_db_proxy_secret_key`),
+  })
+  .apply((secret) => secret.secretString);
+
+const DATABASE_URL_READONLY = aws.secretsmanager
+  .getSecretVersionOutput({
+    secretId: config.require(`macro_db_readonly_secret_key`),
   })
   .apply((secret) => secret.secretString);
 
@@ -104,6 +118,22 @@ export const jobUpdateHandlerLambdaName = jobUpdateHandlerLambdaArn.apply(
   }
 );
 
+const opensearchStack = new pulumi.StackReference('opensearch-stack', {
+  name: `macro-inc/opensearch/${stack}`,
+});
+
+const OPENSEARCH_URL: pulumi.Output<string> = opensearchStack
+  .getOutput('domainEndpoint')
+  .apply((domainEndpoint) => `https://${domainEndpoint}`);
+
+const OPENSEARCH_USERNAME = 'macrouser';
+const OPENSEARCH_PASSWORD = config.require('opensearch_password_key');
+const opensearchPasswordArn = aws.secretsmanager
+  .getSecretVersionOutput({
+    secretId: OPENSEARCH_PASSWORD,
+  })
+  .apply((secret) => secret.arn);
+
 const cloudStorageStack = new pulumi.StackReference('cloud-storage-stack', {
   name: `macro-inc/document-storage/${stack}`,
 });
@@ -115,10 +145,6 @@ const documentStorageBucketArn: pulumi.Output<string> = cloudStorageStack
 const documentStorageBucketId: pulumi.Output<string> = cloudStorageStack
   .getOutput('documentStorageBucketId')
   .apply((id) => id as string);
-
-const cloudStorageCacheEndpoint: pulumi.Output<string> = cloudStorageStack
-  .getOutput('cloudStorageCacheEndpoint')
-  .apply((arn) => arn as string);
 
 const cloudStorageClusterArn: pulumi.Output<string> = cloudStorageStack
   .getOutput('cloudStorageClusterArn')
@@ -140,7 +166,25 @@ const cloudfronSignerPublicKeyId: pulumi.Output<string> = linksharingStack
   .getOutput('cloudfrontDistributionPublicKeyId')
   .apply((key) => key as string);
 
-const { notificationQueueName, notificationQueueArn } = getMacroNotify();
+// Retrieve name of queue used Contacts Service
+const contactsServiceStack: pulumi.StackReference = new pulumi.StackReference(
+  'contacts-service-stack',
+  {
+    name: `macro-inc/contacts-service/${stack}`,
+  }
+);
+
+const contactsQueueName: pulumi.Output<string> = contactsServiceStack
+  .getOutput('contactsQueueName')
+  .apply((arn) => arn as string);
+
+// Get ARN to allow sending messages to contacts Queue
+const contactsQueueArn: pulumi.Output<string> = contactsServiceStack
+  .getOutput('contactsQueueArn')
+  .apply((arn) => arn as string);
+
+const { notificationIngressQueueName, notificationIngressQueueArn } =
+  getMacroNotify();
 
 // To re-use this secret name after a destroy, you will need to delete the secret without recovery to prevent conflict:
 // aws secretsmanager delete-secret --secret-id ${CLOUDFRONT_SIGNER_PRIVATE_KEY_SECRET_NAME} --force-delete-without-recovery
@@ -209,12 +253,108 @@ export const deleteChatQueueName = deleteChatHandler.queue.name;
 
 const MACRO_API_TOKENS = getMacroApiToken();
 
+const GITHUB_SYNC_APP_URL = config.require('github_sync_app_url');
+
+const GITHUB_WEBHOOK_SECRET_KEY = config.require('github_webhook_secret_key');
+const githubWebhookSecretKeyArn: pulumi.Output<string> = aws.secretsmanager
+  .getSecretVersionOutput({ secretId: GITHUB_WEBHOOK_SECRET_KEY })
+  .apply((secret) => secret.arn);
+
+const GITHUB_SYNC_APP_PEM_SECRET_KEY = config.require('github_sync_app_pem');
+const githubSyncAppPemArn: pulumi.Output<string> = aws.secretsmanager
+  .getSecretVersionOutput({ secretId: GITHUB_SYNC_APP_PEM_SECRET_KEY })
+  .apply((secret) => secret.arn);
+
+const GITHUB_SYNC_APP_CLIENT_ID = config.require('github_sync_app_client_id');
+
+const LIVEKIT_SERVER_URL = aws.secretsmanager
+  .getSecretVersionOutput({ secretId: config.require('livekit_server_url') })
+  .apply((secret) => secret.secretString);
+
+const LIVEKIT_API_KEY = aws.secretsmanager
+  .getSecretVersionOutput({ secretId: config.require('livekit_api_key') })
+  .apply((secret) => secret.secretString);
+
+const LIVEKIT_API_SECRET = aws.secretsmanager
+  .getSecretVersionOutput({ secretId: config.require('livekit_api_secret') })
+  .apply((secret) => secret.secretString);
+
+const INTERNAL_CALL_SECRET = aws.secretsmanager
+  .getSecretVersionOutput({ secretId: config.require('call_internal_secret') })
+  .apply((secret) => secret.secretString);
+
+const ANTHROPIC_API_KEY = aws.secretsmanager
+  .getSecretVersionOutput({
+    secretId: config.get('anthropic_api_key') ?? '',
+  })
+  .apply((secret) => {
+    return secret.secretString;
+  });
+
+// Cal.com webhook — HMAC secret, resolved at runtime via Secrets Manager.
+const CAL_WEBHOOK_SECRET_KEY = config.require('cal_webhook_secret_key');
+const calWebhookSecretKeyArn: pulumi.Output<string> = aws.secretsmanager
+  .getSecretVersionOutput({ secretId: CAL_WEBHOOK_SECRET_KEY })
+  .apply((secret) => secret.arn);
+
+// Cal.com eventTypeId → Meta content_name JSON map, resolved at runtime.
+const CAL_EVENT_TYPE_CONTENT_NAMES_KEY = config.require(
+  'cal_event_type_content_names_key'
+);
+const calEventTypeContentNamesKeyArn: pulumi.Output<string> = aws.secretsmanager
+  .getSecretVersionOutput({ secretId: CAL_EVENT_TYPE_CONTENT_NAMES_KEY })
+  .apply((secret) => secret.arn);
+
+// Meta Conversions API — feeds cal → Meta "Lead" events.
+const META_PIXEL_ID = config.require('meta_pixel_id');
+const META_ACCESS_TOKEN: pulumi.Output<string> = aws.secretsmanager
+  .getSecretVersionOutput({ secretId: config.require('meta_access_token') })
+  .apply((secret) => secret.secretString);
+
+const callRecordingStack = new pulumi.StackReference('call-recording-stack', {
+  name: `macro-inc/call-recording/${stack}`,
+});
+
+const callRecordingCrudPolicyArn: pulumi.Output<string> = callRecordingStack
+  .getOutput('crudPolicyArn')
+  .apply((t) => t as string);
+
+const CALL_RECORDING_S3_BUCKET: pulumi.Output<string> = callRecordingStack
+  .getOutput('callRecordingBucketId')
+  .apply((t) => t as string);
+
+const CALL_RECORDING_S3_REGION = 'us-east-1';
+const callRecordingServiceUserSecretId: pulumi.Output<string> =
+  callRecordingStack.getOutput('serviceUserSecretId').apply((t) => t as string);
+
+const callRecordingCreds = aws.secretsmanager
+  .getSecretVersionOutput({ secretId: callRecordingServiceUserSecretId })
+  .apply(
+    (secret) =>
+      JSON.parse(secret.secretString) as {
+        accessKey: string;
+        secretAccessKey: string;
+      }
+  );
+
+const CALL_RECORDING_S3_ACCESS_KEY = callRecordingCreds.apply(
+  (c) => c.accessKey
+);
+const CALL_RECORDING_S3_SECRET = callRecordingCreds.apply(
+  (c) => c.secretAccessKey
+);
+
 const cloudStorageService = new CloudStorageService(
   `cloud-storage-service-${stack}`,
   {
     ecsClusterArn: cloudStorageClusterArn,
     cloudStorageClusterName: cloudStorageClusterName,
-    searchEventQueueArn,
+    queueArns: [
+      searchEventQueueArn,
+      deleteDocumentHandler.queue.arn,
+      notificationIngressQueueArn,
+      contactsQueueArn,
+    ],
     vpc: coparse_api_vpc,
     platform: {
       family: 'linux',
@@ -224,7 +364,6 @@ const cloudStorageService = new CloudStorageService(
     docxUploadBucketArn,
     serviceContainerPort: 8080,
     healthCheckPath: '/health',
-    deleteDocumentQueueArn: deleteDocumentHandler.queue.arn,
     secretKeyArns: [
       jwtSecretKeyArn,
       documentStoragePermissionsKeyArn,
@@ -233,16 +372,77 @@ const cloudStorageService = new CloudStorageService(
       syncServiceAuthKeyArn,
       authenticationServiceSecretKeyArn,
       MACRO_API_TOKENS.macroApiTokenPublicKeyArn,
+      opensearchPasswordArn,
+      githubWebhookSecretKeyArn,
+      githubSyncAppPemArn,
+      calWebhookSecretKeyArn,
+      calEventTypeContentNamesKeyArn,
     ],
-    notificationQueueArn,
+    callRecordingCrudPolicyArn,
     containerEnvVars: [
+      {
+        name: 'CALL_RECORDING_S3_BUCKET',
+        value: pulumi.interpolate`${CALL_RECORDING_S3_BUCKET}`,
+      },
+      {
+        name: 'CALL_RECORDING_S3_REGION',
+        value: CALL_RECORDING_S3_REGION,
+      },
+      {
+        name: 'CALL_RECORDING_S3_ACCESS_KEY',
+        value: CALL_RECORDING_S3_ACCESS_KEY,
+      },
+      {
+        name: 'CALL_RECORDING_S3_SECRET',
+        value: CALL_RECORDING_S3_SECRET,
+      },
+      {
+        name: 'INTERNAL_CALL_SECRET',
+        value: pulumi.interpolate`${INTERNAL_CALL_SECRET}`,
+      },
+      {
+        name: 'ANTHROPIC_API_KEY',
+        value: pulumi.interpolate`${ANTHROPIC_API_KEY}`,
+      },
+      {
+        name: 'LIVEKIT_SERVER_URL',
+        value: pulumi.interpolate`${LIVEKIT_SERVER_URL}`,
+      },
+      {
+        name: 'LIVEKIT_API_KEY',
+        value: pulumi.interpolate`${LIVEKIT_API_KEY}`,
+      },
+      {
+        name: 'LIVEKIT_API_SECRET',
+        value: pulumi.interpolate`${LIVEKIT_API_SECRET}`,
+      },
+      {
+        name: 'LIVEKIT_TRANSCRIPTION_AGENT_NAME',
+        value: config.require('livekit_transcription_agent_name'),
+      },
+      {
+        name: 'OPENSEARCH_URL',
+        value: OPENSEARCH_URL,
+      },
+      {
+        name: 'OPENSEARCH_USERNAME',
+        value: OPENSEARCH_USERNAME,
+      },
+      {
+        name: 'OPENSEARCH_PASSWORD',
+        value: OPENSEARCH_PASSWORD,
+      },
       {
         name: 'DATABASE_URL',
         value: pulumi.interpolate`${DATABASE_URL}`,
       },
       {
+        name: 'DATABASE_URL_READONLY',
+        value: pulumi.interpolate`${DATABASE_URL_READONLY}`,
+      },
+      {
         name: 'REDIS_URI',
-        value: pulumi.interpolate`rediss://${cloudStorageCacheEndpoint}`,
+        value: pulumi.interpolate`redis://${MACRO_CACHE}`,
       },
       {
         name: 'ENVIRONMENT',
@@ -250,11 +450,7 @@ const cloudStorageService = new CloudStorageService(
       },
       {
         name: 'RUST_LOG',
-        value: `warn,document_storage_service=${
-          stack === 'prod' ? 'debug' : 'trace'
-        },tower_http=info,macro_share_permissions=${
-          stack === 'prod' ? 'error' : 'trace'
-        },macro_project_utils=info,macro_notify=info`,
+        value: 'info,github=trace',
       },
       {
         name: 'DOCUMENT_STORAGE_BUCKET',
@@ -277,23 +473,23 @@ const cloudStorageService = new CloudStorageService(
         value: stack === 'prod' ? '5000' : '5000',
       },
       {
-        name: 'PRESIGNED_URL_EXPIRY_SECONDS',
+        name: 'DOCUMENT_STORAGE_SERVICE_PRESIGNED_URL_EXPIRY_SECONDS',
         value: '900',
       },
       {
-        name: 'PRESIGNED_URL_BROWSER_CACHE_EXPIRY_SECONDS',
+        name: 'DOCUMENT_STORAGE_SERVICE_PRESIGNED_URL_BROWSER_CACHE_EXPIRY_SECONDS',
         value: '840',
       },
       {
-        name: 'CLOUDFRONT_DISTRIBUTION_URL',
+        name: 'DOCUMENT_STORAGE_SERVICE_CLOUDFRONT_DISTRIBUTION_URL',
         value: pulumi.interpolate`${cloudfronDistributionUrl}`,
       },
       {
-        name: 'CLOUDFRONT_SIGNER_PUBLIC_KEY_ID',
+        name: 'DOCUMENT_STORAGE_SERVICE_CLOUDFRONT_SIGNER_PUBLIC_KEY_ID',
         value: pulumi.interpolate`${cloudfronSignerPublicKeyId}`,
       },
       {
-        name: 'CLOUDFRONT_SIGNER_PRIVATE_KEY_SECRET_NAME',
+        name: 'DOCUMENT_STORAGE_SERVICE_CLOUDFRONT_SIGNER_PRIVATE_KEY_SECRET_NAME',
         value: pulumi.interpolate`${CLOUDFRONT_SIGNER_PRIVATE_KEY_SECRET_NAME}`,
       },
       { name: 'ISSUER', value: pulumi.interpolate`${FUSIONAUTH_ISSUER}` },
@@ -307,23 +503,11 @@ const cloudStorageService = new CloudStorageService(
       },
       {
         name: 'NOTIFICATION_QUEUE',
-        value: pulumi.interpolate`${notificationQueueName}`,
+        value: pulumi.interpolate`${notificationIngressQueueName}`,
       },
       {
         name: 'SEARCH_EVENT_QUEUE',
         value: pulumi.interpolate`${searchEventQueueName}`,
-      },
-      {
-        name: 'COMMS_SERVICE_URL',
-        value: `https://comms-service${
-          stack === 'prod' ? '' : `-${stack}`
-        }.macro.com`,
-      },
-      {
-        name: 'EMAIL_SERVICE_URL',
-        value: `https://email-service${
-          stack === 'prod' ? '' : `-${stack}`
-        }.macro.com`,
       },
       {
         name: 'DOCUMENT_PERMISSION_JWT_SECRET_KEY',
@@ -334,10 +518,8 @@ const cloudStorageService = new CloudStorageService(
         value: pulumi.interpolate`${INTERNAL_API_SECRET_KEY}`,
       },
       {
-        name: 'CONNECTION_GATEWAY_URL',
-        value: `https://connection-gateway${
-          stack === 'prod' ? '' : `-${stack}`
-        }.macro.com`,
+        name: ServiceUrl.CONNECTION_GATEWAY_URL,
+        value: getServiceUrl(ServiceUrl.CONNECTION_GATEWAY_URL),
       },
       {
         name: 'BULK_UPLOAD_REQUESTS_TABLE',
@@ -354,16 +536,16 @@ const cloudStorageService = new CloudStorageService(
         value: pulumi.interpolate`${SYNC_SERVICE_AUTH_KEY}`,
       },
       {
-        name: 'SYNC_SERVICE_URL',
-        value: `https://sync-service-${stack === 'dev' ? 'dev3' : 'prod2'}.macroverse.workers.dev`,
+        name: ServiceUrl.SYNC_SERVICE_URL,
+        value: getServiceUrl(ServiceUrl.SYNC_SERVICE_URL),
       },
       {
         name: 'AUTHENTICATION_SERVICE_SECRET_KEY',
         value: pulumi.interpolate`${AUTHENTICATION_SERVICE_SECRET_KEY}`,
       },
       {
-        name: 'AUTHENTICATION_SERVICE_URL',
-        value: `https://auth-service${stack === 'prod' ? '' : `-${stack}`}.macro.com`,
+        name: ServiceUrl.AUTHENTICATION_SERVICE_URL,
+        value: getServiceUrl(ServiceUrl.AUTHENTICATION_SERVICE_URL),
       },
       {
         name: 'MACRO_API_TOKEN_ISSUER',
@@ -376,6 +558,52 @@ const cloudStorageService = new CloudStorageService(
       {
         name: 'FRECENCY_TABLE_NAME',
         value: `frecency-${stack}`,
+      },
+      {
+        name: 'CONTACTS_QUEUE',
+        value: pulumi.interpolate`${contactsQueueName}`,
+      },
+      {
+        name: 'GITHUB_WEBHOOK_SECRET_KEY',
+        value: GITHUB_WEBHOOK_SECRET_KEY,
+      },
+      {
+        name: 'GITHUB_SYNC_APP_URL',
+        value: GITHUB_SYNC_APP_URL,
+      },
+      {
+        name: 'GITHUB_SYNC_APP_PEM_SECRET_KEY',
+        value: GITHUB_SYNC_APP_PEM_SECRET_KEY,
+      },
+      {
+        name: 'GITHUB_SYNC_APP_CLIENT_ID',
+        value: GITHUB_SYNC_APP_CLIENT_ID,
+      },
+      // Cal.com webhook + Meta analytics
+      {
+        name: 'CAL_WEBHOOK_SECRET_KEY',
+        value: CAL_WEBHOOK_SECRET_KEY,
+      },
+      {
+        name: 'CAL_EVENT_TYPE_CONTENT_NAMES_KEY',
+        value: CAL_EVENT_TYPE_CONTENT_NAMES_KEY,
+      },
+      {
+        name: 'META_PIXEL_ID',
+        value: META_PIXEL_ID,
+      },
+      {
+        name: 'META_ACCESS_TOKEN',
+        value: pulumi.interpolate`${META_ACCESS_TOKEN}`,
+      },
+      // OpenTelemetry / Datadog tracing configuration
+      {
+        name: 'DD_SERVICE',
+        value: 'cloud-storage-service',
+      },
+      {
+        name: 'DD_ENV',
+        value: stack,
       },
     ],
     isPrivate: false,
@@ -407,7 +635,7 @@ const convertQueueArn: pulumi.Output<string> = convertServiceStack
 // ------------------------------------------- DOCX Unzip -------------------------------------------
 const docxUnzipHandlerEnvVars: DocxUnzipLambdaEnvVars = {
   DATABASE_URL: pulumi.interpolate`${DATABASE_URL_PROXY}`,
-  REDIS_URI: pulumi.interpolate`rediss://${cloudStorageCacheEndpoint}`,
+  REDIS_URI: pulumi.interpolate`redis://${MACRO_CACHE}`,
   ENVIRONMENT: stack,
   RUST_LOG: 'docx_unzip_handler=info',
   DOCUMENT_STORAGE_BUCKET: pulumi.interpolate`${documentStorageBucketId}`,

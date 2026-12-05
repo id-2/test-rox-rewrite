@@ -1,17 +1,29 @@
 use logger::Logger;
+use macro_bundle_updater_plugin::inbound::plugin::{PluginService, apply_completed_update};
+use navigation_plugin::MacroNavigationPlugin;
 use navigation_plugin::scheme::MacroScheme;
-use navigation_plugin::{MacroNavigationPlugin, Platform};
 use reqwest::cookie::CookieStore;
-use reqwest::header::COOKIE;
+use reqwest::header::{COOKIE, ORIGIN};
 use rootcause::{Report, report};
 use serde::Serialize;
+#[cfg(target_os = "ios")]
+use share_target::cleanup_stale_staged_shared_files;
+use share_target::{
+    PendingShareFilesState, clear_shared_files, get_pending_share_filenames,
+    maybe_handle_share_deep_link, pop_shared_files, upload_shared_file_to_presigned_url,
+};
 use tauri::http::{HeaderMap, HeaderValue};
-use tauri::{AppHandle, Emitter};
-use tauri::{Manager, Runtime};
+use tauri::{AppHandle, Emitter, Manager, RunEvent, Runtime};
+
+mod tauri_protocol;
+
+pub(crate) const APP_SCHEME: &str = "macro";
 use tauri_plugin_deep_link::{DeepLinkExt, OpenUrlEvent};
 use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
 use url::Url;
+
+mod share_target;
 
 /// This module provides debuging utilities and should not be compiled in prodiction builds
 #[cfg(debug_assertions)] // do not remove this
@@ -26,7 +38,20 @@ static ALLOWED_DOMAINS: &[&str] = &[
     "tauri://localhost",
     "https://macro.com",
     "http://localhost:3000",
+    "http://localhost:3001",
+    "http://localhost:3002",
+    "http://localhost:3003",
+    "http://localhost:3004",
+    "http://localhost:3005",
+    "http://localhost:3006",
+    "http://localhost:3007",
+    "http://localhost:3008",
+    "http://localhost:3009",
 ];
+
+type Type = std::sync::OnceLock<
+    Box<dyn Fn(&str, http::Request<Vec<u8>>, tauri::UriSchemeResponder) + Send + Sync + 'static>,
+>;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -47,9 +72,7 @@ pub fn run() {
         .with_line_number(true)
         .pretty();
 
-    let registry = tracing_subscriber::registry()
-        .with(filter)
-        .with(fmt_layer);
+    let registry = tracing_subscriber::registry().with(filter).with(fmt_layer);
 
     #[cfg(target_os = "ios")]
     let registry = registry.with(tracing_oslog::OsLogger::new(
@@ -72,7 +95,9 @@ pub fn run() {
 
     #[cfg(target_os = "ios")]
     {
-        builder = builder.plugin(tauri_plugin_haptics::init());
+        builder = builder
+            .plugin(tauri_plugin_haptics::init())
+            .plugin(tauri_plugin_input_accessory::init());
     }
 
     // register the rest of the common plugins
@@ -88,6 +113,7 @@ pub fn run() {
         )
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_os::init())
+        .plugin(tauri_plugin_device_info::init())
         .plugin(tauri_plugin_http::init())
         .plugin(
             tauri_plugin_websocket::Builder::new()
@@ -95,14 +121,17 @@ pub fn run() {
                 .build(),
         )
         .plugin(tauri_plugin_opener::init())
+        .plugin(MacroNavigationPlugin::new(ALLOWED_DOMAINS).expect("Domains must be valid urls"))
         .plugin(
-            MacroNavigationPlugin::new(
-                ALLOWED_DOMAINS,
-                cfg!(mobile)
-                    .then_some(Platform::Mobile)
-                    .unwrap_or(Platform::Desktop),
-            )
-            .expect("Domains must be valid urls"),
+            macro_bundle_updater_plugin::inbound::plugin::MacroBundleUpdaterPlugin::new(
+                if cfg!(debug_assertions) {
+                    "https://auth-service-dev.macro.com/"
+                } else {
+                    "https://auth-service.macro.com/"
+                }
+                .parse()
+                .expect("valid url"),
+            ),
         );
 
     #[cfg(mobile)]
@@ -110,11 +139,75 @@ pub fn run() {
         // register mobile specific plugins
         builder = builder
             .plugin(tauri_plugin_safe_area_insets::init())
-            .plugin(tauri_plugin_notifications::init());
+            .plugin(tauri_plugin_notifications::init())
+            .plugin(tauri_plugin_virtual_keyboard::init())
+            .plugin(tauri_plugin_auth::init());
     }
 
+    // Window origin differs by platform:
+    // macOS/iOS/Linux: tauri://localhost
+    // Windows/Android: https://tauri.localhost (or http://)
+    let window_origin = if cfg!(any(target_os = "windows", target_os = "android")) {
+        "https://tauri.localhost"
+    } else {
+        "tauri://localhost"
+    };
+
     builder
+        .register_asynchronous_uri_scheme_protocol("tauri", {
+            // Build this outside the closure so we only create it once.
+            // We need the AppHandle which isn't available until setup, but
+            // register_asynchronous_uri_scheme_protocol gives us UriSchemeContext.
+            // However, tauri_protocol::get needs AppHandle upfront.
+            // Use a lazy init pattern via the context.
+            let window_origin = window_origin.to_string();
+            let handler: Type = std::sync::OnceLock::new();
+
+            move |ctx, request, responder| {
+                let h = handler.get_or_init(|| {
+                    // Restore persisted bundle root before the first request is served
+                    let app = ctx.app_handle();
+                    if let Ok(cache_dir) = app.path().app_cache_dir() {
+                        tracing::info!("Protocol handler init: cache_dir={cache_dir:?}");
+                        if let Some(s) = app.try_state::<tokio::sync::Mutex<PluginService>>() {
+                            tauri::async_runtime::block_on(async {
+                                let mut service = s.lock().await;
+                                service.load_bundle_root(&cache_dir).await;
+                            });
+                        }
+                    }
+                    tauri_protocol::get(app.clone(), &window_origin)
+                });
+                h(ctx.webview_label(), request, responder);
+            }
+        })
+        .manage(PendingShareFilesState::default())
+        .invoke_handler(tauri::generate_handler![
+            macro_bundle_updater_plugin::inbound::plugin::grant_bundle_update,
+            macro_bundle_updater_plugin::inbound::plugin::perform_update,
+            macro_bundle_updater_plugin::inbound::plugin::check_for_update,
+            macro_bundle_updater_plugin::inbound::plugin::get_bundle_update_status,
+            macro_bundle_updater_plugin::inbound::plugin::clear_bundle,
+            get_pending_share_filenames,
+            pop_shared_files,
+            clear_shared_files,
+            upload_shared_file_to_presigned_url,
+        ])
         .setup(|app| {
+            // Restore persisted bundle root on startup
+            if let Ok(cache_dir) = app.path().app_cache_dir()
+                && let Some(s) = app.try_state::<tokio::sync::Mutex<PluginService>>()
+            {
+                tauri::async_runtime::block_on(async {
+                    let mut service = s.lock().await;
+                    service.load_bundle_root(&cache_dir).await;
+                    tracing::info!(
+                        "Setup: restored bundle root to {:?}",
+                        service.bundle_root_path()
+                    );
+                });
+            }
+
             #[cfg(any(target_os = "linux", all(windows, debug_assertions)))]
             {
                 use tauri_plugin_deep_link::DeepLinkExt;
@@ -125,33 +218,73 @@ pub fn run() {
             }
 
             app.chain(attach_deep_link_handler);
+            #[cfg(target_os = "ios")]
+            cleanup_stale_staged_shared_files(&app.handle());
 
             Ok(())
         })
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application")
+        .run(|app_handle, event| {
+            #[cfg(feature = "auto_apply_update")]
+            {
+                if let RunEvent::Resumed = event {
+                    let app = app_handle.clone();
+                    tauri::async_runtime::spawn(async move {
+                        match apply_completed_update(&app).await {
+                            Ok(true) => {
+                                tracing::info!("auto-applied pending bundle update on foreground");
+                            }
+                            Ok(false) => {}
+                            Err(e) => {
+                                tracing::error!("failed to auto-apply bundle update: {e}");
+                            }
+                        }
+                    });
+                }
+            }
+        });
 }
 
 /// fn to merge the headers from the http cookie store into the initial
 /// GET request to open a websocket
 fn merge_header_callback<R: Runtime>(url: String, headers: &mut HeaderMap, handle: &AppHandle<R>) {
-    tracing::debug!("got url {url}");
+    let Ok(mut parsed_url) = Url::parse(&url) else {
+        return;
+    };
+
+    // Origin headers are required for service auth and must be set unconditionally,
+    // independent of whether cookie state is available.
+    match parsed_url.host_str() {
+        Some("services.macro.com") | Some("services-dev.macro.com") => {
+            headers.insert(ORIGIN, HeaderValue::from_static("https://macro.com"));
+        }
+        // The sync service (macroverse.workers.dev) also validates Origin.
+        Some("macroverse.workers.dev") => {
+            let origin = if cfg!(debug_assertions) {
+                "https://dev.macro.com"
+            } else {
+                "https://macro.com"
+            };
+            headers.insert(ORIGIN, HeaderValue::from_static(origin));
+        }
+        _ => {}
+    }
+
+    // Cookie forwarding requires the HTTP plugin's cookie jar.
     let Some(s) = handle.try_state::<tauri_plugin_http::Http>() else {
         return;
     };
-    let Ok(mut url) = url.parse::<Url>() else {
-        return;
-    };
-    url.set_scheme(match url.scheme() {
-        "ws" => "http",
-        _ => "https",
-    })
-    .ok();
-    tracing::debug!("checking cookies for {url}");
+    parsed_url
+        .set_scheme(match parsed_url.scheme() {
+            "ws" => "http",
+            _ => "https",
+        })
+        .ok();
+    tracing::trace!("checking cookies for {parsed_url}");
 
-    if let Some(cookie) = s.inner().cookies_jar.as_ref().cookies(&url) {
-        tracing::info!("inserting cookie value for {url}");
-        tracing::debug!("{cookie:?}");
+    if let Some(cookie) = s.inner().cookies_jar.as_ref().cookies(&parsed_url) {
+        tracing::trace!("inserting cookie value for {parsed_url}");
         headers.insert(COOKIE, cookie);
     }
 }
@@ -170,13 +303,24 @@ impl AppChain for tauri::App {
 fn attach_deep_link_handler(app: &mut tauri::App) {
     fn inner_handler(ev: OpenUrlEvent, handle: &AppHandle) -> Result<(), Report> {
         let urls = ev.urls();
-        tracing::info!("received open url event {urls:?}");
+        tracing::trace!("received open url event {urls:?}");
         let url = urls
             .into_iter()
             .next()
             .ok_or_else(|| report!("expected at least 1 url"))?;
 
-        let macro_scheme = MacroScheme::new(url)?;
+        if maybe_handle_share_deep_link(handle, &url) {
+            return Ok(());
+        }
+
+        // Universal/App links come in as https:// URLs, custom scheme links come in as macro://
+        let macro_scheme = match url.scheme() {
+            s if s == APP_SCHEME => MacroScheme::new(url)?,
+            "http" | "https" => MacroScheme::from_url(&url)?,
+            scheme => {
+                return Err(report!("unexpected deep link scheme: {}", scheme));
+            }
+        };
 
         #[derive(Clone, Serialize, Debug)]
         struct NavigatePayload<'a> {
@@ -191,7 +335,7 @@ fn attach_deep_link_handler(app: &mut tauri::App) {
         // we send a navigate event instead of calling navigate directly
         // because navigate performs a full browser navigation
 
-        tracing::info!("{payload:?}");
+        tracing::trace!("{payload:?}");
         Ok(handle.emit("navigate", payload)?)
     }
 

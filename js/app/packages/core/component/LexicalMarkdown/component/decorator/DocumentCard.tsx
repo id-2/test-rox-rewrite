@@ -3,13 +3,12 @@ import {
   useBlockOwner,
   useMaybeBlockName,
 } from '@core/block';
-import { DeprecatedIconButton } from '@core/component/DeprecatedIconButton';
-import { EntityIcon } from '@core/component/EntityIcon';
 import {
   DropdownMenuContent,
   MenuItem,
   MenuSeparator,
 } from '@core/component/Menu';
+import { useItemPreviewData } from '@core/component/ItemPreview';
 import { ScopedPortal } from '@core/component/ScopedPortal';
 import { toast } from '@core/component/Toast/Toast';
 import { resolveBlockAlias, verifyBlockName } from '@core/constant/allBlocks';
@@ -17,13 +16,9 @@ import { ENABLE_BLOCK_IN_BLOCK } from '@core/constant/featureFlags';
 import { canNestBlock, createBlockInstance } from '@core/orchestrator';
 import {
   isAccessiblePreviewItem,
-  isLoadingPreviewItem,
-  type PreviewChannelAccess,
-  type PreviewDocumentAccess,
-  type PreviewItemAccess,
-  type PreviewProjectAccess,
-  useItemPreview,
-} from '@core/signal/preview';
+  type AccessiblePreviewItem,
+} from '@queries/preview';
+import { URL_PARAMS as CHANNEL_PARAMS } from '@block-channel/constants';
 import { matches } from '@core/util/match';
 import TrashSimple from '@icon/duotone/trash-simple-duotone.svg';
 import Minimize from '@icon/regular/arrows-in.svg';
@@ -52,7 +47,7 @@ import {
   $getNodeByKey,
   $setSelection,
 } from 'lexical';
-import type { Component } from 'solid-js';
+import type { Component, JSX } from 'solid-js';
 import {
   createEffect,
   createMemo,
@@ -62,6 +57,7 @@ import {
   onCleanup,
   runWithOwner,
   Show,
+  Suspense,
   Switch,
   useContext,
 } from 'solid-js';
@@ -72,6 +68,9 @@ import { floatWithElement } from '../../directive/floatWithElement';
 import { UPDATE_DOCUMENT_NAME_COMMAND } from '../../plugins';
 import { dispatchInternalLayoutShift } from '../../plugins/shared/utils';
 import { BlockLink } from '../core/BlockLink';
+import { ChannelMessageThreadCard } from './ChannelMessageThreadCard';
+import { TaskPropertiesPreview } from '../../../DocumentPreview';
+import { Button, cn, Layer } from '@ui';
 
 false && floatWithElement;
 
@@ -82,6 +81,14 @@ const stringifyPreviewBox = ([width, height]: PreviewBox): [string, string] => {
 };
 
 export function DocumentCard(props: DocumentCardDecoratorProps) {
+  return (
+    <Suspense>
+      <DocumentCardInner {...props} />
+    </Suspense>
+  );
+}
+
+function DocumentCardInner(props: DocumentCardDecoratorProps) {
   const wrapper = useContext(LexicalWrapperContext);
   const editor = () => wrapper?.editor;
   const selection = () => wrapper?.selection;
@@ -91,10 +98,17 @@ export function DocumentCard(props: DocumentCardDecoratorProps) {
   const previewType = () =>
     blockNameToItemType(verifyBlockName(props.blockName));
 
-  const [item] = useItemPreview({
+  const { item, ItemEntityIcon } = useItemPreviewData(() => ({
     id: props.documentId,
     type: previewType(),
-  });
+  }));
+
+  const channelMessageId = () => {
+    if (previewType() !== 'channel') return undefined;
+    const messageId = props.blockParams?.[CHANNEL_PARAMS.message];
+    const threadId = props.blockParams?.[CHANNEL_PARAMS.thread];
+    return threadId ? threadId : messageId;
+  };
 
   const [hasLoadedPreview, setHasLoadedPreview] = createSignal(false);
 
@@ -152,22 +166,22 @@ export function DocumentCard(props: DocumentCardDecoratorProps) {
     };
   });
 
-  const previewData = createMemo(() => {
+  const previewData = () => {
     if (props.previewData?.view) {
       return { view: props.previewData.view };
     }
     return {};
-  });
+  };
 
-  const isPreviewable = createMemo(() => {
+  const isPreviewable = () => {
     if (!ENABLE_BLOCK_IN_BLOCK) return false;
     const i = item();
     if (!i) return false;
-    if (isLoadingPreviewItem(i)) return false;
+    if (i.loading) return false;
     if (!isAccessiblePreviewItem(i)) return false;
     const blockName = resolveBlockAlias(verifyBlockName(props.blockName));
     return canNestBlock(blockName, currentBlockName);
-  });
+  };
 
   const [previewComponent, setPreviewComponent] = createSignal<
     Component | undefined
@@ -175,9 +189,23 @@ export function DocumentCard(props: DocumentCardDecoratorProps) {
 
   const blockOwner = useBlockOwner();
 
+  const registerPreviewElement = (
+    nodeId: string,
+    getElement: () => JSX.Element
+  ) =>
+    runWithOwner(blockOwner, () => {
+      let disposeOnBlockUnmount: () => void = () => {};
+      onCleanup(() => disposeOnBlockUnmount());
+
+      return createRoot((dispose) => {
+        const element = createMemo(getElement);
+        setDocumentCardPreviewComponent(nodeId, element, dispose);
+        disposeOnBlockUnmount = () => unsetDocumentCardPreviewCache(nodeId);
+        return element;
+      }, blockOwner);
+    });
+
   createEffect(() => {
-    if (!editor) return;
-    if (!isPreviewable()) return;
     if (hasLoadedPreview()) return;
 
     if (props.previewComponent) {
@@ -186,49 +214,47 @@ export function DocumentCard(props: DocumentCardDecoratorProps) {
       return;
     }
 
-    let nodeId = editor()?.read(() => {
+    const msgId = channelMessageId();
+    const shouldCreateBlockPreview = !msgId && isPreviewable();
+
+    if (!msgId && !shouldCreateBlockPreview) return;
+
+    const nodeId = editor()?.read(() => {
       const node = $getNodeByKey(props.key);
       if (!node) return;
       return $getId(node);
     });
-    if (!nodeId) {
-      console.error('Unable to find node id for document card');
-      return;
+    if (!nodeId) return;
+
+    let getElement: () => JSX.Element;
+
+    if (shouldCreateBlockPreview) {
+      const i = item();
+      if (!i || i.loading) return;
+
+      const preview = createBlockInstance(
+        resolveBlockAlias(verifyBlockName(props.blockName)),
+        i.id,
+        {
+          params: previewData(),
+          nested: { parentContext: previewContext() },
+        }
+      );
+      if (!preview) return;
+
+      getElement = () => preview.element();
+    } else {
+      getElement = () => (
+        <div class="p-2">
+          <ChannelMessageThreadCard
+            channelId={props.documentId}
+            messageId={msgId!}
+          />
+        </div>
+      );
     }
 
-    const i = item();
-    if (!i || i.loading) {
-      return;
-    }
-    const documentId = i.id;
-
-    const preview = createBlockInstance(
-      resolveBlockAlias(verifyBlockName(props.blockName)),
-      documentId,
-      {
-        params: previewData(),
-        nested: {
-          parentContext: previewContext(),
-        },
-      }
-    );
-
-    const noDispose = runWithOwner(blockOwner, () => {
-      let disposeOnBlockUnmount: () => void = () => {};
-      onCleanup(() => {
-        disposeOnBlockUnmount();
-      });
-
-      return createRoot((dispose) => {
-        if (!preview || !nodeId) return;
-
-        const element = createMemo(() => preview.element());
-
-        setDocumentCardPreviewComponent(nodeId, element, dispose);
-        disposeOnBlockUnmount = () => unsetDocumentCardPreviewCache(nodeId);
-        return element;
-      }, blockOwner);
-    });
+    const noDispose = registerPreviewElement(nodeId, getElement);
 
     setHasLoadedPreview(true);
     setPreviewComponent(() => noDispose);
@@ -324,54 +350,23 @@ export function DocumentCard(props: DocumentCardDecoratorProps) {
   });
 
   const DocumentInfo = (props: {
-    item:
-      | PreviewItemAccess
-      | PreviewProjectAccess
-      | PreviewDocumentAccess
-      | PreviewChannelAccess;
+    item: AccessiblePreviewItem;
     blockName: string;
   }) => {
     return (
       <div class="p-2">
         <div class="flex center gap-2 items-center">
-          <div class="flex-shrink-0">
-            <Show
-              when={props.item.type === 'channel'}
-              fallback={
-                <EntityIcon
-                  targetType={
-                    props.item.type === 'document'
-                      ? (props.item.subType?.type ?? props.item.fileType)
-                      : props.item.type
-                  }
-                  size="sm"
-                />
-              }
-            >
-              <EntityIcon
-                size="sm"
-                targetType={
-                  props.item.channelType === 'direct_message'
-                    ? 'directMessage'
-                    : props.item.channelType === 'organization'
-                      ? 'company'
-                      : 'channel'
-                }
-              />
-            </Show>
+          <div class="shrink-0">
+            <ItemEntityIcon size="sm" />
           </div>
-          <div class="text-sm font-semibold truncate grow-1">
+          <div class="text-sm font-semibold truncate grow">
             <BlockLink id={props.item.id} blockOrFileName={props.blockName}>
               <span class="hover:underline">{props.item.name}</span>
             </BlockLink>
           </div>
           <DropdownMenu open={dropdownOpen()} onOpenChange={setDropdownOpen}>
-            <DropdownMenu.Trigger>
-              <DeprecatedIconButton
-                theme="clear"
-                icon={DotsThree}
-                tabIndex={-1}
-              />
+            <DropdownMenu.Trigger as={Button} size="icon-sm" variant="ghost">
+              <DotsThree />
             </DropdownMenu.Trigger>
             <ScopedPortal scope="block">
               <DropdownMenuContent class="z-action-menu">
@@ -395,10 +390,14 @@ export function DocumentCard(props: DocumentCardDecoratorProps) {
             </ScopedPortal>
           </DropdownMenu>
         </div>
-        <div class="flex items-center justify-between mt-1">
+        <div
+          class={cn('flex items-center justify-between', {
+            'mt-2': Boolean(props.item.owner) || Boolean(props.item.updatedAt),
+          })}
+        >
           <Show when={props.item.owner}>
             {(owner) => (
-              <div class="flex items-center text-xs text-ink-muted">
+              <div class="flex items-center text-xs text-ink-extra-muted">
                 <UserIcon class="w-3 h-3 mr-1" />
                 <span class="truncate">{owner().replace('macro|', '')}</span>
               </div>
@@ -406,7 +405,7 @@ export function DocumentCard(props: DocumentCardDecoratorProps) {
           </Show>
           <Show when={props.item.updatedAt}>
             {(updatedAt) => (
-              <div class="flex items-center text-xs text-ink-muted">
+              <div class="flex items-center text-xs text-ink-extra-muted pr-1">
                 <ClockIcon class="w-3 h-3 mr-1" />
                 <span>{formatDate(updatedAt())}</span>
               </div>
@@ -418,47 +417,62 @@ export function DocumentCard(props: DocumentCardDecoratorProps) {
   };
 
   return (
-    <div
-      ref={(el) => {
-        setContainerRef(el);
-        setPreviewBoxRef(el);
-      }}
-      contentEditable={false}
-      class="relative my-2 rounded-lg border border-edge no-select-children select-none overflow-hidden flex flex-col"
-      classList={{
-        'bg-active outline-edge outline-4': isSelectedAsNode(),
-        'resize-y shrink-0 min-h-[100px]': isPreviewable(),
-      }}
-      style={{
-        height: isPreviewable() ? previewBoxHeight : 'auto',
-      }}
-      onClick={(e) => {
-        e.preventDefault();
-        clickCardHandler();
-      }}
-    >
-      <Switch>
-        <Match when={matches(item(), isLoadingPreviewItem)}>
-          <div class="flex items-center justify-center p-4 text-ink-muted">
-            <LoadingSpinner class="w-6 h-6 animate-spin" />
-          </div>
-        </Match>
-
-        <Match when={matches(item(), isAccessiblePreviewItem)}>
-          {(item) => (
-            <>
-              <DocumentInfo item={item()} blockName={props.blockName} />
-              <Show when={isPreviewable()}>
-                <div class="relative grow overflow-y-scroll">
-                  <Show when={previewComponent()}>
-                    <Dynamic component={previewComponent()} />
+    <Layer depth={2}>
+      <div
+        ref={(el) => {
+          setContainerRef(el);
+          setPreviewBoxRef(el);
+        }}
+        contentEditable={false}
+        class={cn(
+          'relative my-2 rounded border border-edge bg-panel no-select-children select-none overflow-hidden flex flex-col',
+          isSelectedAsNode() &&
+            !channelMessageId() &&
+            'bg-active outline-edge outline-4',
+          isPreviewable() && 'resize-y shrink-0 min-h-25'
+        )}
+        style={{
+          height: isPreviewable() ? previewBoxHeight : 'auto',
+        }}
+        onClick={(e) => {
+          if (channelMessageId()) return;
+          e.preventDefault();
+          clickCardHandler();
+        }}
+      >
+        <Switch>
+          <Match when={item().loading}>
+            <div class="flex items-center justify-center p-4 text-ink-muted">
+              <LoadingSpinner class="w-6 h-6 animate-spin" />
+            </div>
+          </Match>
+          <Match when={matches(item(), isAccessiblePreviewItem)}>
+            {(item) => (
+              <>
+                {/*<div class="h-2"/>*/}
+                <DocumentInfo item={item()} blockName={props.blockName} />
+                <Show when={props.blockName === 'task'}>
+                  <Suspense
+                    fallback={<div class="w-full bg-hover/50 h-4 m-2" />}
+                  >
+                    <TaskPropertiesPreview taskId={item().id} />
+                  </Suspense>
+                </Show>
+                <Show when={previewComponent()}>
+                  <Show
+                    when={isPreviewable()}
+                    fallback={<Dynamic component={previewComponent()} />}
+                  >
+                    <div class="relative grow overflow-y-scroll">
+                      <Dynamic component={previewComponent()} />
+                    </div>
                   </Show>
-                </div>
-              </Show>
-            </>
-          )}
-        </Match>
-      </Switch>
-    </div>
+                </Show>
+              </>
+            )}
+          </Match>
+        </Switch>
+      </div>
+    </Layer>
   );
 }

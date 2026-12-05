@@ -2,22 +2,15 @@ use crate::api::{
     context::TokenContext,
     utils::{create_access_token_cookie, create_refresh_token_cookie},
 };
-use authentication_service::service::fusionauth_client::{
-    FusionAuthClient, error::FusionAuthClientError,
-};
 use axum::{
     Extension, Json,
     extract::State,
     http::StatusCode,
     response::{IntoResponse, Response},
 };
-use macro_auth::{
-    error::MacroAuthError,
-    middleware::decode_jwt::{JwtValidationArgs, decode_macro_access_token_allow_expired},
-};
-use macro_db_client::advisory_lock::try_acquire_user_refresh_xact_lock;
+use fusionauth::{FusionAuthClient, error::FusionAuthClientError};
+use macro_auth::{error::MacroAuthError, middleware::decode_jwt::JwtValidationArgs};
 use model::response::UserTokensResponse;
-use sqlx::PgPool;
 use std::sync::Arc;
 use tower_cookies::Cookies;
 
@@ -26,6 +19,7 @@ pub enum RefreshError {
     #[error("internal server error")]
     InternalServerError,
     #[error("refresh in progress")]
+    #[allow(dead_code)]
     RefreshInProgress,
     #[error("invalid refresh token")]
     InvalidRefreshToken,
@@ -64,10 +58,9 @@ impl IntoResponse for RefreshError {
             (status = 500, body=String),
         )
     )]
-#[tracing::instrument(skip(auth_client, db, jwt, token_context, cookies))]
+#[tracing::instrument(skip(auth_client, jwt, token_context, cookies))]
 pub async fn handler(
     State(auth_client): State<Arc<FusionAuthClient>>,
-    State(db): State<PgPool>,
     State(jwt): State<JwtValidationArgs>,
     token_context: Extension<TokenContext>,
     cookies: Cookies,
@@ -88,37 +81,39 @@ pub async fn handler(
             // We only want to refresh the token if it's expired
             MacroAuthError::JwtExpired => {}
             _ => {
-                tracing::error!(error=?e, "unable to decode jwt");
+                tracing::error!(error=?e, token=?token_context.access_token, "unable to decode jwt");
                 return Err(RefreshError::Unauthorized);
             }
         },
     }
 
-    // Decode the JWT (allowing expired) to get the user ID for the advisory lock
-    let user_id = decode_macro_access_token_allow_expired(&token_context.access_token, &jwt)
-        .map_err(|e| {
-            // Keeping this log in here to see why we couldn't decode the jwt
-            tracing::error!(error=?e, "unable to decode jwt for user id");
-            RefreshError::Unauthorized
-        })?;
+    // NOTE: Disabled until we fix FE auth setup.
+    // // Decode the JWT (allowing expired) to get the user ID for the advisory lock
+    // let user_id = decode_macro_access_token_allow_expired(&token_context.access_token, &jwt)
+    //     .map_err(|e| {
+    //         // Keeping this log in here to see why we couldn't decode the jwt
+    //         tracing::error!(error=?e, "unable to decode jwt for user id");
+    //         RefreshError::Unauthorized
+    //     })?;
+    //
+    // // Acquire advisory lock to prevent concurrent refresh requests for the same user
+    // let mut txn = db.begin().await.map_err(|e| {
+    //     tracing::error!(error=?e, "unable to start transaction");
+    //     RefreshError::InternalServerError
+    // })?;
+    //
+    // let lock_acquired = try_acquire_user_refresh_xact_lock(&mut txn, &user_id)
+    //     .await
+    //     .map_err(|e| {
+    //         tracing::error!(error=?e, "unable to acquire advisory lock");
+    //         RefreshError::InternalServerError
+    //     })?;
+    //
+    // if !lock_acquired {
+    //     return Err(RefreshError::RefreshInProgress);
+    // }
 
-    // Acquire advisory lock to prevent concurrent refresh requests for the same user
-    let mut txn = db.begin().await.map_err(|e| {
-        tracing::error!(error=?e, "unable to start transaction");
-        RefreshError::InternalServerError
-    })?;
-
-    let lock_acquired = try_acquire_user_refresh_xact_lock(&mut txn, &user_id)
-        .await
-        .map_err(|e| {
-            tracing::error!(error=?e, "unable to acquire advisory lock");
-            RefreshError::InternalServerError
-        })?;
-
-    if !lock_acquired {
-        return Err(RefreshError::RefreshInProgress);
-    }
-
+    let start_time = std::time::Instant::now();
     let (access_token, refresh_token) = auth_client
         .refresh_token(&token_context.access_token, &token_context.refresh_token)
         .await
@@ -129,6 +124,8 @@ pub async fn handler(
                 RefreshError::InternalServerError
             }
         })?;
+
+    tracing::info!(time_taken=?start_time.elapsed(), "refresh token time");
 
     // Add in cookies to response
     cookies.add(create_access_token_cookie(&access_token));

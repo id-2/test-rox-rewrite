@@ -1,7 +1,10 @@
 use anyhow::Context;
-use contacts_service::queue::MessageQueue;
+use contacts::domain::service::ContactsDomainService;
+use contacts::inbound::worker::ContactsWorker;
+use contacts::outbound::repository::DbContactsRepository;
 use macro_entrypoint::MacroEntrypoint;
 use sqlx::postgres::PgPoolOptions;
+use std::sync::Arc;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -9,11 +12,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let notification_queue: &'static str = "http://localhost:4566/000000000000/my-test-queue";
     let notification_queue_max_messages = 10;
     let notification_queue_wait_time_seconds = 3;
-    let aws_config = aws_config::defaults(aws_config::BehaviorVersion::latest())
-        .region("us-east-1")
-        .endpoint_url(notification_queue)
-        .load()
-        .await;
+    let aws_config = macro_aws_config::get_macro_aws_config().await;
     let sqs_client = aws_sdk_sqs::Client::new(&aws_config);
     let sqs = sqs_worker::SQSWorker::new(
         sqs_client,
@@ -31,7 +30,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .await
         .context("could not connect to db")?;
 
-    let mut worker = MessageQueue::new(sqs, db);
+    let repository = DbContactsRepository::new(db);
+    let notifier: Option<contacts::outbound::gateway::ConnectionGatewayNotifier> = None;
+    let service = Arc::new(ContactsDomainService {
+        repository,
+        notifier,
+    });
+    let worker = ContactsWorker::new(sqs, service);
     worker.poll().await;
     Ok(())
 }

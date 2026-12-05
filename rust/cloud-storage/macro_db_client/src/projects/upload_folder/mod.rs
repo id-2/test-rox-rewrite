@@ -11,6 +11,7 @@ use model::{
     folder::{FileSystemNode, FileSystemNodeWithIds, UploadFolderWithIdsResponse},
     project::Project,
 };
+use model_entity::EntityType;
 use models_permissions::share_permission::SharePermissionV2;
 use models_permissions::share_permission::access_level::AccessLevel;
 use sqlx::{Pool, Postgres, Transaction};
@@ -213,13 +214,13 @@ async fn create_project(
     // Create share permission
     create_project_permission(transaction, &project.id, share_permission).await?;
 
-    crate::item_access::insert::insert_user_item_access(
+    entity_access_db_utils::insert_entity_access_row(
         transaction,
-        user_id,
-        &project.id,
-        "project",
+        &macro_uuid::string_to_uuid(&project.id).unwrap(),
+        EntityType::Project,
+        user_id.as_ref(),
+        entity_access_db_utils::EntityAccessSourceType::User,
         AccessLevel::Owner,
-        None,
     )
     .await?;
 
@@ -240,7 +241,7 @@ pub async fn mark_projects_uploaded(
     let project_ids = get_all_sub_project_ids(&mut transaction, root_project_id).await?;
 
     if project_ids.is_empty() {
-        return Err(anyhow::anyhow!("Project not found: {}", root_project_id));
+        anyhow::bail!("Project not found: {}", root_project_id);
     }
 
     // Update all projects to set uploadPending to false
@@ -274,15 +275,32 @@ mod tests {
     use uuid::Uuid;
 
     async fn create_test_permission(pool: &Pool<Postgres>) -> anyhow::Result<SharePermissionV2> {
+        let macro_user_id = Uuid::new_v4();
+
+        // insert macro_user first (foreign key for User.macro_user_id)
+        sqlx::query!(
+            r#"
+            INSERT INTO "macro_user" ("id", "username", "email", "stripe_customer_id")
+            VALUES ($1, $2, $3, $4)
+            "#,
+            macro_user_id,
+            "user@user.com",
+            "user@user.com",
+            "stripe_id"
+        )
+        .execute(pool)
+        .await?;
+
         // insert macro user into user table
         let _user = sqlx::query!(
             r#"
-            INSERT INTO "User" ("id", "email") 
-            VALUES ($1, $2)
+            INSERT INTO "User" ("id", "email", "macro_user_id")
+            VALUES ($1, $2, $3)
             RETURNING id
             "#,
             "macro|user@user.com",
-            "user@user.com"
+            "user@user.com",
+            macro_user_id
         )
         .fetch_one(pool)
         .await?;

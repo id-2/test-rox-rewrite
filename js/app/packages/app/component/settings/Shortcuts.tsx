@@ -1,133 +1,173 @@
 import { IS_MAC } from '@core/constant/isMac';
-import { CustomScrollbar } from '@core/component/CustomScrollbar';
 import { Hotkey } from '@core/component/Hotkey';
-import { createSignal, For } from 'solid-js';
+import { Keyboard, Panel } from '@ui';
+import { cn } from '@ui/utils/classname';
+import { createSignal, For, Index, type JSX } from 'solid-js';
 
 const cmdOrCtrl = IS_MAC ? 'cmd' : 'ctrl';
+const CmdOrCtrl = IS_MAC ? 'MetaLeft' : 'ControlLeft';
 
-type ShortcutItem = {
+interface ShortcutItem {
+  /** Display strings for `<Hotkey>`, e.g. ['cmd+k']. Multiple = "any of these works". */
   keys: string[];
-  description: string;
-};
+  /** `e.code` values to light up on the keyboard when this row is hovered. */
+  codes: string[];
+  description: JSX.Element;
+}
 
-type ShortcutSection = {
+interface ShortcutSection {
   title: string;
   items: ShortcutItem[];
-};
+}
 
 const shortcutSections: ShortcutSection[] = [
   {
-    title: 'Core Shortcuts',
+    title: 'Core',
     items: [
-      { keys: ['c'], description: 'Open the create menu (new email, new doc, etc.)' },
-      { keys: [`${cmdOrCtrl}+k`], description: 'Open the command menu' },
+      { keys: ['c']             , codes: ['KeyC']                   , description: 'Open the create menu'   },
+      { keys: [`${cmdOrCtrl}+k`], codes: [CmdOrCtrl, 'KeyK']        , description: 'Open the command menu'  },
+      { keys: ['g']             , codes: ['KeyG']                   , description: 'Go to a view'           },
+      { keys: ['/']             , codes: ['Slash']                  , description: 'Go to search view'      },
+      { keys: [`${cmdOrCtrl}+f`], codes: [CmdOrCtrl, 'KeyF']        , description: 'Search in current view' },
+      { keys: [`${cmdOrCtrl}+j`], codes: [CmdOrCtrl, 'KeyJ']        , description: 'Focus AI chat'          },
+      { keys: [`${cmdOrCtrl}+;`], codes: [CmdOrCtrl, 'Semicolon']   , description: 'Open settings panel'    },
     ],
   },
   {
-    title: 'Unified List Navigation',
+    title: 'Splits',
     items: [
-      { keys: ['j', 'arrowdown'], description: 'Move down' },
-      { keys: ['k', 'arrowup'], description: 'Move up' },
-      { keys: ['e'], description: 'Mark done' },
-      { keys: ['x'], description: `Select items (then ${IS_MAC ? '⌘' : 'Ctrl'}+K to bring up actions)` },
-      { keys: ['shift+j', 'shift+arrowdown'], description: `Select down` },
-      { keys: ['shift+k', 'shift+arrowup'], description: `Select up` },
-      { keys: ['p'], description: 'Preview an item in the side panel' },
-      { keys: ['enter'], description: 'Open an item fullscreen' },
-      { keys: [`${cmdOrCtrl}+f`], description: 'Search (uses current filters)' },
+      { keys: ['\\']              , codes: ['Backslash']                  , description: 'Create a split'              },
+      { keys: ['cmd+escape']      , codes: ['MetaLeft', 'Escape']         , description: 'Go home / close split'       },
+      { keys: ['shift+escape']    , codes: ['ShiftLeft', 'Escape']        , description: 'Spotlight split'             },
+      { keys: ['shift+arrowleft'] , codes: ['ShiftLeft', 'ArrowLeft']     , description: 'Focus split to the left'     },
+      { keys: ['shift+arrowright'], codes: ['ShiftLeft', 'ArrowRight']    , description: 'Focus split to the right'    },
+      { keys: ['opt+[']           , codes: ['AltLeft', 'BracketLeft']     , description: 'Go back in current split'    },
+      { keys: ['opt+]']           , codes: ['AltLeft', 'BracketRight']    , description: 'Go forward in current split' },
     ],
   },
   {
-    title: 'Filtering the List',
+    title: 'Unified List',
     items: [
-      { keys: ['d'], description: 'Filter to docs' },
-      { keys: ['l'], description: 'Filter to email' },
-    ],
-  },
-  {
-    title: 'Splits & Navigation',
-    items: [
-      { keys: ['\\'], description: 'Create a split' },
-      { keys: ['escape'], description: 'Return to the list, or close split if already on list' },
-      { keys: ['cmd+escape'], description: 'Close the split' },
-      { keys: ['arrowleft'], description: 'Focus split to the left' },
-      { keys: ['arrowright'], description: 'Focus split to the right' },
-    ],
-  },
-  {
-    title: 'Miscellaneous',
-    items: [
-      { keys: [`${cmdOrCtrl}+j`], description: 'Open popover AI chat' },
-      { keys: [`${cmdOrCtrl}+/`], description: 'Open sidebar AI chat' },
-      { keys: [`${cmdOrCtrl}+;`], description: 'Open settings panel' },
-      { keys: [`opt+[`], description: 'Go back in current split' },
-      { keys: [`opt+]`], description: 'Go forward in current split' },
+      { keys: ['arrowdown']      , codes: ['ArrowDown']               , description: 'Move down'                  },
+      { keys: ['arrowup']        , codes: ['ArrowUp']                 , description: 'Move up'                    },
+      { keys: ['shift+arrowdown'], codes: ['ShiftLeft', 'ArrowDown']  , description: 'Select down'                },
+      { keys: ['shift+arrowup']  , codes: ['ShiftLeft', 'ArrowUp']    , description: 'Select up'                  },
+      { keys: ['e']              , codes: ['KeyE']                    , description: 'Mark done'                  },
+      { keys: ['x']              , codes: ['KeyX']                    , description: 'Select items'               },
+      { keys: ['f']              , codes: ['KeyF']                    , description: 'Open filter menu'           },
+      { keys: ['arrowleft']      , codes: ['ArrowLeft']               , description: 'Collapse item'              },
+      { keys: ['arrowright']     , codes: ['ArrowRight']              , description: 'Expand item'                },
+      { keys: ['space']          , codes: ['Space']                   , description: 'Preview item'               },
+      { keys: ['enter']          , codes: ['Enter']                   , description: 'Open item in current split' },
+      { keys: ['shift+enter']    , codes: ['ShiftLeft', 'Enter']      , description: 'Open item in a new split'   },
     ],
   },
 ];
 
+const [hoveredCodes, setHoveredCodes] = createSignal<string[]>([]);
+
 function Kbd(props: { shortcut: string; class?: string }) {
   return (
     <span
-      class={`inline-flex items-center font-mono text-xs px-1.5 py-0.5 rounded border border-accent/30 bg-accent/10 text-accent ${props.class ?? ''}`}
+      class={cn(
+        'inline-flex items-center text-xs px-1.5 py-0.5 rounded-sm uppercase transition-colors',
+        'border border-edge-muted bg-ink/4 text-ink-muted',
+        'group-hover:border-accent/30 group-hover:bg-accent/10 group-hover:text-accent',
+        props.class
+      )}
     >
       <Hotkey shortcut={props.shortcut} class="flex gap-[2px]" lowercase />
     </span>
   );
 }
 
-function ShortcutRow(props: { item: ShortcutItem }) {
+function ShortcutRow(props: { item: ShortcutItem; spacer?: string }) {
   return (
-    <div class="flex items-center gap-2 py-1.5 px-3 rounded-md hover:bg-panel-secondary/50 transition-colors">
+    <div
+      class="group flex items-center gap-2 py-1.5 rounded-md hover:bg-panel-secondary/50 transition-colors"
+      onMouseEnter={() => setHoveredCodes(props.item.codes)}
+      onMouseLeave={() => setHoveredCodes([])}
+    >
       <div class="shrink-0 flex items-center gap-1 uppercase">
-        <For each={props.item.keys}>
-          {(key) => <Kbd shortcut={key} />}
-        </For>
+        <Index each={props.item.keys}>
+          {(key, index) => (
+            <>
+              <Kbd shortcut={key()} />
+              {props.spacer && index < props.item.keys.length - 1 && (
+                <span class="text-ink-muted text-xs lowercase px-1">{props.spacer}</span>
+              )}
+            </>
+          )}
+        </Index>
       </div>
-      <span class="text-ink-muted text-sm">{props.item.description}</span>
+      <span class="text-sm text-ink-muted group-hover:text-accent transition-colors">
+        {props.item.description}
+      </span>
     </div>
   );
 }
 
 function ShortcutSectionComponent(props: { section: ShortcutSection }) {
   return (
-    <div class="mb-6">
-      <h3 class="text-accent font-medium text-lg mb-2 px-3 flex items-center gap-2">
-        {/*<span class="w-1.5 h-1.5 rounded-full bg-accent" />*/}
+    <div class="mb-3">
+      <h3 class="font-medium text-lg mb-2 flex items-center gap-2">
         {props.section.title}
       </h3>
       <div class="flex flex-col">
         <For each={props.section.items}>
-          {(item) => <ShortcutRow item={item} />}
+          {(item) => <ShortcutRow item={item} spacer="or" />}
         </For>
       </div>
     </div>
   );
 }
 
-export function Shortcuts() {
-  const [scrollRef, setScrollRef] = createSignal<HTMLDivElement>();
-
+function ShortcutsContent() {
   return (
-    <div class="absolute inset-0 bg-panel">
-      <div
-        ref={setScrollRef}
-        class="absolute inset-0 overflow-auto p-6 scrollbar-hidden"
-      >
-        <div class="max-w-2xl mx-auto">
-          <div class="mb-8">
-            <h2 class="text-xl font-semibold text-ink mb-2">Keyboard Shortcuts</h2>
-            <p class="text-ink-muted text-sm">
-              Shortcuts without a {IS_MAC ? 'cmd' : 'ctrl'}/option modifier key require text inputs to be unfocused. For example, pressing <kbd>j</kbd> in a document will insert a j, but will move down the list if the document text is unfocused.
-            </p>
-          </div>
+    <div class="flex flex-col h-full overflow-hidden">
+      <div class="relative flex items-center justify-between h-10 px-6 shrink-0 after:absolute after:inset-x-0 after:bottom-0 after:h-px after:bg-edge-muted after:content-['']">
+        <div class="text-sm font-semibold">Keyboard Shortcuts</div>
+      </div>
 
-          <For each={shortcutSections}>
-            {(section) => <ShortcutSectionComponent section={section} />}
-          </For>
+      <div class="flex-1 overflow-auto px-6 py-2 @container">
+        <Keyboard keys={hoveredCodes()} />
+
+        <div class="grid grid-cols-1 @[600px]:grid-cols-2 gap-x-6">
+          {/* Core - left column */}
+          <ShortcutSectionComponent section={shortcutSections[0]} />
+
+          {/* Splits - right column */}
+          <ShortcutSectionComponent section={shortcutSections[1]} />
+
+          {/* Unified List - spans both columns with its own 2-column layout */}
+          <div class="@[600px]:col-span-2">
+            <div class="mb-3">
+              <h3 class="font-medium text-lg mb-2 flex items-center gap-2">
+                {shortcutSections[2].title}
+              </h3>
+              <div class="grid grid-cols-1 @[600px]:grid-cols-2 gap-x-6">
+                <For each={shortcutSections[2].items}>
+                  {(item) => <ShortcutRow item={item} spacer="or" />}
+                </For>
+              </div>
+            </div>
+          </div>
         </div>
       </div>
-      <CustomScrollbar scrollContainer={scrollRef} />
+    </div>
+  );
+}
+
+export function Shortcuts() {
+  return (
+    <div class="h-full overflow-hidden flex justify-center p-2">
+      <div class="max-w-200 w-full h-full">
+        <Panel depth={2} class="h-full overflow-hidden">
+          <div class="text-ink h-full">
+            <ShortcutsContent />
+          </div>
+        </Panel>
+      </div>
     </div>
   );
 }

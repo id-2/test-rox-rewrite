@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use crate::api::context::EntityAccessService;
 use crate::{api::context::ApiContext, service::conn_gateway::update_live_comment_state};
 use axum::{
     Json,
@@ -8,8 +9,8 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use connection_gateway_client::ConnectionGatewayClient;
+use entity_access::inbound::axum_extractors::DocumentAccessExtractor;
 use macro_db_client::annotations::create_anchor::create_unthreaded_anchor;
-use macro_middleware::cloud_storage::ensure_access::document::DocumentAccessExtractor;
 use model::{
     annotations::{
         AnnotationIncrementalUpdate,
@@ -33,7 +34,7 @@ pub struct Params {
 /// If you need to create a threaded anchor, see the create comment handler
 #[utoipa::path(
         post,
-        path = "/annotations/anchors/document/:document_id",
+        path = "/annotations/anchors/document/{document_id}",
         params(
             ("document_id" = String, Path, description = "The document id")
         ),
@@ -47,7 +48,7 @@ pub struct Params {
     )]
 #[axum::debug_handler(state = ApiContext)]
 pub async fn create_anchor_handler(
-    _access: DocumentAccessExtractor<CommentAccessLevel>,
+    _access: DocumentAccessExtractor<CommentAccessLevel, EntityAccessService>,
     State(db): State<PgPool>,
     State(connection_gateway_client): State<Arc<ConnectionGatewayClient>>,
     user_context: Extension<UserContext>,
@@ -59,7 +60,7 @@ pub async fn create_anchor_handler(
         return Err((
             StatusCode::BAD_REQUEST,
             Json(ErrorResponse {
-                message: "cannot modify deleted document",
+                message: "cannot modify deleted document".into(),
             }),
         )
             .into_response());

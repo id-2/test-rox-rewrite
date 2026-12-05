@@ -45,10 +45,10 @@ jobs:
         hdd=40,
         spot=false,
         ssh=false,
-        'run-id=${{github.run_id}}',
+        'run-id=${{github.run_id}}-${{ inputs.service-name }}',
       ]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           ref: ${{ github.ref_name }}
       

@@ -41,10 +41,10 @@ export const attachPolicyToBucket = ({
   documentProcessingServiceRoleArn,
   pdfPreprocessLambdaRoleArn,
   documentStorageBucketReplicationRoleArn,
-  deleteDocumentWorkerRoleArn,
   searchProcessingServiceRoleArn,
   bulkUploadLambdaRoleArn,
   convertServiceRoleArn,
+  aiToolsServiceRoleArns,
 }: {
   cloudfrontDistributionArn: pulumi.Output<string>;
   bucket: pulumi.Output<GetStorageBucketResult>;
@@ -55,10 +55,10 @@ export const attachPolicyToBucket = ({
   documentProcessingServiceRoleArn: pulumi.Output<string>;
   pdfPreprocessLambdaRoleArn: pulumi.Output<string>;
   documentStorageBucketReplicationRoleArn: pulumi.Output<string>;
-  deleteDocumentWorkerRoleArn: pulumi.Output<string>;
   searchProcessingServiceRoleArn: pulumi.Output<string>;
   bulkUploadLambdaRoleArn: pulumi.Output<string>;
   convertServiceRoleArn: pulumi.Output<string>;
+  aiToolsServiceRoleArns: pulumi.Output<string>[];
 }) => {
   const groupName = config.require('adminGroupName');
 
@@ -83,16 +83,47 @@ export const attachPolicyToBucket = ({
         documentProcessingServiceRoleArn,
         pdfPreprocessLambdaRoleArn,
         documentStorageBucketReplicationRoleArn,
-        deleteDocumentWorkerRoleArn,
         documentTextExtractorArn,
         searchProcessingServiceRoleArn,
         bulkUploadLambdaRoleArn,
         convertServiceRoleArn,
+        ...aiToolsServiceRoleArns,
       ];
     });
 
   const additionalAdminActions =
     stack === 'dev' ? ['s3:GetObject', 's3:PutObject'] : [];
+
+  const adminBucketActions = [
+    ...additionalAdminActions,
+    's3:PutBucketCORS',
+    's3:ListBucket',
+    's3:PutBucketLogging',
+    's3:PutBucketPolicy',
+    's3:DeleteBucketPolicy',
+    's3:GetBucketVersioning',
+    's3:GetBucketTagging',
+    's3:GetEncryptionConfiguration',
+    's3:GetIntelligentTieringConfiguration',
+    's3:GetBucketLogging',
+    's3:GetBucketNotification',
+    's3:GetAccelerateConfiguration',
+    's3:GetBucketObjectLockConfiguration',
+    's3:GetBucketRequestPayment',
+    's3:GetBucketWebsite',
+    's3:GetBucketPublicAccessBlock',
+    's3:GetBucketPolicy',
+    's3:GetBucketOwnershipControls',
+    's3:GetBucketAcl',
+    's3:GetBucketCORS',
+    's3:GetAnalyticsConfiguration',
+    's3:GetReplicationConfiguration',
+    's3:GetLifecycleConfiguration',
+    's3:GetInventoryConfiguration',
+    's3:PutReplicationConfiguration',
+    's3:PutBucketNotification',
+    's3:PutLifecycleConfiguration',
+  ];
 
   const policy: aws.iam.PolicyDocument = {
     Version: '2012-10-17',
@@ -176,15 +207,6 @@ export const attachPolicyToBucket = ({
         Resource: [bucket.arn, pulumi.interpolate`${bucket.arn}/*`],
       },
       {
-        Sid: 'AllowAccessForDeleteDocumentWorker',
-        Effect: 'Allow',
-        Principal: {
-          AWS: deleteDocumentWorkerRoleArn,
-        },
-        Action: ['s3:ListBucket', 's3:GetObject', 's3:DeleteObject'],
-        Resource: [bucket.arn, pulumi.interpolate`${bucket.arn}/*`],
-      },
-      {
         Sid: 'AllowAccessForShaCleanupWorker',
         Effect: 'Allow',
         Principal: {
@@ -221,6 +243,20 @@ export const attachPolicyToBucket = ({
         Resource: [bucket.arn, pulumi.interpolate`${bucket.arn}/*`],
       },
       {
+        Sid: 'AllowAccessForAiToolsServices',
+        Effect: 'Allow',
+        Principal: {
+          AWS: aiToolsServiceRoleArns,
+        },
+        Action: [
+          's3:ListBucket',
+          's3:GetObject',
+          's3:PutObject',
+          's3:DeleteObject',
+        ],
+        Resource: [bucket.arn, pulumi.interpolate`${bucket.arn}/*`],
+      },
+      {
         Sid: 'AllowCloudFrontServicePrincipal',
         Effect: 'Allow',
         Principal: {
@@ -240,36 +276,7 @@ export const attachPolicyToBucket = ({
         Principal: {
           AWS: adminUserArns,
         },
-        Action: [
-          ...additionalAdminActions,
-          's3:PutBucketCORS',
-          's3:ListBucket',
-          's3:PutBucketLogging',
-          's3:GetBucketPolicy',
-          's3:PutBucketPolicy',
-          's3:DeleteBucketPolicy',
-          's3:GetBucketVersioning',
-          's3:GetBucketTagging',
-          's3:GetEncryptionConfiguration',
-          's3:GetIntelligentTieringConfiguration',
-          's3:GetBucketLogging',
-          's3:GetBucketNotification',
-          's3:GetAccelerateConfiguration',
-          's3:GetBucketObjectLockConfiguration',
-          's3:GetBucketRequestPayment',
-          's3:GetBucketWebsite',
-          's3:GetBucketPublicAccessBlock',
-          's3:GetBucketPolicy',
-          's3:GetBucketOwnershipControls',
-          's3:GetBucketAcl',
-          's3:GetBucketCORS',
-          's3:GetAnalyticsConfiguration',
-          's3:GetReplicationConfiguration',
-          's3:GetLifecycleConfiguration',
-          's3:GetInventoryConfiguration',
-          's3:PutReplicationConfiguration',
-          's3:PutBucketNotification',
-        ],
+        Action: adminBucketActions,
         Resource: [
           pulumi.interpolate`${bucket.arn}`,
           pulumi.interpolate`${bucket.arn}/*`,
@@ -281,36 +288,7 @@ export const attachPolicyToBucket = ({
         Principal: {
           AWS: adminUserArns,
         },
-        NotAction: [
-          ...additionalAdminActions,
-          's3:PutBucketCORS',
-          's3:ListBucket',
-          's3:PutBucketLogging',
-          's3:GetBucketPolicy',
-          's3:PutBucketPolicy',
-          's3:DeleteBucketPolicy',
-          's3:GetBucketVersioning',
-          's3:GetBucketTagging',
-          's3:GetEncryptionConfiguration',
-          's3:GetIntelligentTieringConfiguration',
-          's3:GetBucketLogging',
-          's3:GetBucketNotification',
-          's3:GetAccelerateConfiguration',
-          's3:GetBucketObjectLockConfiguration',
-          's3:GetBucketRequestPayment',
-          's3:GetBucketWebsite',
-          's3:GetBucketPublicAccessBlock',
-          's3:GetBucketPolicy',
-          's3:GetBucketOwnershipControls',
-          's3:GetBucketAcl',
-          's3:GetBucketCORS',
-          's3:GetAnalyticsConfiguration',
-          's3:GetReplicationConfiguration',
-          's3:GetLifecycleConfiguration',
-          's3:GetInventoryConfiguration',
-          's3:PutReplicationConfiguration',
-          's3:PutBucketNotification',
-        ],
+        NotAction: adminBucketActions,
         Resource: [
           pulumi.interpolate`${bucket.arn}`,
           pulumi.interpolate`${bucket.arn}/*`,

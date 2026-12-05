@@ -1,11 +1,13 @@
 import { describe, expect, it, vi } from 'vitest';
+import type { Item } from '@service-storage/generated/schemas/item';
+import { transformHistoryResponse } from '../transforms';
 
 vi.mock('@core/constant/allBlocks', () => ({
-  itemToSafeName: (item: { name?: string }) => item.name ?? 'Untitled',
+  itemToSafeName: (item: { name?: string }) => item.name || 'Untitled',
 }));
-
-import type { Item } from '@service-storage/generated/schemas/item';
-import { transformHistoryResponse, updateItemViewedAt } from '../transforms';
+vi.mock('@service-storage/util/filename', () => ({
+  formatDocumentName: (name: string) => name,
+}));
 
 function createItem(overrides: Partial<Item> = {}): Item {
   return {
@@ -13,34 +15,37 @@ function createItem(overrides: Partial<Item> = {}): Item {
     name: 'Test Item',
     type: 'document',
     userId: 'user-1',
-    createdAt: Date.now() / 1000,
-    updatedAt: Date.now() / 1000,
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
     ...overrides,
   } as Item;
 }
 
 describe('history transforms', () => {
-  it('transforms response and filters instructions.md', () => {
+  it('transforms response', () => {
     const data = {
       data: [
         createItem({ id: 'doc-1', name: 'My Doc' }),
-        createItem({ id: 'instructions-md', name: 'Instructions' }),
         createItem({ id: 'doc-2', name: 'Other Doc' }),
       ],
     };
 
-    const result = transformHistoryResponse(data, 'instructions-md');
+    const result = transformHistoryResponse(data);
 
     expect(result.map((i) => i.id)).toEqual(['doc-1', 'doc-2']);
     expect(result[0].name).toBe('My Doc');
   });
 
-  it('updateItemViewedAt sets timestamp for optimistic updates', () => {
-    const items = [createItem({ id: 'doc-1' }), createItem({ id: 'doc-2' })];
+  it('keeps raw name for md documents', () => {
+    const data = {
+      data: [createItem({ id: 'doc-1', name: '', fileType: 'md' })],
+    };
 
-    const result = updateItemViewedAt(items, 'doc-1', 1704067200000);
+    console.log('data', data);
 
-    expect(result[0]).toHaveProperty('viewedAt', 1704067200000);
-    expect(items[0]).not.toHaveProperty('viewedAt'); // doesn't mutate
+    const result = transformHistoryResponse(data);
+
+    expect(result[0].name).toBe('Untitled');
+    expect(result[0].rawName).toBe('');
   });
 });

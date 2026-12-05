@@ -1,6 +1,6 @@
 import { useGlobalBlockOrchestrator } from '@app/component/GlobalAppState';
 import { useSplitLayout } from '@app/component/split-layout/layout';
-import { useMaybeBlockId } from '@core/block';
+import { useMaybeBlockId, type BlockName, type BlockAlias } from '@core/block';
 import { fileTypeToBlockName } from '@core/constant/allBlocks';
 import { useSplitNavigationHandler } from '@core/util/useSplitNavigationHandler';
 import { createCallback } from '@solid-primitives/rootless';
@@ -11,12 +11,16 @@ export const blockNamesWithLocations = [
   'canvas',
   'channel',
   'md',
+  'task',
   'email',
   'chat',
+  'task',
 ] as const;
 export type BlockNameWithLocations = (typeof blockNamesWithLocations)[number];
 
-function isBlockNameWithLocation(name: string): name is BlockNameWithLocations {
+export function isBlockNameWithLocation(
+  name: BlockName | BlockAlias
+): name is BlockNameWithLocations {
   return blockNamesWithLocations.includes(name as BlockNameWithLocations);
 }
 
@@ -37,7 +41,7 @@ export function openDocument(
   inNewSplit?: boolean
 ) {
   const currentBlockId = useMaybeBlockId();
-  const { replaceOrInsertSplit, insertSplit } = useSplitLayout();
+  const { openWithSplit } = useSplitLayout();
 
   const targetBlock = fileTypeToBlockName(blockOrFileType);
   if (!targetBlock) return;
@@ -53,19 +57,7 @@ export function openDocument(
     return;
   }
 
-  if (inNewSplit) {
-    const handle = insertSplit({
-      type: targetBlock,
-      id,
-    });
-    handle?.activate();
-  } else {
-    const handle = replaceOrInsertSplit({
-      type: targetBlock,
-      id,
-    });
-    handle?.activate();
-  }
+  openWithSplit({ type: targetBlock, id }, { preferNewSplit: inNewSplit });
 
   if (isBlockNameWithLocation(targetBlock)) {
     openLocation(targetBlock, id, params);
@@ -80,7 +72,7 @@ export function BlockLink(
   }>
 ) {
   const open = createCallback((e: MouseEvent) => {
-    let newSplit = e.altKey;
+    let newSplit = e.shiftKey;
     openDocument(props.blockOrFileName, props.id, props.params, newSplit);
   });
   const navHandlers = useSplitNavigationHandler<HTMLSpanElement>(open);

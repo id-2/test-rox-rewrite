@@ -1,11 +1,11 @@
 import { createNumericParser } from '@block-canvas/util/parse';
-import { withAnalytics } from '@coparse/analytics';
 import {
   useBlockId,
   useBlockNestedContext,
   useIsNestedBlock,
 } from '@core/block';
 import { DocumentBlockContainer } from '@core/component/DocumentBlockContainer';
+import { useBlockEntityCommands } from '@app/component/next-soup/actions';
 import { blockFileSignal, blockHandleSignal } from '@core/signal/load';
 import { isErr } from '@core/util/maybeResult';
 import type { IDocumentStorageServiceFile } from '@filesystem/file';
@@ -22,19 +22,22 @@ import {
   createResource,
   createSignal,
   on,
+  onCleanup,
   Show,
 } from 'solid-js';
 import { blockDataSignal } from '../signal/canvasBlockData';
-import { useLoadCanvasData } from '../store/canvasData';
+import {
+  pendingUpdates,
+  useLoadCanvasData,
+  useSaveCanvasDataImmediate,
+} from '../store/canvasData';
 import { isAnimating, renderStateStore } from '../store/RenderState';
 import { CanvasController } from './CanvasController';
 import { CanvasRenderer } from './CanvasRenderer';
 import { Loading } from './Loading';
-import { LoadingMindMap } from './LoadingMindMap';
+import { ModalsProvider } from './ModalsProvider';
 import { ToolBar } from './ToolBar';
 import { TopBar } from './TopBar';
-
-const { track, TrackingEvents } = withAnalytics();
 
 const LoadingView = () => (
   <div class="w-full h-full flex items-center justify-center">
@@ -70,13 +73,36 @@ export type BlockCanvasProps = {
 };
 
 export default function BlockCanvas(props: BlockCanvasProps) {
+  useBlockEntityCommands();
   const documentId = useBlockId();
   const isNestedBlock = useIsNestedBlock();
   const nestedContext = useBlockNestedContext<'canvas'>();
   const loadCanvasData = useLoadCanvasData();
+  const saveCanvasDataImmediate = useSaveCanvasDataImmediate();
+  const [pending] = pendingUpdates;
   const [, setRenderState] = renderStateStore;
   const [dataState, setDataState] = createSignal<BlockDataState>('loading');
   const [visible, setVisible] = createSignal(false);
+
+  // Flush pending saves on cleanup to prevent data loss when navigating away
+  onCleanup(() => {
+    if (pending()) {
+      saveCanvasDataImmediate();
+    }
+  });
+
+  // Also flush on page unload (refresh, close tab)
+  createEffect(() => {
+    const handleBeforeUnload = () => {
+      if (pending()) {
+        saveCanvasDataImmediate();
+      }
+    };
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    onCleanup(() => {
+      window.removeEventListener('beforeunload', handleBeforeUnload);
+    });
+  });
 
   createEffect(() => {
     const context = nestedContext?.parentContext;
@@ -149,7 +175,6 @@ export default function BlockCanvas(props: BlockCanvasProps) {
       return;
     }
     parseCanvasFile(file);
-    track(TrackingEvents.BLOCKCANVAS.OPEN);
   });
 
   const [urlSearchParams] = useSearchParams();
@@ -270,18 +295,19 @@ export default function BlockCanvas(props: BlockCanvasProps) {
           }
         }}
       >
-        <Show when={!isNestedBlock}>
-          <TopBar />
-        </Show>
-        <Show when={dataState() === 'initialized'} fallback={<LoadingView />}>
-          <CanvasController>
-            <Show when={visible()}>
-              <CanvasRenderer />
-              <ToolBar />
-            </Show>
-          </CanvasController>
-        </Show>
-        <LoadingMindMap />
+        <ModalsProvider>
+          <Show when={!isNestedBlock}>
+            <TopBar />
+          </Show>
+          <Show when={dataState() === 'initialized'} fallback={<LoadingView />}>
+            <CanvasController>
+              <Show when={visible()}>
+                <CanvasRenderer />
+                <ToolBar />
+              </Show>
+            </CanvasController>
+          </Show>
+        </ModalsProvider>
       </div>
     </DocumentBlockContainer>
   );

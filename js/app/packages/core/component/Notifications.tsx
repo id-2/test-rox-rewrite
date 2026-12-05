@@ -1,12 +1,12 @@
 import { globalSplitManager } from '@app/signal/splitLayout';
 import { NotificationRenderer } from '@core/component/NotificationRenderer';
+import { cn } from '@ui/utils/classname';
 import type { Entity } from '@core/types';
-import { formatDate } from '@core/util/date';
+import { compareDateDesc, formatDate } from '@core/util/date';
 import { useSplitNavigationHandler } from '@core/util/useSplitNavigationHandler';
 import {
   NOTIFICATION_LABEL_BY_TYPE,
   type NotificationSource,
-  tryToTypedNotification,
   type UnifiedNotification,
 } from '@notifications';
 import { openNotification } from '@notifications/notification-navigation';
@@ -24,16 +24,15 @@ export function Notifications(props: NotificationsProps) {
         `${props.entity.type}@${props.entity.id}`
       ] ?? [];
     return entityNotifications.sort((a, b) => {
-      return b.createdAt - a.createdAt;
+      return compareDateDesc(a.created_at, b.created_at);
     });
   });
 
   const handleNotificationClick = async (notification: UnifiedNotification) => {
     const splitManager = globalSplitManager();
-    const typed = tryToTypedNotification(notification);
-    if (!typed || !splitManager) return;
+    if (!splitManager) return;
 
-    openNotification(typed, splitManager);
+    openNotification(notification, splitManager);
     await props.notificationSource.markAsRead(notification);
   };
 
@@ -49,33 +48,37 @@ export function Notifications(props: NotificationsProps) {
       >
         <For each={notifications()}>
           {(notification) => {
-            const isUnread = !notification.viewedAt;
+            const isUnread = !notification.viewed_at;
             const navHandlers = useSplitNavigationHandler(() =>
               handleNotificationClick(notification)
             );
 
             return (
               <button
-                class={`w-full p-2 pb-3 border-b border-edge-muted hover:bg-hover text-left ${
+                class={cn(
+                  'w-full p-2 pb-3 border-b border-edge-muted hover:bg-hover text-left',
                   isUnread ? 'bg-menu-hover' : 'bg-menu'
-                }`}
+                )}
                 {...navHandlers}
               >
                 <div class="flex justify-start items-center gap-2 mb-4 font-mono text-ink-muted text-xs uppercase">
                   <div
-                    class={`size-2 ${
+                    class={cn(
+                      'size-2',
                       isUnread ? 'bg-accent' : 'bg-ink-extra-muted'
-                    }`}
+                    )}
                   />
                   <div>
                     {
                       NOTIFICATION_LABEL_BY_TYPE[
-                        notification.notificationEventType
+                        notification.notification_metadata.tag
                       ]
                     }
                   </div>
                   <div class="grow" />
-                  <div>{formatDate(notification.createdAt)}</div>
+                  <div>
+                    {formatDate(notification.created_at ?? new Date(0))}
+                  </div>
                 </div>
 
                 <div class="flex flex-col gap-2 ml-4">
@@ -86,7 +89,7 @@ export function Notifications(props: NotificationsProps) {
                 </div>
 
                 <Show when={!notification.done}>
-                  <div class="mt-2 pt-2 border-t border-edge-muted/25 ml-4">
+                  <div class="mt-2 pt-2 border-t border-edge-muted ml-4">
                     <button
                       class="text-accent text-xs hover:text-accent-hover"
                       onClick={(e) => {

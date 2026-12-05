@@ -24,6 +24,7 @@ pub enum ChannelType {
     Organization,
     Private,
     DirectMessage,
+    Team,
 }
 
 #[tracing::instrument(skip(db))]
@@ -60,6 +61,7 @@ pub async fn get_user_channels_with_participants(
             uc.id as "id!",
             uc.name as "name",
             uc.channel_type as "channel_type!: ChannelType",
+            uc.team_id,
             uc.org_id,
             uc.created_at as "created_at!",
             uc.updated_at as "updated_at!",
@@ -77,6 +79,7 @@ pub async fn get_user_channels_with_participants(
             name: row.name,
             channel_type: ChannelType::mirror(row.channel_type),
             org_id: row.org_id.map(|id| OrganizationId(id as u32)),
+            team_id: row.team_id,
             created_at: row.created_at,
             updated_at: row.updated_at,
             owner_id: MacroUserIdStr::parse_from_str(&row.owner_id)
@@ -315,8 +318,76 @@ pub async fn get_activities(
     .await?)
 }
 
+#[tracing::instrument(skip(db), err)]
+pub async fn get_channel_name(
+    db: &PgPool,
+    channel_id: ChannelId,
+) -> Result<Option<String>, sqlx::Error> {
+    sqlx::query_scalar!(
+        "SELECT name FROM comms_channels WHERE id = $1",
+        channel_id.0
+    )
+    .fetch_optional(db)
+    .await
+    .map(|row| row.flatten())
+}
+
+#[tracing::instrument(skip(db), err)]
+pub async fn get_recent_messages(
+    db: &PgPool,
+    channel_id: ChannelId,
+    limit: u32,
+) -> Result<Vec<ChannelMessage>, sqlx::Error> {
+    sqlx::query!(
+        r#"
+        SELECT
+            m.id AS "message_id!",
+            m.thread_id,
+            m.sender_id AS "sender_id!",
+            m.content AS "content!",
+            m.created_at AS "created_at!",
+            m.updated_at AS "updated_at!",
+            m.deleted_at::timestamptz AS "deleted_at?",
+            COALESCE(
+                ARRAY(
+                    SELECT entity_type || ':' || entity_id
+                    FROM comms_entity_mentions em
+                    WHERE em.source_entity_type = 'message'
+                      AND em.source_entity_id = m.id::text
+                ),
+                '{}'::text[]
+            ) AS "mentions!"
+        FROM comms_messages m
+        WHERE m.channel_id = $1
+          AND m.deleted_at IS NULL
+        ORDER BY m.created_at DESC
+        LIMIT $2
+        "#,
+        channel_id.0,
+        i64::from(limit)
+    )
+    .map(|row| ChannelMessage {
+        message_id: row.message_id,
+        thread_id: row.thread_id,
+        sender_id: row.sender_id,
+        content: row.content,
+        created_at: row.created_at,
+        updated_at: row.updated_at,
+        deleted_at: row.deleted_at,
+        mentions: row.mentions,
+    })
+    .fetch_all(db)
+    .await
+}
+
 pub struct PgCommsRepo {
-    pub pool: PgPool,
+    pool: readonly_pool::ReadOnlyPool,
+}
+
+impl PgCommsRepo {
+    pub fn new(pool: readonly_pool::ReadOnlyPool) -> Self {
+        Self { pool }
+    }
 }
 
 impl CommsRepo for PgCommsRepo {
@@ -324,7 +395,7 @@ impl CommsRepo for PgCommsRepo {
         &self,
         req: GetChannelsParams,
     ) -> Result<Vec<ChannelWithParticipants>, rootcause::Report> {
-        Ok(get_user_channels_dynamic(&self.pool, &req).await?)
+        Ok(get_user_channels_dynamic(&self.pool.0, &req).await?)
     }
 
     async fn get_latest_channel_messages_batch(
@@ -334,13 +405,28 @@ impl CommsRepo for PgCommsRepo {
         std::collections::HashMap<ChannelId, models_comms::channel::LatestMessage>,
         rootcause::Report,
     > {
-        get_latest_channel_messages_batch(&self.pool, channels).await
+        get_latest_channel_messages_batch(&self.pool.0, channels).await
     }
 
     async fn get_activities(
         &self,
         user_id: MacroUserIdStr<'_>,
     ) -> Result<Vec<models_comms::channel::Activity>, rootcause::Report> {
-        get_activities(&self.pool, user_id).await
+        get_activities(&self.pool.0, user_id).await
+    }
+
+    async fn get_channel_name(
+        &self,
+        channel_id: ChannelId,
+    ) -> Result<Option<String>, rootcause::Report> {
+        Ok(get_channel_name(&self.pool.0, channel_id).await?)
+    }
+
+    async fn get_recent_messages(
+        &self,
+        channel_id: ChannelId,
+        limit: u32,
+    ) -> Result<Vec<ChannelMessage>, rootcause::Report> {
+        Ok(get_recent_messages(&self.pool.0, channel_id, limit).await?)
     }
 }

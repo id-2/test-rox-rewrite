@@ -208,6 +208,10 @@ export class ContactsService extends pulumi.ComponentResource {
                   name: 'BASE_URL',
                   value: this.domain,
                 },
+                {
+                  name: 'RUST_BACKTRACE',
+                  value: '1',
+                },
               ],
               logConfiguration: {
                 logDriver: 'awsfirelens',
@@ -215,7 +219,7 @@ export class ContactsService extends pulumi.ComponentResource {
                   Name: 'datadog',
                   Host: 'http-intake.logs.us5.datadoghq.com',
                   apikey: DATADOG_API_KEY,
-                  dd_service: `contacts-service-${stack}`,
+                  dd_service: 'contacts-service',
                   dd_source: 'fargate',
                   dd_tags: `project:cloudstorage, env:${stack}`,
                   provider: 'ecs',

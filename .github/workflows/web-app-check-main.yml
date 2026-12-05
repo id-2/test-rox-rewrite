@@ -14,37 +14,44 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       should_run: ${{ steps.filter.outputs.should_run }}
+      api_changed: ${{ steps.filter.outputs.api_changed }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - uses: dorny/paths-filter@v3
         id: filter
         with:
           filters: |
             should_run:
+              - 'js/package.json'
+              - 'js/bun.lock'
               - 'js/app/package.json'
-              - 'js/app/bun.lock'
               - 'js/app/packages/**'
               - 'js/app/src/**'
+              - 'js/app/biome.jsonc'
+              - 'js/lexical-core/**'
+              - 'js/lexical-service/**'
               - '.github/actions/setup-reqs-web/**'
               - '.github/workflows/web-app-check-main.yml'
+            api_changed:
+              - 'rust/cloud-storage/**/*.rs'
 
   typescript:
     needs: path-check
-    if: needs.path-check.outputs.should_run == 'true'
+    # Run the type check if rust code or frontend code has changed.
+    if: needs.path-check.outputs.should_run == 'true' || needs.path-check.outputs.api_changed == 'true'
     name: Typecheck
     runs-on: linux-latest-beefy
     steps:
       - name: Checkout Repo
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
       - name: Setup Prereqs
         uses: ./.github/actions/setup-reqs-web
-        with:
-          npm-rc-token: ${{ secrets.NPMRC_GH_TOKEN }}
       - name: Setup Biome
         uses: biomejs/setup-biome@v2
         with:
-          version: 2.2.6
+          version: 2.4.12
       - name: Generate API Types
+        if: needs.path-check.outputs.api_changed == 'true'
         working-directory: js/app
         run: bun run gen-api -- --check
       - name: Check Types
@@ -59,13 +66,13 @@ jobs:
     runs-on: linux-latest-middy
     steps:
       - name: Checkout Repo
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
         with:
           fetch-depth: 0
       - name: Setup Biome
         uses: biomejs/setup-biome@v2
         with:
-          version: 2.2.6
+          version: 2.4.12
       - name: Run Biome
         working-directory: js/app
         run: biome ci --changed --no-errors-on-unmatched --error-on-warnings
@@ -77,13 +84,11 @@ jobs:
     runs-on: linux-latest-middy
     steps:
       - name: Checkout Repo
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
         with:
           fetch-depth: 0
       - name: Setup Prereqs
         uses: ./.github/actions/setup-reqs-web
-        with:
-          npm-rc-token: ${{ secrets.NPMRC_GH_TOKEN }}
       - name: Check Tailwind Classes
         working-directory: js/app
         run: just check-tailwind
@@ -95,11 +100,10 @@ jobs:
     runs-on: linux-latest-middy
     steps:
       - name: Checkout Repo
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
       - name: Setup
         uses: ./.github/actions/setup-reqs-web
         with:
-          npm-rc-token: ${{ secrets.NPMRC_GH_TOKEN }}
           playwright: 'true'
       - name: Test
         working-directory: js/app
@@ -112,14 +116,14 @@ jobs:
     runs-on: linux-latest-middy
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
       - name: Setup Biome
         uses: biomejs/setup-biome@v2
         with:
-          version: 2.2.6
+          version: 2.4.12
       - name: Cycles Import Check
         working-directory: js/app
-        run: biome lint --changed --no-errors-on-unmatched --only=nursery/noImportCycles
+        run: biome lint --changed --no-errors-on-unmatched --only=suspicious/noImportCycles
 
   build:
     needs: path-check
@@ -128,11 +132,9 @@ jobs:
     runs-on: linux-latest-middy
     steps:
       - name: Checkout Repo
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
       - name: Setup
         uses: ./.github/actions/setup-reqs-web
-        with:
-          npm-rc-token: ${{ secrets.NPMRC_GH_TOKEN }}
       - name: Build
         working-directory: js/app
         run: bun run build

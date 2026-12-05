@@ -1,5 +1,4 @@
 import { clamp } from '@block-canvas/util/math';
-import { withAnalytics } from '@coparse/analytics';
 import { LoadErrors } from '@core/block';
 import { CircleSpinner } from '@core/component/CircleSpinner';
 import { staticFileIdEndpoint } from '@core/constant/servers';
@@ -126,8 +125,6 @@ export function DSSMedia(props: { node: MediaNode; mode: RenderMode }) {
       transform: `scaleX(${props.node.flipX ? '-1' : '1'}) scaleY(${props.node.flipY ? '-1' : '1'})`,
     };
   });
-
-  const { track, TrackingEvents } = withAnalytics();
 
   const [url, setUrl] = createSignal('');
   const [error, setError] = createSignal<
@@ -333,7 +330,7 @@ export function DSSMedia(props: { node: MediaNode; mode: RenderMode }) {
               <div class="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-10 flex pointer-events-auto cursor-auto">
                 <div
                   onPointerDown={handleVideoRewind}
-                  class="text-panel bg-edge/50 rounded-full flex items-center justify-center"
+                  class="text-panel bg-edge rounded-full flex items-center justify-center"
                   style={{
                     'margin-right': 10 / currentScale() + 'px',
                     ...size(),
@@ -343,7 +340,7 @@ export function DSSMedia(props: { node: MediaNode; mode: RenderMode }) {
                 </div>
                 <div
                   onPointerDown={handleVideoClick}
-                  class="text-panel bg-edge/50 rounded-full flex items-center justify-center"
+                  class="text-panel bg-edge rounded-full flex items-center justify-center"
                   style={size()}
                 >
                   {controlIcon}
@@ -361,9 +358,6 @@ export function DSSMedia(props: { node: MediaNode; mode: RenderMode }) {
               ...imageFlip(),
             }}
             src={url()}
-            onError={(e) => {
-              track(TrackingEvents.BLOCKVIDEO.PLAYBACK.ERROR, { error: e });
-            }}
             controls={false}
             onplay={() => {
               setShowVideoControls(() => true);

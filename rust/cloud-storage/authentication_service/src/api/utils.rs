@@ -42,7 +42,10 @@ pub fn generate_session_code() -> String {
 /// Returns the default redirect url based on the environment
 pub fn default_redirect_url() -> Url {
     match Environment::new_or_prod() {
-        Environment::Local => "http://localhost:3000".parse().unwrap(), // We don't really care about redirect in local
+        Environment::Local => {
+            let port = std::env::var("FRONTEND_PORT").unwrap_or_else(|_| "3000".to_string());
+            format!("http://localhost:{port}").parse().unwrap()
+        }
         Environment::Develop => "https://dev.macro.com/app".parse().unwrap(),
         Environment::Production => "https://macro.com/app".parse().unwrap(),
     }
@@ -67,7 +70,8 @@ pub fn create_access_token_cookie(token: &str) -> Cookie<'static> {
     let domain = domain();
     let access_token_cookie_name = match Environment::new_or_prod() {
         Environment::Production => MACRO_ACCESS_TOKEN_COOKIE.to_string(),
-        Environment::Local | Environment::Develop => format!("dev-{MACRO_ACCESS_TOKEN_COOKIE}"),
+        Environment::Develop => format!("dev-{MACRO_ACCESS_TOKEN_COOKIE}"),
+        Environment::Local => format!("local-{MACRO_ACCESS_TOKEN_COOKIE}"),
     };
 
     let mut cookie = Cookie::new(
@@ -92,7 +96,8 @@ pub fn create_refresh_token_cookie(token: &str) -> Cookie<'static> {
     let domain = domain();
     let refresh_token_cookie_name = match Environment::new_or_prod() {
         Environment::Production => MACRO_REFRESH_TOKEN_COOKIE.to_string(),
-        Environment::Local | Environment::Develop => format!("dev-{MACRO_REFRESH_TOKEN_COOKIE}"),
+        Environment::Develop => format!("dev-{MACRO_REFRESH_TOKEN_COOKIE}"),
+        Environment::Local => format!("local-{MACRO_REFRESH_TOKEN_COOKIE}"),
     };
     let mut cookie = Cookie::new(
         refresh_token_cookie_name,

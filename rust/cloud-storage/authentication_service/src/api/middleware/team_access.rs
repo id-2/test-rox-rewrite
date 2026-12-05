@@ -1,6 +1,6 @@
 use crate::api::team::TeamPathParam;
 use axum::{
-    Extension, Json, RequestPartsExt, async_trait,
+    Extension, Json, RequestPartsExt,
     extract::{FromRef, FromRequestParts, Path},
     http::{StatusCode, request::Parts},
     response::{IntoResponse, Response},
@@ -65,7 +65,7 @@ pub enum RoleAccessErr {
 impl IntoResponse for RoleAccessErr {
     fn into_response(self) -> Response {
         let err = Json(ErrorResponse {
-            message: &self.to_string(),
+            message: self.to_string().into(),
         });
         match self {
             RoleAccessErr::MissingTeamId => (StatusCode::BAD_REQUEST, err),
@@ -78,7 +78,6 @@ impl IntoResponse for RoleAccessErr {
     }
 }
 
-#[async_trait]
 impl<S, T> FromRequestParts<S> for TeamAccessRoleExtractor<T>
 where
     PgPool: FromRef<S>,

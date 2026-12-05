@@ -1,7 +1,7 @@
-use super::ChatAttachmentWithName;
 use super::NewAttachment;
 use ai::types::{ChatMessageContent, Model, Role};
 use chrono::{DateTime, Utc};
+use model_entity::Entity;
 use serde::{self, Deserialize, Serialize};
 use utoipa::ToSchema;
 
@@ -28,14 +28,15 @@ pub struct ChatMessageWithAttachments {
     /// Whether the chat is from the user or system
     pub role: Role,
     /// The ids of the attachments used to generate the message
-    pub attachments: Vec<ChatAttachmentWithName>,
-    /// The model used to generate the message
-    pub model: Option<String>,
+    // transform to Vec<Entity<'static>>
+    pub attachments: Vec<Entity<'static>>,
 }
 
 #[derive(Serialize, Deserialize, Eq, PartialEq, Debug, Clone, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct NewChatMessage {
+    /// Optional pre-generated ID. If None, the database generates one.
+    pub id: Option<String>,
     /// Content of the message
     pub content: ChatMessageContent,
     /// Whether the chat is from the user or system

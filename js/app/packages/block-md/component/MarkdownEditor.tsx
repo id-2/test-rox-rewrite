@@ -2,15 +2,17 @@ import { CommentsProvider } from '@block-md/comments/CommentsProvider';
 import { keyNavigationPlugin } from '@block-md/plugins/keyboardNavigation';
 import { markdownBlockErrorSignal } from '@block-md/signal/error';
 import { FindAndReplaceStore } from '@block-md/signal/findAndReplaceStore';
+import { useUrlParams } from '@core/component/ParamsProvider';
 import { revisionsSignal, rewriteSignal } from '@block-md/signal/rewriteSignal';
-import { useUserId } from '@service-gql/client';
+import { useUserId } from '@core/context/user';
 import {
   type BlockName,
   useBlockId,
   useMaybeBlockAliasedName,
 } from '@core/block';
 import { IS_MAC } from '@core/constant/isMac';
-import type { DragEventWithData } from '@core/component/FileList/DraggableItem';
+import { ENABLE_MARKDOWN_AI_GENERATE } from '@core/constant/featureFlags';
+import type { EntityDragEvent } from '@entity';
 import { DecoratorRenderer } from '@core/component/LexicalMarkdown/component/core/DecoratorRenderer';
 import { FocusClickTarget } from '@core/component/LexicalMarkdown/component/core/FocusClickTarget';
 import {
@@ -24,13 +26,14 @@ import { EmojiMenu } from '@core/component/LexicalMarkdown/component/menu/EmojiM
 import { FloatingEquationMenu } from '@core/component/LexicalMarkdown/component/menu/FloatingEquationMenu';
 import { FloatingLinkMenu } from '@core/component/LexicalMarkdown/component/menu/FloatingLinkMenu';
 import { GenerateMenu } from '@core/component/LexicalMarkdown/component/menu/GenerateMenu';
-import { MentionsMenu } from '@core/component/LexicalMarkdown/component/menu/MentionsMenu';
+import { MentionsMenu } from '@core/component/LexicalMarkdown/component/menu/MentionsMenu/MentionsMenu';
 import TableActionMenu, {
   anchorElemRefSignal,
   menuButtonRefSignal,
   tableCellNodeKeySignal,
 } from '@core/component/LexicalMarkdown/component/menu/TableActionMenu';
 import { DragInsertIndicator } from '@core/component/LexicalMarkdown/component/misc/DragInsertIndicator';
+import { DraggableBlockMenu } from '@core/component/LexicalMarkdown/component/misc/DraggableBlockMenu';
 import { TableCellResizer } from '@core/component/LexicalMarkdown/component/misc/TableCellResizer';
 import { Wordcount } from '@core/component/LexicalMarkdown/component/status/Wordcount';
 import {
@@ -43,12 +46,15 @@ import {
   LexicalWrapperContext,
 } from '@core/component/LexicalMarkdown/context/LexicalWrapperContext';
 import {
+  awaitPlugin,
   CLOSE_INLINE_SEARCH_COMMAND,
+  createDraggableBlockStore,
   createDragInsertStore,
   createWordcountStatsStore,
   DefaultShortcuts,
   diffPlugin,
   documentMetadataPlugin,
+  draggableBlockPlugin,
   dragInsertPlugin,
   filePastePlugin,
   generatePlugin,
@@ -107,9 +113,10 @@ import {
   createFilesReadyHandler,
   getDragDropPosition,
 } from '@core/component/LexicalMarkdown/utils/fileUploadUtils';
+import { iosCursorScrollPlugin } from '@core/component/LexicalMarkdown/plugins/ios-cursor-scroll';
 import { ScopedPortal } from '@core/component/ScopedPortal';
 import { toast } from '@core/component/Toast/Toast';
-import { fileTypeToBlockName } from '@core/constant/allBlocks';
+import { itemToBlockName } from '@core/constant/allBlocks';
 import {
   ENABLE_MARKDOWN_COMMENTS,
   ENABLE_MARKDOWN_DIFF,
@@ -139,11 +146,11 @@ import {
   InlineSearchNode,
   type PeerIdValidator,
   peerIdPlugin,
+  AwaitNode,
 } from '@lexical-core';
 import { onElementConnect } from '@solid-primitives/lifecycle';
 import { createCallback } from '@solid-primitives/rootless';
 import { debounce, throttle } from '@solid-primitives/scheduled';
-import { useSearchParams } from '@solidjs/router';
 import { createDroppable, useDragDropContext } from '@thisbeyond/solid-dnd';
 import { normalizeEnterPlugin } from 'core/component/LexicalMarkdown/plugins/normalize-enter/';
 import {
@@ -158,6 +165,7 @@ import {
   createEffect,
   createMemo,
   createSignal,
+  on,
   onCleanup,
   Show,
   untrack,
@@ -175,6 +183,11 @@ import type { MarkdownRewriteOutput } from '../signal/rewriteSignal';
 import { useBlockSave, useSaveMarkdownDocument } from '../signal/save';
 import { MarkdownCollabProvider } from './MarkdownCollabProvider';
 import { MarkdownPopup } from './MarkdownPopup';
+import { isMobile } from '@core/mobile/isMobile';
+import { isIOS } from '@solid-primitives/platform';
+import { isNativeMobilePlatform } from '@core/mobile/isNativeMobilePlatform';
+import { URL_PARAMS as CHANNEL_PARAMS } from '@block-channel/constants';
+import { URL_PARAMS } from '@block-md/constants';
 
 false && fileFolderDrop;
 
@@ -184,6 +197,8 @@ const DEBUG = LOCAL_ONLY;
 // and add a new line. This constant is the minimum height of that element (in pixels)
 // once the editor has at least one full page of content.
 const EDITOR_PADDING_BOTTOM = 200;
+// For tasks, the click target is a small fixed pad so the activity section stays visible.
+const TASK_EDITOR_PADDING_BOTTOM = 48;
 
 export function MarkdownEditor(props: { autoFocusOnMount?: boolean } = {}) {
   const blockData = blockDataSignal.get;
@@ -193,23 +208,15 @@ export function MarkdownEditor(props: { autoFocusOnMount?: boolean } = {}) {
 
   const mdDocumentName = useBlockDocumentName('');
 
+  const blockHandle = blockHandleSignal.get;
   const saveMarkdownDocument = useSaveMarkdownDocument();
   const setMdStore = mdStore.set;
   const md = mdStore.get;
   const canEdit = useCanEdit();
   const canComment = useCanComment();
   const [blockElement] = blockElementSignal;
-  const [locationParams, setPendingLocationParams] =
-    createSignal<Record<string, string>>();
   const [findAndReplaceStore, setFindAndReplaceStore] = FindAndReplaceStore;
   const docSource = blockSourceSignal.get;
-
-  const blockHandle = blockHandleSignal.get;
-  createMethodRegistration(blockHandle, {
-    goToLocationFromParams: (params: Record<string, any>) => {
-      setPendingLocationParams({ ...params });
-    },
-  });
 
   const IS_SYNC = () => {
     return docSource() && isSourceSyncService(docSource()!);
@@ -286,6 +293,10 @@ export function MarkdownEditor(props: { autoFocusOnMount?: boolean } = {}) {
   // store for the drag insert pluign.
   const [dragInsertStore, setDragInsertStore] = createDragInsertStore();
 
+  // store for the draggable block (drag-to-rearrange) plugin.
+  const [draggableBlockStore, setDraggableBlockStore] =
+    createDraggableBlockStore();
+
   // set up the solid-dnd stuff
   const droppable = createDroppable(editor._config.namespace, {
     type: 'markdown-editor',
@@ -300,7 +311,7 @@ export function MarkdownEditor(props: { autoFocusOnMount?: boolean } = {}) {
   ];
 
   // turn the solid dnd events into something we can use.
-  const wrapDndEvent = (event: DragEventWithData) => {
+  const wrapDndEvent = (event: EntityDragEvent) => {
     const currentPos = dragDropState?.active.sensor?.coordinates?.current;
     if (!currentPos) return;
     const mousePos = {
@@ -308,17 +319,21 @@ export function MarkdownEditor(props: { autoFocusOnMount?: boolean } = {}) {
       clientY: currentPos.y,
     };
     const item = event.draggable.data;
-    const blockName = fileTypeToBlockName(item.fileType ?? item.type);
+    const blockName = itemToBlockName(item);
     if (!blockName) return;
+    let id = event.draggable.data.id as string;
+    if (event.draggable.data.type === 'channel_message') {
+      id = event.draggable.data.channelId;
+    }
     return {
-      id: event.draggable.data.id as string,
+      id,
       blockName: blockName as BlockName,
       mousePos,
       item,
     };
   };
 
-  const dndDragEnd = async (event: DragEventWithData) => {
+  const dndDragEnd = async (event: EntityDragEvent) => {
     if (!dragInsertStore.visible) return;
     setDragInsertStore({ visible: false });
     if (!canEdit()) return;
@@ -342,11 +357,23 @@ export function MarkdownEditor(props: { autoFocusOnMount?: boolean } = {}) {
     const mentionId = await trackMention(blockId, 'document', res.id);
 
     editor.update(() => {
+      let blockParams: Record<string, string> | undefined;
+      if (res.blockName === 'channel') {
+        blockParams = {};
+        if (res.item.messageId) {
+          blockParams[CHANNEL_PARAMS.message] = res.item.messageId;
+        }
+        if (res.item.threadId) {
+          blockParams[CHANNEL_PARAMS.thread] = res.item.threadId;
+        }
+      }
       const mention = $createDocumentMentionNode({
         documentId: res.id,
         documentName: res.item.name,
         blockName: res.blockName,
+        blockParams,
         mentionUuid: mentionId,
+        createdAt: Date.now(),
       });
 
       if (position === 'before') {
@@ -358,7 +385,7 @@ export function MarkdownEditor(props: { autoFocusOnMount?: boolean } = {}) {
     });
   };
 
-  const dndDragMove = throttle((event: DragEventWithData) => {
+  const dndDragMove = throttle((event: EntityDragEvent) => {
     if (!droppable.isActiveDroppable) {
       return setDragInsertStore({ visible: false });
     }
@@ -371,12 +398,12 @@ export function MarkdownEditor(props: { autoFocusOnMount?: boolean } = {}) {
     }
   }, 60);
 
-  onDragEnd((event) => {
-    dndDragEnd(event as DragEventWithData);
+  onDragEnd((event: EntityDragEvent) => {
+    dndDragEnd(event);
   });
 
-  onDragMove((event) => {
-    dndDragMove(event as DragEventWithData);
+  onDragMove((event: EntityDragEvent) => {
+    dndDragMove(event);
   });
 
   // handler for the find and replace directive
@@ -390,35 +417,31 @@ export function MarkdownEditor(props: { autoFocusOnMount?: boolean } = {}) {
   };
 
   const [highlightNodeId, setHighlightNodeId] = createSignal<string>();
-  const [searchParams] = useSearchParams();
-  const derivedSearchParams = createMemo(() => {
-    return {
-      ...searchParams,
-      ...locationParams(),
-    };
-  });
+  const [activeCommentIdParam, setActiveCommentIdParam] = createSignal<
+    string | undefined
+  >(undefined, { equals: false });
 
   const [activeLocation, setActiveLocation] =
     createSignal<PersistentLocation>();
   const [locationReady, setLocationReady] = createSignal(false);
 
-  createEffect(() => {
-    let nodeId = derivedSearchParams().node_id;
-    if (Array.isArray(nodeId)) {
-      nodeId = nodeId.length > 0 ? nodeId[0] : undefined;
-    }
-    if (typeof nodeId === 'string' && nodeId) {
-      setHighlightNodeId(nodeId);
-    }
-
-    const location = derivedSearchParams().location;
-    if (location && typeof location === 'string') {
-      const locationObj = parsePersistentLocation(location);
-      if (locationObj) {
-        setActiveLocation(locationObj);
+  const { nodeId, location, commentId } = useUrlParams(URL_PARAMS);
+  createEffect(on(nodeId, (id) => setHighlightNodeId(id ?? undefined)));
+  createEffect(
+    on(commentId, (id) => {
+      setActiveCommentIdParam(id ?? undefined);
+    })
+  );
+  createEffect(
+    on(location, (loc) => {
+      if (loc) {
+        const locationObj = parsePersistentLocation(loc);
+        if (locationObj) {
+          setActiveLocation(locationObj);
+        }
       }
-    }
-  });
+    })
+  );
 
   plugins.use(
     locationPlugin({
@@ -449,7 +472,7 @@ export function MarkdownEditor(props: { autoFocusOnMount?: boolean } = {}) {
 
   createEffect(() => {
     const highlightNodeId_ = highlightNodeId();
-    if (highlightNodeId_ && editorReady()) {
+    if (highlightNodeId_ && locationReady()) {
       setHighlightNodeId(undefined);
       const found = editor.dispatchCommand(
         GO_TO_NODE_ID_COMMAND,
@@ -577,13 +600,23 @@ export function MarkdownEditor(props: { autoFocusOnMount?: boolean } = {}) {
         onVersionError: (error) => setEditorError(error),
       })
     )
-    .use(pinnedPropertiesPlugin());
+    .use(pinnedPropertiesPlugin())
+    .use(awaitPlugin());
+
+  if (isIOS || isNativeMobilePlatform()) {
+    plugins.use(
+      iosCursorScrollPlugin({ scrollContainer: () => md.scrollContainer })
+    );
+  }
 
   if (ENABLE_MARKDOWN_LIVE_COLLABORATION) {
     const getBlockLoroManager = blockLoroManagerSignal.get;
     const peerId = () => getBlockLoroManager()?.getPeerIdStr();
     plugins.use(
-      peerIdPlugin({ peerId, nodes: [InlineSearchNode, CommentNode] })
+      peerIdPlugin({
+        peerId,
+        nodes: [InlineSearchNode, CommentNode, AwaitNode],
+      })
     );
   }
 
@@ -597,17 +630,19 @@ export function MarkdownEditor(props: { autoFocusOnMount?: boolean } = {}) {
   }
 
   const [accessoryStore, setAccessoryStore] = createAccessoryStore();
-  plugins.use(
-    generatePlugin({
-      completionSignal: completionSignal,
-      isGeneratingSignal,
-      generatedAndWaitingSignal,
-      menuSignal: generateMenuSignal,
-      setContext: generateContextSignal[1],
-      accessories: accessoryStore,
-      setAccessories: setAccessoryStore,
-    })
-  );
+  if (ENABLE_MARKDOWN_AI_GENERATE) {
+    plugins.use(
+      generatePlugin({
+        completionSignal: completionSignal,
+        isGeneratingSignal,
+        generatedAndWaitingSignal,
+        menuSignal: generateMenuSignal,
+        setContext: generateContextSignal[1],
+        accessories: accessoryStore,
+        setAccessories: setAccessoryStore,
+      })
+    );
+  }
   plugins.use(
     codePlugin({
       accessories: accessoryStore,
@@ -615,7 +650,13 @@ export function MarkdownEditor(props: { autoFocusOnMount?: boolean } = {}) {
     })
   );
 
+  const isTask = blockName === 'task';
+
   const observeClickTargetHeight = () => {
+    if (isTask) {
+      setClickTargetHeight(TASK_EDITOR_PADDING_BOTTOM);
+      return;
+    }
     const blockEl = blockElement();
     const rootEl = editor.getRootElement();
     if (!blockEl || !rootEl) {
@@ -636,11 +677,17 @@ export function MarkdownEditor(props: { autoFocusOnMount?: boolean } = {}) {
     setMdStore('selection', lexicalWrapper.selection);
     editor.setRootElement(el);
 
-    // Register this plugin once we have the ref.
+    // Register plugins that require the container ref.
     plugins.use(
       dragInsertPlugin({
         setState: setDragInsertStore,
         dragListenerRef: editorContainerRef,
+      })
+    );
+    plugins.use(
+      draggableBlockPlugin({
+        setState: setDraggableBlockStore,
+        anchorElem: editorContainerRef,
       })
     );
 
@@ -865,7 +912,7 @@ export function MarkdownEditor(props: { autoFocusOnMount?: boolean } = {}) {
       {/* SCUFFED: are these the right transparency values? */}
       <Show when={editorError()}>
         {(error) => (
-          <div class="pointer-events-none text-alert-ink p-2 bg-alert-bg w-full border-alert/30 border-1 mb-2 flex items-center gap-2">
+          <div class="pointer-events-none text-alert-ink p-2 bg-alert-bg w-full border-alert/30 border mb-2 flex items-center gap-2">
             <WarningIcon class="size-6 shrink-0" />
             {getErrorDescription(error())}
           </div>
@@ -895,10 +942,11 @@ export function MarkdownEditor(props: { autoFocusOnMount?: boolean } = {}) {
             });
           }}
           contentEditable={isContentEditable()}
-          class="w-full max-w-full"
+          class="ph-no-capture w-full max-w-full"
           classList={{
             'select-auto': !canEdit(),
             'md-no-comments': !ENABLE_MARKDOWN_COMMENTS,
+            'min-h-52': isTask,
           }}
         />
 
@@ -923,7 +971,7 @@ export function MarkdownEditor(props: { autoFocusOnMount?: boolean } = {}) {
         <Show when={isBlankMarkdown()}>
           <div class="pointer-events-none text-ink-placeholder absolute top-0">
             {canEdit()
-              ? `Press '/' for commands, '@' to reference files, 'space' for AI writing...`
+              ? `Press '/' for commands, '@' to reference files${ENABLE_MARKDOWN_AI_GENERATE ? ", 'space' for AI writing..." : '...'}`
               : `This document is blank...`}
           </div>
         </Show>
@@ -952,6 +1000,12 @@ export function MarkdownEditor(props: { autoFocusOnMount?: boolean } = {}) {
           active={canEdit() ?? false}
         />
 
+        <DraggableBlockMenu
+          state={draggableBlockStore}
+          setState={setDraggableBlockStore}
+          active={canEdit() ?? false}
+        />
+
         <EmojiMenu
           editor={editor}
           menu={emojiMenuOperations}
@@ -962,7 +1016,7 @@ export function MarkdownEditor(props: { autoFocusOnMount?: boolean } = {}) {
           editor={editor}
           menu={mentionsMenuOperations}
           useBlockBoundary={true}
-          emails={() => []}
+          showOpenTabs
         />
 
         <ActionMenu editor={editor} menu={actionsMenuOperations} />
@@ -986,11 +1040,11 @@ export function MarkdownEditor(props: { autoFocusOnMount?: boolean } = {}) {
         </Show>
 
         <Show when={ENABLE_MARKDOWN_COMMENTS}>
-          <CommentsProvider />
+          <CommentsProvider activeComment={activeCommentIdParam} />
         </Show>
 
         <ScopedPortal scope="block">
-          <Show when={!isBlankMarkdown()}>
+          <Show when={!isBlankMarkdown() && !isMobile()}>
             <div class="absolute bottom-2 left-2 w-fit h-fit">
               <Wordcount stats={wordcountStats} />
             </div>
@@ -1023,14 +1077,16 @@ export function MarkdownEditor(props: { autoFocusOnMount?: boolean } = {}) {
           <TableActionMenu anchorElem={editorContainerRef} cellMerge={true} />
         </Show>
 
-        <GenerateMenu
-          generateCallback={_generateContentCallback}
-          menuOpen={generateMenuSignal}
-          completionSignal={completionSignal[0]}
-          editor={editor}
-        />
+        <Show when={ENABLE_MARKDOWN_AI_GENERATE}>
+          <GenerateMenu
+            generateCallback={_generateContentCallback}
+            menuOpen={generateMenuSignal}
+            completionSignal={completionSignal[0]}
+            editor={editor}
+          />
+        </Show>
 
-        <Show when={DEBUG}>
+        <Show when={DEBUG && !isMobile()}>
           <Show when={state()}>
             {(state) => (
               <LexicalStateDebugger state={state()}></LexicalStateDebugger>

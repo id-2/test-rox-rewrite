@@ -80,9 +80,25 @@ fn casing_matters_for_prefix() {
 }
 
 #[test]
+fn incomplete_input_does_not_panic() {
+    assert!(MacroUserId::parse_from_str("").is_err());
+    assert!(MacroUserId::parse_from_str("macro").is_err());
+    assert!(MacroUserId::parse_from_str("macro|").is_err());
+}
+
+#[test]
 fn casing_ignored_for_email() {
     let id = MacroUserId::parse_from_str("macro|###hello###+WEIRD@something-strange.world.tour")
         .unwrap();
 
     assert_eq!(id.email_part().local_part(), "###hello###+WEIRD");
+}
+
+#[test]
+fn debug_output_is_simple_string() {
+    let id = MacroUserId::parse_from_str("macro|hutch@macro.com").unwrap();
+    assert_eq!(format!("{:?}", id), "macro|hutch@macro.com");
+
+    let id_str = MacroUserIdStr::parse_from_str("macro|hutch@macro.com").unwrap();
+    assert_eq!(format!("{:?}", id_str), "macro|hutch@macro.com");
 }

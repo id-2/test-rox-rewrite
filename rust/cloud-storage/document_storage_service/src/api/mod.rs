@@ -1,12 +1,17 @@
 use crate::api::context::ApiContext;
 use anyhow::Context;
 use axum::Router;
+use axum::extract::FromRef;
 use axum::extract::Request;
 use axum::http::Method;
 use axum::middleware::Next;
+use comms_service::CommsHandlerState;
 use context::InternalFlag;
+use github::inbound::github_sync_router::GithubSyncRouterState;
 use macro_axum_utils::compose_layers;
 use model::version::{ServiceNameState, VersionedApiServiceName, validate_api_version};
+use properties_service::PropertiesHandlerState;
+use search_service::SearchHandlerState;
 use tower::ServiceBuilder;
 use tower_http::compression::CompressionLayer;
 use tower_http::trace::TraceLayer;
@@ -24,7 +29,6 @@ mod middleware;
 // Routes
 mod activity;
 mod annotations;
-mod channel;
 mod documents;
 mod health;
 mod history;
@@ -37,8 +41,8 @@ mod recents;
 mod user;
 mod user_document_view_location;
 
+mod entity;
 mod items;
-mod permissions;
 pub(crate) mod swagger;
 mod threads;
 
@@ -65,7 +69,7 @@ pub async fn setup_and_serve(state: ApiContext) -> anyhow::Result<()> {
                     validate_api_version,
                 ))
                 .layer(macro_cors::cors_layer())
-                .layer(CompressionLayer::new().gzip(true).br(true)),
+                .layer(CompressionLayer::new().gzip(true)),
         )
         // The health router is attached here so we don't attach the logging middleware to it
         .merge(SwaggerUi::new("/docs").url("/api-doc/openapi.json", swagger::ApiDoc::openapi()));
@@ -84,12 +88,44 @@ pub async fn setup_and_serve(state: ApiContext) -> anyhow::Result<()> {
 }
 
 fn api_router(state: ApiContext) -> Router {
+    let github_sync_service_router_state = GithubSyncRouterState {
+        service: state.github_sync_service.clone(),
+    };
+
+    // Webhook router is outside auth — LiveKit validates via its own JWT,
+    // cal.com validates via HMAC signature.
+    let webhook_router = Router::new()
+        .nest(
+            "/call",
+            call::inbound::axum_router::webhook_router(state.call_webhook_state.clone()),
+        )
+        .nest(
+            "/cal",
+            cal::inbound::cal_webhook_router::cal_webhook_router(state.cal_webhook_state.clone()),
+        );
+
+    // Internal call router — agent-authenticated via x-macro-internal-call header.
+    let internal_call_router = Router::new().nest(
+        "/call",
+        call::inbound::axum_router::internal_call_router(state.call_internal_state.clone()),
+    );
+
     let internal_router = Router::new()
         .nest(
+            "/github",
+            github::inbound::github_sync_router::github_sync_router(
+                github_sync_service_router_state,
+            ),
+        )
+        .nest(
             "/documents",
-            documents::router(state.clone()).layer(ServiceBuilder::new().layer(
-                axum::middleware::from_fn(macro_middleware::connection_drop_prevention_handler),
-            )),
+            documents::router(state.clone())
+                .merge(documents_hex::inbound::axum_router::documents_router(
+                    state.documents_state.clone(),
+                ))
+                .layer(ServiceBuilder::new().layer(axum::middleware::from_fn(
+                    macro_middleware::connection_drop_prevention_handler,
+                ))),
         )
         .nest(
             "/history",
@@ -148,6 +184,37 @@ fn api_router(state: ApiContext) -> Router {
                 macro_middleware::connection_drop_prevention_handler,
             )),
         )
+        .nest(
+            "/properties",
+            properties_service::properties_router()
+                .with_state(PropertiesHandlerState::from_ref(&state)),
+        )
+        .nest(
+            "/search",
+            search_service::search_router().with_state(SearchHandlerState::from_ref(&state)),
+        )
+        .nest(
+            "/sync_service",
+            sync_service_hex::inbound::axum_router::sync_service_router(
+                sync_service_hex::inbound::axum_router::SyncServiceRouterState {
+                    service: state.sync_service_client.clone(),
+                },
+            ),
+        )
+        .nest(
+            "/comms",
+            comms_service::comms_router(&CommsHandlerState::from_ref(&state))
+                .with_state(CommsHandlerState::from_ref(&state)),
+        )
+        .nest("/entity", entity::router())
+        .nest(
+            "/channels",
+            channels::inbound::axum_router::channels_router(state.channels_state.clone()),
+        )
+        .nest(
+            "/call",
+            call::inbound::axum_router::call_router(state.call_state.clone()),
+        )
         .layer(
             ServiceBuilder::new()
                 .layer(axum::middleware::from_fn(
@@ -162,6 +229,19 @@ fn api_router(state: ApiContext) -> Router {
             "/internal",
             internal::router(state.clone())
                 .nest("/notifications", notification::router())
+                .nest(
+                    "/search",
+                    search_service::search_router()
+                        .with_state(SearchHandlerState::from_ref(&state)),
+                )
+                .nest(
+                    "/sync_service",
+                    sync_service_hex::inbound::axum_router::sync_service_router(
+                        sync_service_hex::inbound::axum_router::SyncServiceRouterState {
+                            service: state.sync_service_client.clone(),
+                        },
+                    ),
+                )
                 .layer(
                     ServiceBuilder::new()
                         .layer(axum::middleware::from_fn_with_state(
@@ -198,6 +278,8 @@ fn api_router(state: ApiContext) -> Router {
         )
         .with_state(state);
     Router::new()
-        .nest("/:version", internal_router.clone())
+        .nest("/{version}", internal_router.clone())
         .merge(internal_router)
+        .merge(webhook_router)
+        .merge(internal_call_router)
 }

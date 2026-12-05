@@ -1,22 +1,13 @@
+import { useMaybeBlockId } from '@core/block';
+import { floatWithElement } from '@core/component/LexicalMarkdown/directive/floatWithElement';
 import { ScopedPortal } from '@core/component/ScopedPortal';
 import { registerHotkey, useHotkeyDOMScope } from '@core/hotkey/hotkeys';
-import {
-  constrainModalToViewport,
-  MODAL_VIEWPORT_CLASSES,
-} from '@core/util/modalUtils';
 import type { EntityReference } from '@service-properties/generated/schemas/entityReference';
 import { mergeRefs } from '@solid-primitives/refs';
-import {
-  createEffect,
-  createMemo,
-  createSignal,
-  onCleanup,
-  onMount,
-  Show,
-} from 'solid-js';
-import { MODAL_DIMENSIONS } from '../../constants';
+import { createSignal, onMount, Show } from 'solid-js';
 import { usePropertiesContext } from '../../context/PropertiesContext';
 import { usePropertyEditor } from '../../hooks/usePropertyEditor';
+import { formatOptionValue } from '../../utils';
 import type { PropertyApiValues, PropertyEditorProps } from '../../types';
 import {
   entityReferencesToIdSet,
@@ -24,14 +15,13 @@ import {
 } from '../../utils/entityConversion';
 import { PropertyEntitySelector } from './shared/PropertyEntitySelector';
 import { PropertyOptionSelector } from './shared/PropertyOptionSelector';
+import { PropertyDateSelector } from './shared/PropertyDateSelector';
 import {
   useAddPropertyOptionMutation,
   usePropertyOptionsQuery,
 } from '@queries/properties/options';
-
-// Common CSS classes
-const MODAL_BASE =
-  'absolute bg-menu border border-edge-muted max-h-96 overflow-hidden flex flex-col w-full max-w-md';
+import type { DateProperty } from '../../types';
+import { cn, Layer } from '@ui';
 
 export function EditPropertyValueModal(props: PropertyEditorProps) {
   const propertyOptionsQuery = usePropertyOptionsQuery(
@@ -40,7 +30,7 @@ export function EditPropertyValueModal(props: PropertyEditorProps) {
 
   const addPropertyOptionMutation = useAddPropertyOptionMutation({});
 
-  const propertyOptions = createMemo(() => {
+  const propertyOptions = () => {
     if (
       propertyOptionsQuery.isLoading ||
       propertyOptionsQuery.isError ||
@@ -48,12 +38,13 @@ export function EditPropertyValueModal(props: PropertyEditorProps) {
     )
       return [];
     return propertyOptionsQuery.data;
-  });
+  };
 
   const isLoading = () =>
     propertyOptionsQuery.isLoading || addPropertyOptionMutation.isPending;
 
-  const { saveHandler } = usePropertiesContext();
+  const { saveHandler, entityType: currentEntityType } = usePropertiesContext();
+  const blockId = useMaybeBlockId();
 
   let modalRef!: HTMLDivElement;
 
@@ -68,6 +59,12 @@ export function EditPropertyValueModal(props: PropertyEditorProps) {
     props.property.valueType === 'ENTITY' && props.property.value != null
       ? props.property.value
       : []
+  );
+
+  const [selectedDate, setSelectedDate] = createSignal<Date | null>(
+    props.property.valueType === 'DATE' && props.property.value != null
+      ? new Date(props.property.value)
+      : null
   );
 
   const {
@@ -108,8 +105,15 @@ export function EditPropertyValueModal(props: PropertyEditorProps) {
         };
         break;
       }
+      case 'DATE': {
+        const date = selectedDate();
+        apiValues = {
+          valueType: 'DATE',
+          value: date,
+        };
+        break;
+      }
       default:
-        // Should not reach here as modal only handles select and entity types
         console.error(
           'PropertyEditor.saveChanges:',
           new Error(
@@ -149,9 +153,24 @@ export function EditPropertyValueModal(props: PropertyEditorProps) {
     );
   };
 
+  const hasDateChanges = () => {
+    if (props.property.valueType !== 'DATE') return false;
+
+    const currentDate = selectedDate();
+    const originalDate = props.property.value
+      ? new Date(props.property.value)
+      : null;
+
+    if (!currentDate && !originalDate) return false;
+
+    if (!currentDate || !originalDate) return true;
+
+    return currentDate.getTime() !== originalDate.getTime();
+  };
+
   const handleClose = async () => {
-    // All properties that reach this modal (select and entity types) should auto-save
-    const hasUnsavedChanges = hasChanges() || hasEntityChanges();
+    const hasUnsavedChanges =
+      hasChanges() || hasEntityChanges() || hasDateChanges();
     if (hasUnsavedChanges) {
       await saveChanges();
     } else {
@@ -179,103 +198,137 @@ export function EditPropertyValueModal(props: PropertyEditorProps) {
     });
   });
 
-  createEffect(() => {
-    const handleResize = () => {
-      if (modalRef && props.position) {
-        const constrainedPosition = constrainModalToViewport(
-          props.position,
-          MODAL_DIMENSIONS.DEFAULT_WIDTH,
-          MODAL_DIMENSIONS.DEFAULT_HEIGHT
-        );
-
-        modalRef.style.top = `${constrainedPosition.top}px`;
-        modalRef.style.left = `${constrainedPosition.left}px`;
-      }
-    };
-
-    window.addEventListener('resize', handleResize);
-    onCleanup(() => window.removeEventListener('resize', handleResize));
-  });
-
   return (
     <ScopedPortal scope="local">
-      <div class="fixed inset-0 z-modal" onClick={handleClose}>
-        <div
-          ref={mergeRefs((ref) => {
-            modalRef = ref;
-          })}
-          class={`${MODAL_BASE} ${MODAL_VIEWPORT_CLASSES}`}
-          tabIndex={-1}
-          style={createMemo(() => {
-            if (!props.position) {
-              return {
-                top: '50%',
-                left: '50%',
-                transform: 'translate(-50%, -50%)',
-              };
-            }
-
-            const constrainedPosition = constrainModalToViewport(
-              props.position,
-              MODAL_DIMENSIONS.DEFAULT_WIDTH,
-              MODAL_DIMENSIONS.DEFAULT_HEIGHT
-            );
-
-            return {
-              top: `${constrainedPosition.top}px`,
-              left: `${constrainedPosition.left}px`,
-            };
-          })()}
-          onClick={(e) => e.stopPropagation()}
-        >
-          <Show when={!isLoading()}>
-            <div class="bg-dialog text-ink">
-              <div>
-                <Show
-                  when={
-                    props.property.valueType === 'SELECT_STRING' ||
-                    props.property.valueType === 'SELECT_NUMBER'
-                  }
-                  fallback={
-                    <Show when={props.property.valueType === 'ENTITY'}>
-                      <PropertyEntitySelector
-                        property={props.property}
-                        selectedOptions={() => {
-                          const refs = selectedEntityRefs();
-                          return entityReferencesToIdSet(refs);
-                        }}
-                        setSelectedOptions={(newOptions, entityInfo) => {
-                          const currentRefs = selectedEntityRefs();
-                          const updatedRefs = updateEntityReferences(
-                            currentRefs,
-                            newOptions,
-                            entityInfo
-                          );
-                          setSelectedEntityRefs(updatedRefs);
-                        }}
-                        setHasChanges={() => {}} // Not needed with new hook
-                        onClose={handleClose}
-                      />
-                    </Show>
-                  }
-                >
-                  <PropertyOptionSelector
-                    property={props.property}
-                    options={propertyOptions()}
-                    isLoading={false}
-                    error={null}
-                    selectedOptions={selectedOptions}
-                    onToggleOption={toggleOption}
-                    onAddOption={
-                      props.property.isSystemProperty ? undefined : addOption
+      <div
+        class="fixed inset-0 z-modal"
+        onClick={(e) => {
+          e.stopPropagation();
+          handleClose();
+        }}
+      >
+        <Layer depth={2}>
+          <div
+            ref={mergeRefs((ref) => {
+              modalRef = ref;
+              floatWithElement(ref, () => ({
+                element: () => props.anchorRef,
+              }));
+            })}
+            class={cn(
+              'absolute border border-edge rounded sm z-action-menu max-h-96 overflow-hidden flex flex-col w-full max-w-sm'
+            )}
+            tabIndex={-1}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <Show when={!isLoading()}>
+              <div class="bg-dialog text-ink">
+                <div>
+                  <Show
+                    when={
+                      props.property.valueType === 'SELECT_STRING' ||
+                      props.property.valueType === 'SELECT_NUMBER'
                     }
-                    onClose={handleClose}
-                  />
+                    fallback={
+                      <Show
+                        when={props.property.valueType === 'ENTITY'}
+                        fallback={
+                          <Show when={props.property.valueType === 'DATE'}>
+                            <PropertyDateSelector
+                              property={props.property as DateProperty}
+                              selectedDate={selectedDate()}
+                              onSelectDate={(date) => setSelectedDate(date)}
+                              onClose={handleClose}
+                            />
+                          </Show>
+                        }
+                      >
+                        <PropertyEntitySelector
+                          config={{
+                            isMultiSelect: props.property.isMultiSelect,
+                            placeholder: `${props.property.isMultiSelect ? 'Add' : 'Change'} ${props.property.displayName.toLowerCase()}...`,
+                            specificEntityType:
+                              props.property.specificEntityType,
+                            selfFilter: {
+                              entityType: currentEntityType,
+                              blockId,
+                            },
+                          }}
+                          selectedOptions={() => {
+                            const refs = selectedEntityRefs();
+                            return entityReferencesToIdSet(refs);
+                          }}
+                          setSelectedOptions={(newOptions, entityInfo) => {
+                            const currentRefs = selectedEntityRefs();
+                            const updatedRefs = updateEntityReferences(
+                              currentRefs,
+                              newOptions,
+                              entityInfo
+                            );
+                            setSelectedEntityRefs(updatedRefs);
+                          }}
+                          onClose={handleClose}
+                        />
+                      </Show>
+                    }
+                  >
+                    <PropertyOptionSelector
+                      config={{
+                        isMultiSelect: props.property.isMultiSelect,
+                        placeholder: `${props.property.isMultiSelect ? 'Add' : 'Change'} ${props.property.displayName.toLowerCase()}...`,
+                        inputType:
+                          props.property.valueType === 'SELECT_NUMBER'
+                            ? 'number'
+                            : 'text',
+                        canAddOption: props.property.isSystemProperty
+                          ? undefined
+                          : (query) => {
+                              if (props.property.valueType === 'SELECT_STRING')
+                                return true;
+                              if (
+                                props.property.valueType === 'SELECT_NUMBER'
+                              ) {
+                                const n = parseFloat(query);
+                                return !isNaN(n) && Number.isFinite(n);
+                              }
+                              return false;
+                            },
+                      }}
+                      options={propertyOptions().map((opt) => ({
+                        id: opt.id,
+                        label: formatOptionValue(opt),
+                      }))}
+                      isLoading={false}
+                      error={null}
+                      selectedOptions={selectedOptions}
+                      onToggleOption={toggleOption}
+                      onAddOption={
+                        props.property.isSystemProperty ? undefined : addOption
+                      }
+                      onClose={handleClose}
+                    />
+                  </Show>
+                </div>
+                <Show when={props.property.isMultiSelect}>
+                  <div class="border-t border-edge-muted px-2 py-1.5 flex justify-end gap-1">
+                    <button
+                      class="text-xs text-ink-muted hover:text-ink px-2 py-1"
+                      onClick={() => props.onClose()}
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      class="text-xs text-ink-muted hover:text-ink px-2 py-1"
+                      onClick={handleClose}
+                    >
+                      Done
+                    </button>
+                  </div>
                 </Show>
               </div>
-            </div>
-          </Show>
-        </div>
+            </Show>
+          </div>
+        </Layer>
       </div>
     </ScopedPortal>
   );

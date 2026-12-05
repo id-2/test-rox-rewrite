@@ -1,80 +1,65 @@
-import type { BlockAliasContext } from '@core/block';
+import type { BlockAliasContext, BlockName } from '@core/block';
 import { fileTypeToResolvedBlockName } from '@core/constant/allBlocks';
-import { useHotkeyDOMScope } from '@core/hotkey/hotkeys';
 import type { BlockOrchestrator } from '@core/orchestrator';
 import type { NonNullableFields } from '@core/util/withRequired';
-import { type EntityData, isTaskEntity } from '@macro-entity';
+import { type EntityData, isTaskEntity, isChannelMessageEntity } from '@entity';
 import {
   type Component,
-  createMemo,
   createRenderEffect,
   createSignal,
-  onCleanup,
-  onMount,
   Show,
 } from 'solid-js';
 import { Dynamic } from 'solid-js/web';
 import {
-  createNavigationEntityListShortcut,
-  createSoupContext,
-} from './SoupContext';
-import {
   SplitPanelContext,
   type SplitPanelContextType,
 } from './split-layout/context';
-import { useSplitLayout } from './split-layout/layout';
 import { useSplitPanelOrThrow } from './split-layout/layoutUtils';
+import { Suspense } from 'solid-js';
+import { createContextProvider } from '@solid-primitives/context';
+import { throttledDependent } from '@core/util/debounce';
+import { getChannelParams } from '@block-channel/utils/link';
+
+export const [PreviewPanelContext, useMaybePreviewPanel] =
+  createContextProvider(
+    (props: { previewEntity: EntityData; onFocusOut?: VoidFunction }) => {
+      return {
+        previewEntity: () => props.previewEntity,
+        onFocusOut: () => props.onFocusOut?.(),
+      };
+    }
+  );
 
 type PreviewPanel = {
   selectedEntity: EntityData | undefined;
   orchestrator: BlockOrchestrator;
   splitPanelContext: SplitPanelContextType;
+  onFocusOut?: VoidFunction;
+  ref?: (el: HTMLElement) => void;
 };
 
 const PreviewPanelContent: Component<NonNullableFields<PreviewPanel>> = (
   props
 ) => {
-  const [containerRef, setContainerRef] = createSignal<HTMLDivElement | null>(
-    null
-  );
   let scopedSplitPanelContextType: SplitPanelContextType = {} as any;
   const splitPanelContext = useSplitPanelOrThrow();
+  const scopedLayoutRefs: SplitPanelContextType['layoutRefs'] = {
+    ...props.splitPanelContext.layoutRefs,
+  };
+  // In preview we intentionally do NOT render the split header/title row.
+  // We only provide toolbar slots (Share, etc).
+  scopedLayoutRefs.headerLeft = undefined;
+  scopedLayoutRefs.headerRight = undefined;
 
   if (props.selectedEntity.type === 'project') {
-    const { getSplitCount } = useSplitLayout();
-    const soupContext = createSoupContext({
-      isRenderedFromPreview: true,
-      parentContext: splitPanelContext.soupContext,
-      domRef: containerRef,
-    });
-
-    const [attachHotKeys, splitHotkeyScope] = useHotkeyDOMScope(
-      `split=${splitPanelContext.splitHotkeyScope}`
-    );
-
-    const [previewState, setPreviewState] = createSignal(false);
-    const splitName = createMemo(() => {
-      const { type, id } = splitPanelContext.handle.content();
-      if (type === 'component') return id;
-
-      return type;
-    });
-
-    createNavigationEntityListShortcut({
-      splitName,
-      splitHandle: splitPanelContext.handle,
-      splitHotkeyScope,
-      soupContext,
-      previewState: [previewState, setPreviewState],
-      getSplitCount: getSplitCount,
-    });
-    scopedSplitPanelContextType.soupContext = soupContext;
+    const [previewState, setPreviewState] = createSignal(true);
     scopedSplitPanelContextType.previewState = [previewState, setPreviewState];
-
-    onMount(() => {
-      attachHotKeys(containerRef()!);
-    });
   }
+
+  const throttledSelectedEntity = throttledDependent(
+    () => props.selectedEntity,
+    150
+  );
 
   const blockInstance = () => {
     const aliasContext = isTaskEntity(props.selectedEntity)
@@ -83,13 +68,23 @@ const PreviewPanelContent: Component<NonNullableFields<PreviewPanel>> = (
           baseType: 'md',
         } as BlockAliasContext)
       : undefined;
-    return props.orchestrator.createBlockInstance(
-      props.selectedEntity.type === 'document'
-        ? fileTypeToResolvedBlockName(props.selectedEntity.fileType)
-        : props.selectedEntity.type,
-      props.selectedEntity.id,
-      { aliasContext }
-    );
+
+    let blockType: BlockName;
+    let blockId: string;
+    if (props.selectedEntity.type === 'document') {
+      blockType = fileTypeToResolvedBlockName(props.selectedEntity.fileType);
+      blockId = props.selectedEntity.id;
+    } else if (props.selectedEntity.type === 'channel_message') {
+      blockType = 'channel';
+      blockId = props.selectedEntity.channelId;
+    } else {
+      blockType = props.selectedEntity.type;
+      blockId = props.selectedEntity.id;
+    }
+
+    return props.orchestrator.createBlockInstance(blockType, blockId, {
+      aliasContext,
+    });
   };
   const [interactedWith, setInteractedWith] = createSignal(false);
 
@@ -98,26 +93,33 @@ const PreviewPanelContent: Component<NonNullableFields<PreviewPanel>> = (
     if (id !== prevId) {
       setInteractedWith(false);
     }
+
+    const entity = props.selectedEntity;
+    if (isChannelMessageEntity(entity)) {
+      const channelId = entity.channelId;
+      const messageId = entity.messageId;
+      const threadId = entity.threadId;
+      props.orchestrator.getBlockHandle(channelId).then((handle) => {
+        handle?.goToLocationFromParams(getChannelParams(messageId, threadId));
+      });
+    }
+
     return id;
   }, props.selectedEntity.id);
 
   createRenderEffect(() => {
-    // Temporary fix to prevent toolbarLeft overlapping right content
-    if (!splitPanelContext.layoutRefs.toolbarLeft) return;
-    splitPanelContext.layoutRefs.toolbarLeft.style.maxWidth = `${splitPanelContext.halfSplitState?.()?.percentage ?? 30}%`;
-    onCleanup(() => {
-      if (!splitPanelContext.layoutRefs.toolbarLeft) return;
-      splitPanelContext.layoutRefs.toolbarLeft.style.maxWidth = '';
-    });
+    // noop: previously we constrained toolbarLeft width based on the main split's
+    // halfSplitState. This caused preview topbars (e.g. the hamburger menu) to
+    // appear "hung" from the middle in preview mode.
+    // Keeping this effect slot in case we need future layout hacks.
   });
 
   return (
     <div
-      class="size-full"
+      ref={props.ref}
+      class="flex flex-col size-full"
       onFocusIn={(event) => {
         if (interactedWith()) return;
-        const relatedTarget = event.relatedTarget;
-        const currentTarget = event.currentTarget;
 
         // TODO: use state instead to determine when preview block can recieve focus
         if (event.target.hasAttribute('data-allow-focus-in-preview')) {
@@ -125,48 +127,89 @@ const PreviewPanelContent: Component<NonNullableFields<PreviewPanel>> = (
           return;
         }
 
-        if (relatedTarget instanceof HTMLElement) {
-          if (!currentTarget.contains(relatedTarget)) {
-            relatedTarget.focus();
-          }
+        // Prevent blocks from stealing focus in preview mode.
+        // Redirect to the previous element if it was outside the preview,
+        // otherwise blur the target to keep focus on the search list.
+        const relatedTarget = event.relatedTarget;
+        const currentTarget = event.currentTarget;
+
+        if (
+          relatedTarget instanceof HTMLElement &&
+          !currentTarget.contains(relatedTarget)
+        ) {
+          relatedTarget.focus();
+        } else {
+          (event.target as HTMLElement).blur?.();
         }
       }}
       onPointerDown={() => {
         setInteractedWith(true);
       }}
       tabIndex={-1}
-      ref={setContainerRef}
     >
-      <SplitPanelContext.Provider
-        value={{
-          ...props.splitPanelContext,
-          ...scopedSplitPanelContextType,
-          layoutRefs: {
-            ...props.splitPanelContext.layoutRefs,
-            headerLeft: undefined,
-            headerRight: undefined,
-          },
-          halfSplitState: () => ({
-            side: 'right',
-            percentage: 30,
-          }),
+      {/* Preview-specific toolbar slots so blocks can render the "share" bar (via SplitToolbarLeft/Right) */}
+      <div
+        class="relative w-full flex items-center justify-between shrink-0 h-10 bg-panel px-2 border-b border-edge-muted"
+        classList={{
+          // In spotlight/fullscreen, avoid hugging the screen edge
+          'pl-2': splitPanelContext.handle.isSpotLight(),
+          'pl-1': !splitPanelContext.handle.isSpotLight(),
         }}
+        data-preview-split-toolbar
       >
-        <Dynamic component={blockInstance().element} />
-      </SplitPanelContext.Provider>
+        <div
+          // In preview mode, anchor left-side controls (e.g. file menu) to the top-left
+          // so the dropdown doesn't feel like it's "hanging" from the middle of the bar.
+          class="flex h-full items-center"
+          ref={(ref) => {
+            scopedLayoutRefs.toolbarLeft = ref;
+          }}
+        />
+        <div
+          class="flex h-full items-center"
+          ref={(ref) => {
+            scopedLayoutRefs.toolbarRight = ref;
+          }}
+        />
+      </div>
+
+      <div class="flex-1 min-h-0">
+        <SplitPanelContext.Provider
+          value={{
+            ...props.splitPanelContext,
+            ...scopedSplitPanelContextType,
+            layoutRefs: scopedLayoutRefs,
+            // Disable halfSplit positioning logic for preview topbars.
+            // The preview panel is already laid out by the outer split; applying halfSplitState
+            // here incorrectly shifts toolbar content towards the middle.
+            halfSplitState: undefined,
+          }}
+        >
+          <PreviewPanelContext
+            previewEntity={throttledSelectedEntity()}
+            onFocusOut={props.onFocusOut}
+          >
+            <Suspense>
+              <Dynamic component={blockInstance().element} />
+            </Suspense>
+          </PreviewPanelContext>
+        </SplitPanelContext.Provider>
+      </div>
     </div>
   );
 };
 
 export const PreviewPanel: Component<PreviewPanel> = (props) => {
   return (
-    <div class="flex flex-row size-full sm:w-[70%] max-sm:h-[50%] max-sm:border-t border-edge-muted shrink-0">
+    <div class="flex flex-row size-full">
       <Show when={props.selectedEntity}>
         {(selectedEntity) => (
           <PreviewPanelContent
+            ref={props.ref}
             selectedEntity={selectedEntity()}
             orchestrator={props.orchestrator}
             splitPanelContext={props.splitPanelContext}
+            onFocusOut={props.onFocusOut}
           />
         )}
       </Show>

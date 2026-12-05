@@ -9,14 +9,16 @@ import { modificationDataReplacer } from '@block-pdf/util/buildModificationData'
 import type { BlockAlias, BlockName } from '@core/block';
 import { ENABLE_DOCX_TO_PDF } from '@core/constant/featureFlags';
 import { PaywallKey, usePaywallState } from '@core/constant/PaywallState';
-import { SERVER_HOSTS } from '@core/constant/servers';
+import {
+  SERVER_HOSTS,
+  SYNC_PERMISSION_TOKEN_DSS_HOST,
+} from '@core/constant/servers';
 import type { FetchError } from '@core/service';
 import { cache } from '@core/util/cache';
 import {
   type FetchWithTokenErrorCode,
   fetchWithToken,
 } from '@core/util/fetchWithToken';
-import { contentHash } from '@core/util/hash';
 import {
   err,
   isErr,
@@ -28,10 +30,17 @@ import {
 } from '@core/util/maybeResult';
 import { registerClient } from '@core/util/mockClient';
 import type { SafeFetchInit } from '@core/util/safeFetch';
-import { utf8Encode } from '@core/util/string';
 import type { IDocumentStorageServiceFile } from '@filesystem/file';
 import { platformFetch } from 'core/util/platformFetch';
-import type { AccessLevel, View, ViewsResponse } from './generated/schemas';
+import type {
+  AccessLevel,
+  PostSoupAstRequest,
+  CallRecordPreview,
+  PostSoupRequest,
+  SoupPage,
+  View,
+  ViewsResponse,
+} from './generated/schemas';
 import type { AddPinRequest } from './generated/schemas/addPinRequest';
 import type { AnchorResponse } from './generated/schemas/anchorResponse';
 import {
@@ -39,7 +48,7 @@ import {
   CloudStorageItemType as CloudStorageItemTypeMap,
 } from './generated/schemas/cloudStorageItemType';
 import type { CreateCommentResponse } from './generated/schemas/createCommentResponse';
-import type { CreateDocumentHandler200 as CreateDocumentResponse } from './generated/schemas/createDocumentHandler200';
+import type { CreateDocument200 as CreateDocumentResponse } from './generated/schemas/createDocument200';
 import type { CreateDocumentRequest } from './generated/schemas/createDocumentRequest';
 import type { CreateInstructionsDocumentResponse } from './generated/schemas/createInstructionsDocumentResponse';
 import type { CreateProjectResponse } from './generated/schemas/createProjectResponse';
@@ -50,7 +59,6 @@ import type { DeleteCommentResponse } from './generated/schemas/deleteCommentRes
 import type { DeleteUnthreadedAnchorResponse } from './generated/schemas/deleteUnthreadedAnchorResponse';
 import type { DocumentMetadata } from './generated/schemas/documentMetadata';
 import type { DocumentPreview } from './generated/schemas/documentPreview';
-import { DocumentStorageServiceApiVersion } from './generated/schemas/documentStorageServiceApiVersion';
 import type { EditAnchorResponse } from './generated/schemas/editAnchorResponse';
 import type { EditCommentResponse } from './generated/schemas/editCommentResponse';
 import type { ExportDocumentResponse } from './generated/schemas/exportDocumentResponse';
@@ -83,29 +91,15 @@ import type {
   ValidateDocumentPermissionsTokenResponse,
 } from './service';
 import { fetchPresigned } from './util/fetchPresigned';
-import { formatDocumentName } from './util/filename';
 import {
   type GetDocxFileResponse,
   getDocxExpandedParts,
 } from './util/getDocxFile';
-import { uploadToPresignedUrl } from './util/uploadToPresignedUrl';
 
 // the server is set to expire at 15 minutes, so expire just before that
 const MINUTES_BEFORE_PRESIGNED_EXPIRES = 14;
 
 const dssHost = SERVER_HOSTS['document-storage-service'];
-
-const apiVersions = Object.values(
-  DocumentStorageServiceApiVersion
-) satisfies string[];
-const latestApiVersion = apiVersions[apiVersions.length - 1];
-
-// NOTE: change this to the version you want to use, defaults to latest
-// TODO: @whutchinson98 will update this back to undefined once we've made it so v2 is the default version
-const overrideApiVersion: string | undefined = 'v2';
-
-const apiVersion = overrideApiVersion ?? latestApiVersion;
-console.log('DSS API version:', apiVersion);
 
 export function dssFetch(
   url: string,
@@ -121,7 +115,7 @@ export function dssFetch<T extends Record<string, any> = never>(
 ):
   | Promise<MaybeResult<FetchWithTokenErrorCode, T>>
   | Promise<MaybeError<FetchWithTokenErrorCode>> {
-  return fetchWithToken<T>(`${dssHost}/${apiVersion}${url}`, init);
+  return fetchWithToken<T>(`${dssHost}${url}`, init);
 }
 
 export type Success = {
@@ -130,14 +124,25 @@ export type Success = {
 };
 type SuccessResponse = { data: Success };
 
-export type ItemType = CloudStorageItemType | 'channel' | 'email';
+export type ItemType =
+  | CloudStorageItemType
+  | 'channel'
+  | 'email'
+  | 'channel_message'
+  | 'call'
+  | 'automation';
+
+export const DEFAULT_ITEM_TYPE: ItemType = 'document';
 
 const itemTypeSet = new Set([
   'document',
-  'channel',
-  'email',
   'chat',
   'project',
+  'channel',
+  'email',
+  'channel_message',
+  'call',
+  'automation',
   'thread',
 ]);
 
@@ -145,58 +150,24 @@ export function isItemType(str: string): str is ItemType {
   return itemTypeSet.has(str);
 }
 
-const mapMetadataDocumentName = (
-  metadata: DocumentMetadata
-): DocumentMetadata => {
-  const name = formatDocumentName(metadata.documentName, metadata.fileType, {
-    fullyQualifiedBlockName: true,
-  });
-
-  return {
-    ...metadata,
-    documentName: name,
-  };
-};
-
-const mapItemDocumentName = (item: Item): Item => {
-  if (item.type !== 'document') return item;
-
-  const name = formatDocumentName(item.name, item.fileType, {
-    fullyQualifiedBlockName: true,
-  });
-
-  return {
-    ...item,
-    name,
-  };
-};
-
-const mapPreviewDocumentName = (preview: DocumentPreview): DocumentPreview => {
-  if (!('document_name' in preview)) return preview;
-
-  const name = formatDocumentName(preview.document_name, preview.file_type, {
-    fullyQualifiedBlockName: true,
-  });
-  return {
-    ...preview,
-    document_name: name,
-  };
-};
-
 export function blockNameToItemType(
   blockName: BlockName | BlockAlias
-): ItemType | undefined {
+): ItemType {
   switch (blockName) {
     case 'chat':
       return 'chat';
+    case 'call':
+      return 'call';
     case 'channel':
       return 'channel';
     case 'project':
       return 'project';
     case 'email':
       return 'email';
+    case 'automation':
+      return 'automation';
     default:
-      return 'document';
+      return DEFAULT_ITEM_TYPE;
   }
 }
 
@@ -250,10 +221,51 @@ export const storageServiceClient = {
     );
   },
 
+  async bulkWakeupSyncServiceDocuments(args: { document_ids: string[] }) {
+    return mapOk(
+      await dssFetch<{ dispatched: number }>(`/sync_service/wakeup`, {
+        method: 'POST',
+        body: JSON.stringify({ document_ids: args.document_ids }),
+      }),
+      (result) => result
+    );
+  },
+
+  async getSoupItems(args: {
+    params: { cursor?: string | null };
+    body: PostSoupRequest;
+  }) {
+    // Could use URLSearchParams?
+    const searchParams = args.params.cursor
+      ? `?cursor=${args.params.cursor}`
+      : '';
+
+    return await dssFetch<SoupPage>(`/items/soup${searchParams}`, {
+      method: 'POST',
+      body: JSON.stringify(args.body),
+    });
+  },
+
+  async getSoupAstItems(args: {
+    params: { cursor?: string | null };
+    body: PostSoupAstRequest;
+  }) {
+    const searchParams = args.params.cursor
+      ? `?cursor=${args.params.cursor}`
+      : '';
+
+    return await dssFetch<SoupPage>(`/items/soup/ast${searchParams}`, {
+      method: 'POST',
+      body: JSON.stringify(args.body),
+    });
+  },
+
   permissionsTokens: {
+    // Uses SYNC_PERMISSION_TOKEN_DSS_HOST instead of dssFetch so that tokens are
+    // always signed by the DSS whose JWT secret matches the sync service's secret.
     async createPermissionToken(args) {
-      return await dssFetch<GetDocumentPermissionsTokenResponse>(
-        `/documents/permissions_token/${args.document_id}`,
+      return await fetchWithToken<GetDocumentPermissionsTokenResponse>(
+        `${SYNC_PERMISSION_TOKEN_DSS_HOST}/documents/permissions_token/${args.document_id}`,
         {
           method: 'POST',
         }
@@ -271,7 +283,7 @@ export const storageServiceClient = {
   },
   async getUsersHistory() {
     return mapOk(await dssFetch<{ data: Item[] }>(`/history`), (result) => ({
-      data: result.data.map(mapItemDocumentName),
+      data: result.data,
     }));
   },
 
@@ -320,7 +332,7 @@ export const storageServiceClient = {
         };
       }>(`/documents?limit=${params.limit}&offset=${params.offset}`),
       (result) => ({
-        documents: result.data.documents.map(mapMetadataDocumentName),
+        documents: result.data.documents,
         total: result.data.total,
         nextOffset: result.data.next_offset,
       })
@@ -343,27 +355,6 @@ export const storageServiceClient = {
     return mapOk(
       await dssFetch<SuccessResponse>(`/documents/${params.documentId}`, {
         method: 'DELETE',
-      }),
-      (result) => result.data
-    );
-  },
-
-  async trackOpenedDocument(params: { documentId: string }) {
-    return mapOk(
-      await dssFetch<SuccessResponse>(
-        `/history/document/${params.documentId}`,
-        {
-          method: 'POST',
-        }
-      ),
-      (result) => result.data
-    );
-  },
-
-  async trackOpenedChat(params: { chatId: string }) {
-    return mapOk(
-      await dssFetch<SuccessResponse>(`/history/chat/${params.chatId}`, {
-        method: 'POST',
       }),
       (result) => result.data
     );
@@ -433,7 +424,7 @@ export const storageServiceClient = {
         const data = result.data;
         return {
           ...data,
-          documentMetadata: mapMetadataDocumentName(data.documentMetadata),
+          documentMetadata: data.documentMetadata,
         };
       }
     );
@@ -494,51 +485,6 @@ export const storageServiceClient = {
     return ok({ documentId: response.documentId });
   },
 
-  async createTextDocument({ text, ...docArgs }) {
-    const buffer = utf8Encode(text);
-    const sha = await contentHash(buffer);
-    // INFO: Typescript trips up on resolving storageServiceClient.createDocument, not sure why
-    const maybeDoc = await dssFetch<CreateDocumentResponse>(`/documents`, {
-      method: 'POST',
-      body: JSON.stringify({ sha, ...docArgs }),
-    });
-    if (isErr(maybeDoc)) {
-      const err = maybeDoc[0];
-
-      if (err[0].message.includes('403')) {
-        showPaywall(PaywallKey.FILE_LIMIT);
-      }
-      return maybeDoc;
-    }
-
-    const [
-      ,
-      {
-        data: { documentMetadata, presignedUrl },
-      },
-    ] = maybeDoc;
-
-    if (!presignedUrl) {
-      console.error('no presigned url found for upload');
-      return err('SERVER_ERROR', 'Failed to upload file');
-    }
-
-    const maybeUpload = await uploadToPresignedUrl({
-      presignedUrl,
-      buffer,
-      sha,
-      type: 'text/plain',
-    });
-
-    if (isErr(maybeUpload)) {
-      return err('SERVER_ERROR', 'Failed to upload file');
-    }
-
-    return ok({
-      metadata: documentMetadata,
-    });
-  },
-
   async copyDocument(params: {
     documentId: string;
     documentVersionId?: number;
@@ -594,6 +540,19 @@ export const storageServiceClient = {
     );
   },
 
+  async getDocumentShortId({
+    documentId,
+  }: {
+    documentId: string;
+  }): Promise<MaybeResult<FetchWithTokenErrorCode, string>> {
+    return mapOk(
+      await dssFetch<{ shortId: string }>(`/documents/${documentId}/short_id`, {
+        method: 'GET',
+      }),
+      (result) => result.shortId
+    );
+  },
+
   async exportDocument({ documentId }) {
     return mapOk(
       await dssFetch<ExportDocumentResponse>(
@@ -615,6 +574,7 @@ export const storageServiceClient = {
       (result) => result.data
     );
   },
+
   async getBatchDocumentPreviews(args: { document_ids: string[] }) {
     return mapOk(
       await dssFetch<{ previews: DocumentPreview[] }>(`/documents/preview`, {
@@ -622,7 +582,22 @@ export const storageServiceClient = {
         body: JSON.stringify({ document_ids: args.document_ids }),
       }),
       (result) => ({
-        previews: result.previews.map(mapPreviewDocumentName),
+        previews: result.previews,
+      })
+    );
+  },
+
+  async getBatchCallPreviews(args: { call_ids: string[] }) {
+    return mapOk(
+      await dssFetch<{ previews: CallRecordPreview[] }>(
+        `/call/record/preview`,
+        {
+          method: 'POST',
+          body: JSON.stringify({ callIds: args.call_ids }),
+        }
+      ),
+      (result) => ({
+        previews: result.previews,
       })
     );
   },
@@ -1094,20 +1069,16 @@ export const storageServiceClient = {
   getDocxExpandedParts,
 
   async upsertDocumentViewLocation({ documentId, location }) {
-    return ok(
-      await dssFetch<{}>(`/user_document_view_location/${documentId}`, {
-        method: 'POST',
-        body: JSON.stringify({ location }),
-      })
-    );
+    return await dssFetch<{}>(`/user_document_view_location/${documentId}`, {
+      method: 'POST',
+      body: JSON.stringify({ location }),
+    });
   },
 
   async deleteDocumentViewLocation({ documentId }) {
-    return ok(
-      await dssFetch<{}>(`/user_document_view_location/${documentId}`, {
-        method: 'DELETE',
-      })
-    );
+    return await dssFetch<{}>(`/user_document_view_location/${documentId}`, {
+      method: 'DELETE',
+    });
   },
 
   projects: {
@@ -1180,7 +1151,6 @@ export const storageServiceClient = {
       );
     },
 
-    // @ts-expect-error - TODO: we need to be able to return a string, the record<string, any> constraint is too strict
     async getUserAccessLevel({
       id,
     }): Promise<MaybeResult<FetchWithTokenErrorCode, AccessLevel>> {
@@ -1297,7 +1267,9 @@ export const storageServiceClient = {
       (result) => result.data
     );
   },
-} satisfies StorageServiceClient & typeof enhancements;
+} satisfies StorageServiceClient &
+  typeof enhancements &
+  Record<string, unknown>;
 
 export const uploadFileToPresignedUrl = async (
   presignedUrl: URL,

@@ -1,7 +1,6 @@
-import { BozzyBracketInnerSibling } from '@core/component/BozzyBracket';
+import { cn, Panel } from '@ui';
 import { type PortalScope, ScopedPortal } from '@core/component/ScopedPortal';
 import clickOutside from '@core/directive/clickOutside';
-import { isMobileWidth } from '@core/mobile/mobileWidth';
 import { fuzzyFilter } from '@core/util/fuzzy';
 import { debounce } from '@solid-primitives/scheduled';
 import type { LexicalEditor } from 'lexical';
@@ -19,16 +18,22 @@ import { Dynamic } from 'solid-js/web';
 import { floatWithElement } from '../../directive/floatWithElement';
 import { floatWithSelection } from '../../directive/floatWithSelection';
 import {
+  autoRegister,
   CLOSE_ACTION_SEARCH_COMMAND,
   REMOVE_ACTION_SEARCH_COMMAND,
 } from '../../plugins';
-import { ACTIONS, type Action } from '../../plugins/actions/actions';
+import { ACTIONS } from '../../plugins/actions/actions';
+import type { Action } from '../../plugins/actions/types';
 import type { MenuOperations } from '../../shared/inlineMenu';
 import { useIsKeyPressActive } from '@core/util/useIsKeyPressActive';
+import { useMenuKeyboardNavigation } from './useMenuKeyboardNavigation';
 
 false && clickOutside;
 false && floatWithSelection;
 false && floatWithElement;
+
+// Panel's p-px border (2px) + py-2 padding (16px)
+const PANEL_DECORATION_HEIGHT = 18;
 
 export function ActionsMenuItem(props: {
   action: Action;
@@ -38,8 +43,17 @@ export function ActionsMenuItem(props: {
   setIndex: (index: number) => void;
   setOpen: (open: boolean) => void;
 }) {
+  let itemRef: HTMLDivElement | undefined;
+
+  createEffect(() => {
+    if (props.selected && itemRef) {
+      itemRef.scrollIntoView({ block: 'nearest' });
+    }
+  });
+
   return (
     <div
+      ref={itemRef}
       on:mouseup={(e) => {
         e.preventDefault();
         e.stopPropagation();
@@ -52,15 +66,27 @@ export function ActionsMenuItem(props: {
         e.preventDefault();
         e.stopPropagation();
         props.editor.dispatchCommand(REMOVE_ACTION_SEARCH_COMMAND, undefined);
-        const action = props.action.action;
+        const { action, dependencies } = props.action;
         if (action) {
-          action(props.editor);
+          if (dependencies !== undefined) {
+            if (props.editor.hasNodes(dependencies)) {
+              action(props.editor);
+            } else {
+              console.error(
+                'Dispatched Action with missing dependencies:',
+                props.action
+              );
+            }
+          } else {
+            action(props.editor);
+          }
         }
         props.setOpen(false);
       }}
       on:mouseover={() => props.setIndex(props.index)}
-      class="p-1 mx-1.5"
-      classList={{ 'bg-active bracket': props.selected }}
+      class={cn('group flex items-center p-1.5 mx-1.5 rounded-xs', {
+        'bg-hover': props.selected,
+      })}
     >
       <div class="flex flex-row gap-2 items-center w-full">
         <div class="size-6 flex items-center justify-center text-ink-extra-muted">
@@ -84,12 +110,30 @@ export function ActionMenu(props: {
   portalScope?: PortalScope;
   /** whether the menu checks against block boundary in floating middleware. uses floating-ui default if false. */
   useBlockBoundary?: boolean;
+  /** Extra actions appended to the default action list. */
+  additionalActions?: Action[];
+  /** IDs of default actions to exclude from the menu. */
+  ignoreActionIds?: string[];
 }) {
   const { isOpen, setIsOpen } = props.menu;
 
   const [selectedIndex, setSelectedIndex] = createSignal(0);
+
   let menuRef!: HTMLDivElement;
+
   const [mountSelection, setMountSelection] = createSignal<Selection | null>();
+
+  const [menuAvailableHeight, setMenuAvailableHeight] = createSignal<
+    number | undefined
+  >(undefined);
+
+  // Cap at 256px (16rem) so the menu stays compact when plenty of space is available,
+  // and floor at 0 after subtracting Panel decorations.
+  const contentMaxHeight = () => {
+    const h = menuAvailableHeight();
+    if (h === undefined) return undefined;
+    return Math.min(256, Math.max(0, h - PANEL_DECORATION_HEIGHT));
+  };
 
   const { isKeypressActive } = useIsKeyPressActive();
   const setSelectedIndexFromMouse = (index: number) => {
@@ -103,15 +147,27 @@ export function ActionMenu(props: {
     60
   );
 
-  const maxItems = () => {
-    return isMobileWidth() ? 4 : 8;
-  };
-
   const [, setEditorParent] = createSignal<HTMLElement>();
-  const cleanupRootListener = props.editor.registerRootListener(() => {
-    setEditorParent(props.editor.getRootElement()?.parentElement ?? undefined);
+  autoRegister(() =>
+    props.editor.registerRootListener(() => {
+      setEditorParent(
+        props.editor.getRootElement()?.parentElement ?? undefined
+      );
+    })
+  );
+
+  const merged: Action[] = [...ACTIONS];
+  for (const override of props.additionalActions ?? []) {
+    const idx = merged.findIndex((a) => a.id === override.id);
+    if (idx >= 0) merged[idx] = override;
+    else merged.push(override);
+  }
+  const validActions = merged.filter((action) => {
+    if (props.ignoreActionIds?.includes(action.id)) return false;
+    const { dependencies } = action;
+    if (dependencies === undefined || dependencies.length === 0) return true;
+    return props.editor.hasNodes(dependencies);
   });
-  onCleanup(cleanupRootListener);
 
   createEffect(() => {
     setSelectedIndex(0);
@@ -119,13 +175,13 @@ export function ActionMenu(props: {
   });
 
   const filteredItems = createMemo(() => {
-    return fuzzyFilter(searchTerm(), ACTIONS, (item) =>
+    return fuzzyFilter(searchTerm(), validActions, (item) =>
       [item.name, ...item.keywords].join(' ')
-    ).slice(0, maxItems());
+    );
   });
 
   const [escapeSpaceState, setEscapeSpaceState] = createSignal<
-    'start' | 'single' | 'double' | null
+    'start' | 'single' | null
   >('start');
   createEffect(() => {
     if (!isOpen()) {
@@ -143,91 +199,55 @@ export function ActionMenu(props: {
     }
   });
 
-  const handleKeyDown = (e: KeyboardEvent) => {
-    if (!isOpen()) return;
-
-    const items = filteredItems();
-    const selectedItem = items[selectedIndex()];
-
-    switch (e.key) {
-      case ' ':
-        switch (escapeSpaceState()) {
-          case 'double':
-          case 'start':
-            props.editor.dispatchCommand(
-              CLOSE_ACTION_SEARCH_COMMAND,
-              undefined
-            );
-            setIsOpen(false);
-            break;
-          case 'single':
-            setEscapeSpaceState('double');
-            break;
-          case null:
-            setEscapeSpaceState('single');
-            break;
-        }
-        break;
-
-      case 'Escape':
-        e.preventDefault();
-        e.stopPropagation();
-        props.editor.dispatchCommand(CLOSE_ACTION_SEARCH_COMMAND, undefined);
-        setIsOpen(false);
-        break;
-
-      case 'ArrowDown':
-        e.preventDefault();
-        e.stopPropagation();
-        setSelectedIndex((prev) => (prev + 1) % items.length);
-        break;
-
-      case 'ArrowUp':
-        e.preventDefault();
-        e.stopPropagation();
-        setSelectedIndex((prev) => (prev - 1 + items.length) % items.length);
-        break;
-
-      case 'ArrowLeft':
-      case 'ArrowRight':
-        e.preventDefault();
-        break;
-
-      case 'Tab':
-        e.preventDefault();
-        e.stopPropagation();
-        if (e.shiftKey) {
-          setSelectedIndex((prev) => (prev - 1 + items.length) % items.length);
-        } else {
-          setSelectedIndex((prev) => (prev + 1) % items.length);
-        }
-        break;
-
-      case 'Enter':
-        e.preventDefault();
-        e.stopPropagation();
-        props.editor.dispatchCommand(REMOVE_ACTION_SEARCH_COMMAND, undefined);
-        if (selectedItem) {
-          selectedItem.action(props.editor);
-        }
-        setIsOpen(false);
-        break;
-
-      default:
-        setEscapeSpaceState(null);
-        break;
-    }
+  const closeMenu = () => {
+    props.editor.dispatchCommand(CLOSE_ACTION_SEARCH_COMMAND, undefined);
+    setIsOpen(false);
   };
 
-  onMount(() => {
-    document.addEventListener('keydown', handleKeyDown, { capture: true });
-    onCleanup(() => {
-      document.removeEventListener('keydown', handleKeyDown, { capture: true });
-    });
+  const selectCurrentItem = () => {
+    const items = filteredItems();
+    const selectedItem = items[selectedIndex()];
+    props.editor.dispatchCommand(REMOVE_ACTION_SEARCH_COMMAND, undefined);
+    if (selectedItem) {
+      selectedItem.action(props.editor);
+    }
+    setIsOpen(false);
+  };
 
+  useMenuKeyboardNavigation({
+    isActive: isOpen,
+    onUp: () => {
+      const items = filteredItems();
+      setSelectedIndex((prev) => (prev - 1 + items.length) % items.length);
+    },
+    onDown: () => {
+      const items = filteredItems();
+      setSelectedIndex((prev) => (prev + 1) % items.length);
+    },
+    onLeft: () => {},
+    onRight: () => {},
+    onSelect: selectCurrentItem,
+    onClose: closeMenu,
+    onSpace: () => {
+      switch (escapeSpaceState()) {
+        case 'single':
+        case 'start':
+          closeMenu();
+          return true;
+        case null:
+          setEscapeSpaceState('single');
+          return false;
+      }
+      return false;
+    },
+    onOtherKey: () => {
+      setEscapeSpaceState(null);
+    },
+  });
+
+  onMount(() => {
     const focusOut = () => {
-      props.editor.dispatchCommand(CLOSE_ACTION_SEARCH_COMMAND, undefined);
-      setIsOpen(false);
+      closeMenu();
     };
     document.addEventListener('focusout', focusOut);
     onCleanup(() => {
@@ -268,8 +288,7 @@ export function ActionMenu(props: {
   });
 
   const clickOutsideHandler = () => {
-    props.editor.dispatchCommand(CLOSE_ACTION_SEARCH_COMMAND, undefined);
-    setIsOpen(false);
+    closeMenu();
   };
 
   const floatWithElementProps = () =>
@@ -286,6 +305,7 @@ export function ActionMenu(props: {
           selection: untrack(mountSelection),
           reactiveOnContainer: props.editor.getRootElement(),
           useBlockBoundary: props.useBlockBoundary,
+          onAvailableHeight: setMenuAvailableHeight,
         }
       : undefined;
 
@@ -297,12 +317,22 @@ export function ActionMenu(props: {
           use:floatWithElement={floatWithElementProps()}
           use:floatWithSelection={floatWithSelectionProps()}
           use:clickOutside={clickOutsideHandler}
+          on:touchstart={(e) => e.stopPropagation()}
           ref={menuRef}
         >
-          <div class="relative overflow-hidden ring-1 ring-edge bg-menu shadow-xl py-2">
-            {inner()}
-          </div>
-          <BozzyBracketInnerSibling animOnOpen={true} />
+          <Panel depth={2} active class="py-2">
+            <div
+              class="overflow-y-auto scrollbar-hidden"
+              style={{
+                'max-height':
+                  contentMaxHeight() !== undefined
+                    ? `${contentMaxHeight()}px`
+                    : undefined,
+              }}
+            >
+              {inner()}
+            </div>
+          </Panel>
         </div>
       </ScopedPortal>
     </Show>

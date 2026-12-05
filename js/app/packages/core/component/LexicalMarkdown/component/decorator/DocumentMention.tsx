@@ -1,3 +1,4 @@
+import { URL_PARAMS as CHANNEL_PARAMS } from '@block-channel/constants';
 import {
   type BlockAlias,
   type BlockName,
@@ -10,34 +11,39 @@ import {
   PopupPreview,
 } from '@core/component/DocumentPreview';
 import { EntityIcon } from '@core/component/EntityIcon';
-import { resolveBlockAlias, verifyBlockName } from '@core/constant/allBlocks';
-import { ENABLE_BLOCK_IN_BLOCK } from '@core/constant/featureFlags';
-import { isTouchDevice } from '@core/mobile/isTouchDevice';
-import { canNestBlock } from '@core/orchestrator';
+import { HoverCard } from '@core/component/HoverCard';
+import { useItemPreviewData } from '@core/component/ItemPreview';
+import { PropertyValueIcon } from '@core/component/Properties/component/propertyValue/PropertyValueIcon';
+import { SYSTEM_PROPERTY_IDS } from '@core/component/Properties/constants';
+import { useEntityProperties } from '@core/component/Properties/hooks';
+import { UserIcon } from '@core/component/UserIcon';
 import {
-  isAccessiblePreviewItem,
-  type PreviewChannelAccess,
-  type PreviewDocumentAccess,
-  type PreviewItem,
-  type PreviewItemAccess,
-  type PreviewItemNoAccess,
-  type PreviewProjectAccess,
-  useItemPreview,
-} from '@core/signal/preview';
+  itemToBlockName,
+  resolveBlockAlias,
+  verifyBlockName,
+} from '@core/constant/allBlocks';
+import { ENABLE_BLOCK_IN_BLOCK } from '@core/constant/featureFlags';
+import { canNestBlock } from '@core/orchestrator';
+import { formatDate } from '@core/util/date';
 import { matches } from '@core/util/match';
+import { openInNewSplitForMention } from '@core/util/openInNewSplit';
 import { useSplitNavigationHandler } from '@core/util/useSplitNavigationHandler';
 import EyeSlashDuo from '@icon/duotone/eye-slash-duotone.svg';
 import TrashSimple from '@icon/duotone/trash-simple-duotone.svg';
-import LoadingSpinner from '@icon/regular/spinner.svg';
 import {
   $convertMentionToCard,
   $isDocumentMentionNode,
   DocumentCardNode,
   type DocumentMentionDecoratorProps,
 } from '@lexical-core';
+import {
+  type ItemEntity,
+  isAccessiblePreviewItem,
+  type PreviewItemNoAccess,
+  useItemPreview,
+} from '@queries/preview';
 import { blockNameToItemType } from '@service-storage/client';
 import { createCallback } from '@solid-primitives/rootless';
-import { debounce } from '@solid-primitives/scheduled';
 import {
   $getNodeByKey,
   COMMAND_PRIORITY_NORMAL,
@@ -51,16 +57,31 @@ import {
   createSignal,
   Match,
   Show,
+  Suspense,
   Switch,
   useContext,
 } from 'solid-js';
 import { LexicalWrapperContext } from '../../context/LexicalWrapperContext';
-import { floatWithElement } from '../../directive/floatWithElement';
 import { autoRegister, UPDATE_DOCUMENT_NAME_COMMAND } from '../../plugins';
 import { openDocument } from '../core/BlockLink';
 import { MentionTooltip } from './MentionTooltip';
 
-false && floatWithElement;
+// Time threshold for showing fallback state for recently created mentions (1 minute)
+const RECENT_MENTION_THRESHOLD_MS = 1 * 60 * 1000;
+
+/**
+ * Determine if we should use fallback data for a mention due to stale preview cache.
+ * This happens when a mention is very recent and the preview API returns does_not_exist
+ * (likely due to cache staleness rather than actual deletion).
+ */
+function shouldUseFallbackForRecentMention(
+  previewItem: { loading: boolean; access?: string },
+  isRecent: boolean
+): boolean {
+  return (
+    !previewItem.loading && previewItem.access === 'does_not_exist' && isRecent
+  );
+}
 
 function MentionContainer(props: {
   icon: JSX.Element;
@@ -81,118 +102,213 @@ function MentionContainer(props: {
   );
 }
 
-function Spinner() {
-  return (
-    <div class="animate-spin">
-      <LoadingSpinner />
-    </div>
+function InlineTaskProperties(props: { taskId: string }) {
+  const { properties, isLoading } = useEntityProperties(
+    props.taskId,
+    'TASK',
+    false
   );
-}
 
-function Loading(props: { collapsed?: boolean }) {
-  return (
-    <MentionContainer
-      icon={<Spinner />}
-      text={props.collapsed ? '' : 'Loading'}
-    />
+  const statusOptionId = createMemo(() => {
+    const p = properties().find(
+      (p) => p.propertyDefinitionId === SYSTEM_PROPERTY_IDS.STATUS
+    );
+    return p?.valueType === 'SELECT_STRING' ? p.value?.[0] : undefined;
+  });
+
+  const priorityOptionId = createMemo(() => {
+    const p = properties().find(
+      (p) => p.propertyDefinitionId === SYSTEM_PROPERTY_IDS.PRIORITY
+    );
+    return p?.valueType === 'SELECT_STRING' ? p.value?.[0] : undefined;
+  });
+
+  const firstAssigneeId = createMemo(() => {
+    const p = properties().find(
+      (p) => p.propertyDefinitionId === SYSTEM_PROPERTY_IDS.ASSIGNEES
+    );
+    return p?.valueType === 'ENTITY' ? p.value?.[0]?.entity_id : undefined;
+  });
+
+  const hasAny = createMemo(
+    () =>
+      !isLoading() &&
+      !!(statusOptionId() || priorityOptionId() || firstAssigneeId())
   );
-}
 
-type AccessiblePreviewItem =
-  | PreviewItemAccess
-  | PreviewProjectAccess
-  | PreviewDocumentAccess
-  | PreviewChannelAccess;
-
-function isAccessible(item: PreviewItem): item is AccessiblePreviewItem {
-  return isAccessiblePreviewItem(item);
+  return (
+    <Show when={hasAny()}>
+      <span class="inline-flex items-center gap-1 mx-1 align-middle relative top-[-0.05em]">
+        <Show when={statusOptionId()}>
+          {(id) => <PropertyValueIcon optionId={id()} class="size-3" />}
+        </Show>
+        <Show when={priorityOptionId()}>
+          {(id) => <PropertyValueIcon optionId={id()} class="size-3" />}
+        </Show>
+        <Show when={firstAssigneeId()}>
+          {(id) => (
+            <span class="inline-flex ml-0.5 size-3.25">
+              <UserIcon
+                id={id()}
+                isDeleted={false}
+                size="fill"
+                suppressClick
+                showTooltip={false}
+              />
+            </span>
+          )}
+        </Show>
+      </span>
+    </Show>
+  );
 }
 
 function InlinePreview(props: {
-  item: () => PreviewItem;
+  entity: ItemEntity;
   blockName: BlockName | BlockAlias;
   blockParams: Record<string, string>;
   theme?: EditorThemeClasses;
   collapsed?: boolean;
+  documentName?: string;
+  createdAt?: number;
+  isRecentMention: () => boolean;
 }) {
+  const { item, ItemEntityIcon } = useItemPreviewData(() => props.entity);
+
+  const shouldShowFallback = createMemo(() => {
+    return (
+      shouldUseFallbackForRecentMention(item(), props.isRecentMention()) &&
+      props.documentName
+    );
+  });
   return (
     <Switch>
-      <Match when={props.item().loading}>
-        <Loading />
+      <Match when={item().loading}>
+        <MentionContainer
+          icon={
+            <EntityIcon
+              targetType={props.blockName as any}
+              size="fill"
+              class="animate-pulse"
+            />
+          }
+          text={
+            <span
+              data-document-mention="true"
+              data-document-id={props.entity.id}
+              data-block-name={props.blockName}
+              data-document-name={props.documentName}
+              class="opacity-50"
+            >
+              <Show when={props.documentName} fallback={'Loading...'}>
+                {(name) => name().replaceAll('\n', ' ').trim()}
+              </Show>
+            </span>
+          }
+          collapsed={props.collapsed}
+        />
       </Match>
-      <Match when={matches(props.item(), isAccessible)}>
-        {(accessibleItem) => {
-          const { type, fileType, channelType, subType } = accessibleItem();
-          return (
-            <MentionContainer
-              icon={
+      <Match when={shouldShowFallback()}>
+        <MentionContainer
+          icon={<EntityIcon targetType={props.blockName as any} size="fill" />}
+          text={
+            <span
+              data-document-mention="true"
+              data-document-id={props.entity.id}
+              data-block-name={props.blockName}
+              data-document-name={props.documentName}
+            >
+              <Show when={props.documentName} fallback={'Unknown'}>
+                {(name) => name().replaceAll('\n', ' ').trim()}
+              </Show>
+              <span class="relative text-[0.8em] text-current/50 rounded-xs">
+                {(() => {
+                  const accessories = mentionsAccessories(
+                    props.blockName as BlockName,
+                    props.blockParams
+                  );
+                  if (accessories) {
+                    return (
+                      <>
+                        {` ${accessories.note ?? ''}`}
+                        {getMentionsIcon(accessories.icon)}
+                      </>
+                    );
+                  }
+                })()}
+              </span>
+            </span>
+          }
+          collapsed={props.collapsed}
+        />
+      </Match>
+      <Match when={matches(item(), isAccessiblePreviewItem)}>
+        {(accessibleItem) => (
+          <MentionContainer
+            icon={
+              <ItemEntityIcon
+                size="fill"
+                theme={
+                  accessibleItem().type !== 'channel' &&
+                  props.theme?.['document-mention'] === 'chat-blue'
+                    ? 'monochrome'
+                    : undefined
+                }
+              />
+            }
+            text={
+              <span
+                data-document-mention="true"
+                data-document-id={accessibleItem().id}
+                data-block-name={props.blockName}
+                data-document-name={accessibleItem().name}
+              >
+                {accessibleItem().name.replaceAll('\n', ' ').trim()}
                 <Show
-                  when={type === 'channel'}
-                  fallback={
-                    <EntityIcon
-                      targetType={
-                        type === 'document' ? (subType?.type ?? fileType) : type
-                      }
-                      size="fill"
-                      theme={
-                        props.theme?.['document-mention'] === 'chat-blue'
-                          ? 'monochrome'
-                          : undefined
-                      }
-                    />
+                  when={
+                    accessibleItem().type === 'call' &&
+                    accessibleItem().updatedAt
                   }
                 >
-                  <EntityIcon
-                    size="fill"
-                    targetType={
-                      channelType === 'direct_message'
-                        ? 'directMessage'
-                        : channelType === 'organization'
-                          ? 'company'
-                          : 'channel'
-                    }
-                  />
+                  {(timeStamp) => {
+                    return (
+                      <span class="text-current/50 text-[0.8em]">
+                        {` ${formatDate(timeStamp(), { showTime: true })}`}
+                      </span>
+                    );
+                  }}
                 </Show>
-              }
-              text={
-                <span
-                  data-document-mention="true"
-                  data-document-id={accessibleItem().id}
-                  data-block-name={props.blockName}
-                  data-document-name={accessibleItem().name}
-                >
-                  {accessibleItem().name.replaceAll('\n', ' ').trim()}
-                  <span class="relative text-[0.8em] text-current/50 rounded-xs">
-                    {(() => {
-                      const accessories = mentionsAccessories(
-                        props.blockName as BlockName,
-                        props.blockParams
+                <span class="relative text-[0.8em] text-current/50 rounded-xs">
+                  {(() => {
+                    const accessories = mentionsAccessories(
+                      props.blockName as BlockName,
+                      props.blockParams
+                    );
+                    if (accessories) {
+                      return (
+                        <>
+                          {` ${accessories.note ?? ''}`}
+                          {getMentionsIcon(accessories.icon)}
+                        </>
                       );
-                      if (accessories) {
-                        return (
-                          <>
-                            {` ${accessories.note ?? ''}`}
-                            {getMentionsIcon(accessories.icon)}
-                          </>
-                        );
-                      }
-                    })()}
-                  </span>
+                    }
+                  })()}
                 </span>
-              }
-              collapsed={props.collapsed}
-            />
-          );
-        }}
+                <Show when={props.blockName === 'task'}>
+                  <Suspense>
+                    <InlineTaskProperties taskId={accessibleItem().id} />
+                  </Suspense>
+                </Show>
+              </span>
+            }
+            collapsed={props.collapsed}
+          />
+        )}
       </Match>
-      <Match
-        when={(props.item() as PreviewItemNoAccess).access === 'no_access'}
-      >
+      <Match when={(item() as PreviewItemNoAccess).access === 'no_access'}>
         <MentionContainer icon={<EyeSlashDuo />} text="No Access" />
       </Match>
-      <Match
-        when={(props.item() as PreviewItemNoAccess).access === 'does_not_exist'}
-      >
+      <Match when={(item() as PreviewItemNoAccess).access === 'does_not_exist'}>
         <MentionContainer icon={<TrashSimple />} text="Deleted" />
       </Match>
     </Switch>
@@ -200,6 +316,37 @@ function InlinePreview(props: {
 }
 
 export function DocumentMention(props: DocumentMentionDecoratorProps) {
+  const lexicalWrapper = useContext(LexicalWrapperContext);
+  if (lexicalWrapper?.skipPreviewFetch) {
+    return <DocumentMentionStatic {...props} />;
+  }
+  return (
+    <Suspense>
+      <DocumentMentionInner {...props} />
+    </Suspense>
+  );
+}
+
+/** Lightweight mention display that skips all backend fetches. Uses only the stored name. */
+function DocumentMentionStatic(props: DocumentMentionDecoratorProps) {
+  return (
+    <MentionContainer
+      icon={<EntityIcon targetType={props.blockName as any} size="fill" />}
+      text={
+        <span
+          data-document-mention="true"
+          data-document-id={props.documentId}
+          data-block-name={props.blockName}
+          data-document-name={props.documentName}
+        >
+          {props.documentName ?? props.documentId}
+        </span>
+      }
+    />
+  );
+}
+
+export function DocumentMentionInner(props: DocumentMentionDecoratorProps) {
   const currentBlockId = useMaybeBlockId();
   const currentBlockName = useMaybeBlockName();
 
@@ -207,14 +354,19 @@ export function DocumentMention(props: DocumentMentionDecoratorProps) {
   const editor = lexicalWrapper?.editor;
   const selection = () => lexicalWrapper?.selection;
 
-  let inlinePreviewRef!: HTMLSpanElement;
-
   const [isCollapsed, setIsCollapsed] = createSignal<boolean>(
     props.collapsed ?? false
   );
 
   const isCollapsable = createMemo(() => {
     return lexicalWrapper?.isInteractable() ?? false;
+  });
+
+  // Check if this is a recently created mention that we should show fallback for
+  const isRecentMention = createMemo(() => {
+    if (!props.createdAt) return false;
+    const age = Date.now() - props.createdAt;
+    return age < RECENT_MENTION_THRESHOLD_MS;
   });
 
   const showEmbedOption = createMemo(() => {
@@ -229,16 +381,26 @@ export function DocumentMention(props: DocumentMentionDecoratorProps) {
     return canNestBlock(resolveBlockAlias(blockName), currentBlockName);
   });
 
-  const previewType = () =>
-    blockNameToItemType(verifyBlockName(props.blockName));
+  const itemEntity = (): ItemEntity => {
+    const previewType = blockNameToItemType(verifyBlockName(props.blockName));
+    const baseEntity = {
+      id: props.documentId,
+      type: previewType,
+    };
+    if (
+      previewType === 'channel' &&
+      props.blockParams &&
+      CHANNEL_PARAMS.message in props.blockParams
+    ) {
+      return {
+        ...baseEntity,
+        messageId: props.blockParams[CHANNEL_PARAMS.message],
+      };
+    }
+    return baseEntity;
+  };
 
-  const [item] = useItemPreview({
-    id: props.documentId,
-    type: previewType(),
-  });
-
-  const [popupOpen, setPopupOpen] = createSignal(false);
-  const debouncedSetPreviewOpen = debounce(setPopupOpen, 100);
+  const [item] = useItemPreview(itemEntity);
 
   const isSelectedAsNode = createMemo(() => {
     const sel = selection();
@@ -246,12 +408,20 @@ export function DocumentMention(props: DocumentMentionDecoratorProps) {
     return sel.type === 'node' && sel.nodeKeys.has(props.key);
   });
 
+  const resolvedBlockName = createMemo(() => {
+    const i = item();
+    if (!i.loading && i.access === 'access') {
+      return itemToBlockName(i) ?? props.blockName;
+    }
+    return props.blockName;
+  });
+
   const open = createCallback((e: MouseEvent | KeyboardEvent | null) => {
     openDocument(
-      props.blockName,
+      resolvedBlockName(),
       props.documentId,
       props.blockParams,
-      e?.altKey ?? false
+      openInNewSplitForMention(e?.shiftKey, e != null)
     );
   });
 
@@ -289,11 +459,14 @@ export function DocumentMention(props: DocumentMentionDecoratorProps) {
         });
       });
     } else if (i.access === 'does_not_exist') {
-      setTimeout(() => {
-        editor?.dispatchCommand(UPDATE_DOCUMENT_NAME_COMMAND, {
-          [props.documentId]: 'Deleted',
+      // Don't update to "Deleted" if this is a recent mention
+      if (!isRecentMention()) {
+        setTimeout(() => {
+          editor?.dispatchCommand(UPDATE_DOCUMENT_NAME_COMMAND, {
+            [props.documentId]: 'Deleted',
+          });
         });
-      });
+      }
     }
   });
 
@@ -318,78 +491,52 @@ export function DocumentMention(props: DocumentMentionDecoratorProps) {
 
   const navHandlers = useSplitNavigationHandler<HTMLSpanElement>((e) => {
     e.stopPropagation();
-    if (matches(item(), (i) => !i.loading && i.access === 'access')) {
+    const i = item();
+    if (
+      !i.loading &&
+      (i.access === 'access' ||
+        shouldUseFallbackForRecentMention(i, isRecentMention()))
+    ) {
       open(e);
     }
   });
 
   return (
-    <>
-      <span class="relative">
-        <span
-          class="w-full h-full py-0.5 cursor-default rounded-xs hover:bg-hover focus:bg-active"
-          classList={{
-            'bg-active text-ink bracket bracket-offset-2': isSelectedAsNode(),
-          }}
-          style={{
-            'user-select': 'inherit',
-          }}
-          ref={inlinePreviewRef}
-          onMouseEnter={() => {
-            if (!isTouchDevice()) {
-              debouncedSetPreviewOpen(true);
-            }
-          }}
-          onMouseLeave={() => {
-            if (!isTouchDevice()) {
-              debouncedSetPreviewOpen.clear();
-              debouncedSetPreviewOpen(false);
-            }
-          }}
-          ontouchstart={(e) => {
-            if (isTouchDevice()) {
-              e.preventDefault();
-            }
-          }}
-          ontouchend={(e) => {
-            if (isTouchDevice()) {
-              e.preventDefault();
-              if (matches(item(), (i) => !i.loading && i.access === 'access')) {
-                open(null);
-              }
-            }
-          }}
-          {...navHandlers}
-        >
-          <Switch>
-            <Match when={item().loading}>
-              <Loading collapsed={isCollapsed()} />
-            </Match>
-            <Match when={item()}>
-              <InlinePreview
-                item={item}
-                blockName={verifyBlockName(props.blockName)}
-                blockParams={props.blockParams || {}}
-                theme={props.theme}
-                collapsed={isCollapsed()}
-              />
-            </Match>
-          </Switch>
+    <HoverCard
+      trigger={
+        <span class="relative">
+          <span
+            class="w-full h-full py-0.5 cursor-default rounded-xs hover:bg-hover focus:bg-active"
+            classList={{
+              'bg-active text-ink': isSelectedAsNode(),
+            }}
+            style={{
+              'user-select': 'inherit',
+            }}
+            {...navHandlers}
+          >
+            <Switch>
+              <Match when={item()}>
+                <InlinePreview
+                  entity={itemEntity()}
+                  blockName={verifyBlockName(props.blockName)}
+                  blockParams={props.blockParams || {}}
+                  theme={props.theme}
+                  collapsed={isCollapsed()}
+                  documentName={props.documentName}
+                  createdAt={props.createdAt}
+                  isRecentMention={isRecentMention}
+                />
+              </Match>
+            </Switch>
+          </span>
+          <MentionTooltip show={isSelectedAsNode()} text="Open" />
         </span>
-        <MentionTooltip show={isSelectedAsNode()} text="Open" />
-      </span>
-
-      <Show when={popupOpen()}>
+      }
+      content={
         <PopupPreview
-          item={item}
-          floatRef={inlinePreviewRef}
-          mouseEnter={() => {
-            debouncedSetPreviewOpen(true);
-          }}
-          mouseLeave={() => {
-            debouncedSetPreviewOpen.clear();
-            debouncedSetPreviewOpen(false);
-          }}
+          mouseEnter={() => {}}
+          mouseLeave={() => {}}
           delete={editor?.isEditable() ? deleteMention : undefined}
           collapseInfo={{
             isCollapsed: isCollapsed(),
@@ -407,6 +554,12 @@ export function DocumentMention(props: DocumentMentionDecoratorProps) {
           }}
           documentInfo={{
             id: props.documentId,
+            name: (() => {
+              const i = item();
+              return shouldUseFallbackForRecentMention(i, isRecentMention())
+                ? props.documentName
+                : undefined;
+            })(),
             type: verifyBlockName(props.blockName),
             params: props.blockParams ?? {},
             isOpenable: currentBlockId !== props.documentId,
@@ -416,8 +569,12 @@ export function DocumentMention(props: DocumentMentionDecoratorProps) {
             showPreview: showEmbedOption(),
             handlePreviewToggle: convertToCard,
           }}
+          useFallbackData={shouldUseFallbackForRecentMention(
+            item(),
+            isRecentMention()
+          )}
         />
-      </Show>
-    </>
+      }
+    />
   );
 }

@@ -1,41 +1,79 @@
-import {
-  updateUserAuth,
-  useAuthUserInfo,
-  useIsAuthenticated,
-} from '@core/auth';
-import { ENABLE_NAME_IN_LOGIN } from '@core/constant/featureFlags';
-import { setActiveModal } from '@core/signal/activeModal';
-import type { RedirectLocation } from '@core/util/authRedirect';
+import { cn } from '@ui/utils/classname';
 import { unsetTokenPromise } from '@core/util/fetchWithToken';
 import { isOk } from '@core/util/maybeResult';
 import { authServiceClient } from '@service-auth/client';
-import { gqlServiceClient, updateUserInfo } from '@service-gql/client';
-import { Navigate, useLocation, useSearchParams } from '@solidjs/router';
+import {
+  invalidateAllAfterLogin,
+  invalidateUserInfo,
+} from '@queries/auth/user-info';
+import { useNavigate, useSearchParams } from '@solidjs/router';
 import {
   createEffect,
   createSignal,
   Match,
   onCleanup,
+  onMount,
   Show,
   Switch,
 } from 'solid-js';
-import { updateCookie } from '../../util/updateCookie';
 import { EmailForm } from './EmailForm';
 import { LoginOptions } from './LoginOptions';
-import { Input, identifyUser, Stage } from './Shared';
-import ThreeWireframe from './ThreeWireframe';
+import { Stage } from './Shared';
 import { VerifyForm } from './VerifyForm';
+import { virtualKeyboardVisible } from '@core/mobile/virtualKeyboard';
+import { useAnalytics } from '@app/component/analytics-context';
+import { detect } from 'detect-browser';
+import { useUserInfo } from '@queries/auth';
+import { Panel } from '@ui';
+import { PcNoiseGrid } from '@core/component/PcNoiseGrid';
+import LogoIcon from '@macro-icons/macro-logo.svg';
+import { useEmailLinks } from '@core/email-link';
+import { LoadingBlock } from '@core/component/LoadingBlock';
+
+function PostLoginRedirect() {
+  const navigate = useNavigate();
+  const { initEmailLink } = useEmailLinks();
+
+  onMount(async () => {
+    await initEmailLink().match(
+      () => {},
+      (err) => {
+        if (err.tag !== 'AlreadyInitialized') {
+          console.error('Failed to init email link on login', err);
+        }
+      }
+    );
+    navigate('/', { replace: true });
+  });
+
+  return <LoadingBlock />;
+}
 
 export function Login() {
-  const [, { refetch: refetchAuthUserInfo }] = useAuthUserInfo();
   const [stage, setStage] = createSignal(Stage.None);
-  const location = useLocation<RedirectLocation>();
-  const authenticated = useIsAuthenticated();
+  const userInfo = useUserInfo();
   const [searchParams] = useSearchParams();
+  const analytics = useAnalytics();
+
+  onMount(() => {
+    analytics.pageView('login');
+  });
+
+  const identifyUser = () => {
+    const user = userInfo();
+
+    if (!user || !user.authenticated) return;
+
+    const platform = detect(navigator.userAgent);
+    analytics.identify(user.id, {
+      email: user.email,
+      os: platform?.os?.replaceAll(' ', ''),
+    });
+  };
 
   createEffect(() => {
-    if (authenticated()) {
-      identifyUser();
+    if (userInfo()?.authenticated) {
+      invalidateUserInfo().then(identifyUser);
     }
   });
 
@@ -43,85 +81,128 @@ export function Login() {
     if (searchParams.email) {
       setStage(Stage.Email);
     }
-    // block copied from Mobile.tsx
-    if (
-      searchParams.session_code &&
-      typeof searchParams.session_code === 'string'
-    ) {
-      const session_code = searchParams.session_code;
+    // token may be an array if the redirect URL contained duplicate token params;
+    // take the last one as it is the most recently appended by the auth service
+    const rawToken = searchParams.token;
+    const session_code = Array.isArray(rawToken)
+      ? rawToken[rawToken.length - 1]
+      : rawToken;
+    if (session_code && typeof session_code === 'string') {
       console.log({ session_code });
       unsetTokenPromise();
-      authServiceClient.getUserInfo.invalidate();
-      gqlServiceClient.getUserInfo.invalidate();
-      authServiceClient.sessionLogin({ session_code }).then((res) => {
+      authServiceClient.sessionLogin({ session_code }).then(async (res) => {
         console.log({ res });
         if (isOk(res)) {
-          updateUserAuth();
-          updateUserInfo();
+          await invalidateAllAfterLogin();
+          await initEmailLink().match(
+            () => {},
+            (err) => {
+              if (err.tag !== 'AlreadyInitialized') {
+                console.error('Failed to init email link on login', err);
+              }
+            }
+          );
         }
       });
     }
   });
 
+  const { initEmailLink } = useEmailLinks();
+
   const onComplete = async () => {
-    const currentDate = new Date();
-    const oneYearFromNow = new Date(
-      currentDate.setFullYear(currentDate.getFullYear() + 1)
-    );
-    setActiveModal();
     unsetTokenPromise();
-    gqlServiceClient.getUserInfo.invalidate();
-    authServiceClient.getUserInfo.invalidate();
-    const [err, userInfo] = (await refetchAuthUserInfo()) ?? [];
-    if (
-      !err &&
-      userInfo?.authenticated &&
-      location.state?.originalLocation &&
-      location.state.originalLocation.pathname !== location.pathname
-    ) {
-      updateCookie('login', 'true', {
-        expires: oneYearFromNow,
-        maxAge: 31536000, // one year in seconds
-        sameSite: 'Lax',
-        path: '/',
-      });
-      await identifyUser();
-    }
+    await invalidateAllAfterLogin();
+    await initEmailLink().match(
+      () => {},
+      (err) => {
+        if (err.tag !== 'AlreadyInitialized') {
+          console.error('Failed to init email link on login', err);
+        }
+      }
+    );
+    const user = userInfo();
+
+    if (!user || !user.authenticated) return;
+
+    analytics.track('login', {
+      method: 'email',
+    });
+    identifyUser();
   };
 
   onCleanup(() => {
     setStage(Stage.Email);
   });
 
-  createEffect(() => {
-    if (stage() === Stage.Done) {
+  const onStageChange = (next: Stage) => {
+    if (next === Stage.Done) {
       onComplete();
     }
-  });
+    setStage(next);
+  };
 
   return (
-    <Show when={!authenticated()} fallback={<Navigate href="/" />}>
-      <div class="grid w-full h-[100dvh] items-center justify-center font-mono text-[15px]">
-        <div class="grid w-min bg-[var(--color-surface)]">
-          {ENABLE_NAME_IN_LOGIN && (
-            <div class="flex py-2 border-edge items-end justify-start overflow-hidden">
-              <Input id="name" placeholder="Your full name" />
+    <Show when={!userInfo()?.authenticated} fallback={<PostLoginRedirect />}>
+      <div class="flex items-center justify-center h-full w-full p-8 overflow-hidden relative">
+        <style>{
+          /*css*/ `
+          @keyframes login-fade-up {
+            from { opacity: 0; transform: translateY(8px); }
+            to   { opacity: 1; transform: translateY(0); }
+          }
+          .login-card {
+            animation: login-fade-up 300ms ease-out both;
+          }
+          .login-stagger > * {
+            animation: login-fade-up 300ms ease-out both;
+          }
+          .login-stagger > *:nth-child(1) { animation-delay: 50ms; }
+          .login-stagger > *:nth-child(2) { animation-delay: 120ms; }
+          .login-stagger > *:nth-child(3) { animation-delay: 190ms; }
+          .login-stagger > *:nth-child(4) { animation-delay: 260ms; }
+          .login-stagger > *:nth-child(5) { animation-delay: 330ms; }
+        `
+        }</style>
+        <div class="inset-0 absolute text-edge bg-panel opacity-10 -z-1">
+          <PcNoiseGrid
+            cellSize={30}
+            warp={0}
+            crunch={0.2}
+            freq={0.001}
+            size={[0, 0.3]}
+            rounding={0}
+            fill={0}
+            stroke={1}
+            speed={[0.017, 0.209]}
+          />
+        </div>
+
+        <div class="w-full max-w-105 login-card">
+          <Panel depth={1}>
+            <div class="login-stagger">
+              <div
+                class={cn(
+                  'flex items-center justify-center py-10',
+                  virtualKeyboardVisible() && 'hidden'
+                )}
+              >
+                <LogoIcon class="size-20 text-accent" />
+              </div>
+              <div class="w-full">
+                <Switch>
+                  <Match when={stage() === Stage.None}>
+                    <LoginOptions setStage={onStageChange} />
+                  </Match>
+                  <Match when={stage() === Stage.Email}>
+                    <EmailForm setStage={onStageChange} />
+                  </Match>
+                  <Match when={stage() === Stage.Verify}>
+                    <VerifyForm setStage={onStageChange} />
+                  </Match>
+                </Switch>
+              </div>
             </div>
-          )}
-          <div class="border border-dashed border-[var(--color-ink)] box-border w-[350px]">
-            <ThreeWireframe src="m" scale={9.5} clockwise={false} />
-          </div>
-          <Switch>
-            <Match when={stage() === Stage.None}>
-              <LoginOptions setStage={setStage} />
-            </Match>
-            <Match when={stage() === Stage.Email}>
-              <EmailForm setStage={setStage} />
-            </Match>
-            <Match when={stage() === Stage.Verify}>
-              <VerifyForm setStage={setStage} />
-            </Match>
-          </Switch>
+          </Panel>
         </div>
       </div>
     </Show>

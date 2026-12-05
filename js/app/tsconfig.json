@@ -1,6 +1,7 @@
 {
   "include": [
-    "./packages/**/*"
+    "./packages/**/*",
+    "../lexical-core/**/*"
   ],
   "exclude": [
     "./node_module/**/*",
@@ -9,6 +10,7 @@
     "./packages/block-code/scripts/**/*",
     "./packages/service-clients/service-sync/scripts/**/*",
     "./packages/loro-mirror/packages/react/**/*",
+    "../lexical-core/tests/**/*"
   ],
   "compilerOptions": {
     "noImplicitAny": true,
@@ -34,7 +36,7 @@
     "declarationMap": true,
     "forceConsistentCasingInFileNames": true,
     "resolveJsonModule": true,
-    "noEmit": true,
+    "emitDeclarationOnly": true,
     "isolatedModules": true,
     "sourceMap": true,
     "preserveWatchOutput": true,
@@ -44,7 +46,9 @@
       "vite-plugin-solid-svg/types-component-solid",
       "vite/client",
       "vite-plugin-solid-svg/types",
-      "wicg-file-system-access"
+      "wicg-file-system-access",
+      "@types/gtag.js",
+      "@types/facebook-pixel"
     ],
     "composite": true,
     "incremental": true,
@@ -62,7 +66,7 @@
         "./packages/tauri/src"
       ],
       "@icon/*": [
-        "./node_modules/@phosphor-icons/core/assets/*"
+        "../node_modules/@phosphor-icons/core/assets/*"
       ],
       "@block-canvas/*": [
         "./packages/block-canvas/*"
@@ -72,9 +76,6 @@
       ],
       "@block-project/*": [
         "./packages/block-project/*"
-      ],
-      "@service-gql/*": [
-        "./packages/service-clients/service-gql/*"
       ],
       "@service-auth/*": [
         "./packages/service-clients/service-auth/*"
@@ -91,11 +92,11 @@
       "@service-static-files/*": [
         "./packages/service-clients/service-static-files/*"
       ],
+      "@service-call/*": [
+        "./packages/service-clients/service-call/*"
+      ],
       "@service-cognition/*": [
         "./packages/service-clients/service-cognition/*"
-      ],
-      "@service-organization/*": [
-        "./packages/service-clients/service-organization/*"
       ],
       "@service-connection/*": [
         "./packages/service-clients/service-connection/*"
@@ -108,6 +109,9 @@
       ],
       "@service-unfurl/*": [
         "./packages/service-clients/service-unfurl/*"
+      ],
+      "@service-scheduled-action/*": [
+        "./packages/service-clients/service-scheduled-action/*"
       ],
       "@service-email/*": [
         "./packages/service-clients/service-email/*"
@@ -124,8 +128,17 @@
       "@block-code/*": [
         "./packages/block-code/*"
       ],
+      "@block-call/*": [
+        "./packages/block-call/*"
+      ],
       "@block-channel/*": [
         "./packages/block-channel/*"
+      ],
+      "@block-automation/*": [
+        "./packages/block-automation/*"
+      ],
+      "@channel/*": [
+        "./packages/channel/*"
       ],
       "@block-email/*": [
         "./packages/block-email/*"
@@ -176,10 +189,10 @@
         "./packages/websocket/*"
       ],
       "@lexical-core": [
-        "./packages/lexical-core/"
+        "../lexical-core/"
       ],
       "@lexical-core/*": [
-        "./packages/lexical-core/*"
+        "../lexical-core/*"
       ],
       "@baby-gl": [
         "./packages/baby-gl/"
@@ -199,11 +212,23 @@
       "@queries/*": [
         "./packages/queries/*"
       ],
+      "@ui": [
+        "./packages/ui/index.ts"
+      ],
       "@ui/*": [
         "./packages/ui/*"
-      ]
+      ],
+      "@theme/*": [
+        "./packages/theme/*"
+      ],
+      "@entity": [
+        "./packages/entity/src/index.ts"
+      ],
+      "@entity/*": [
+        "./packages/entity/src/*"
+      ],
     },
-    "rootDir": ".",
+    "rootDir": "..",
     "outDir": "./dist"
   },
   "references": [
@@ -233,6 +258,9 @@
     },
     {
       "path": "./packages/service-clients"
+    },
+    {
+      "path": "./packages/entity"
     }
   ]
 }

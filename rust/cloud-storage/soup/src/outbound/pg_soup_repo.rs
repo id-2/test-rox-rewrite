@@ -6,19 +6,20 @@ use crate::{
     outbound::pg_soup_repo::expanded::dynamic::ExpandedDynamicCursorArgs,
 };
 use either::Either;
-use models_soup::item::SoupItem;
-use sqlx::PgPool;
+use models_soup::{SoupProperty, item::SoupItem};
+use readonly_pool::ReadOnlyPool;
+use system_properties::SystemPropertyKey;
 
 mod expanded;
 mod unexpanded;
 
 pub struct PgSoupRepo {
-    inner: PgPool,
+    pool: ReadOnlyPool,
 }
 
 impl PgSoupRepo {
-    pub fn new(inner: PgPool) -> Self {
-        PgSoupRepo { inner }
+    pub fn new(pool: ReadOnlyPool) -> Self {
+        PgSoupRepo { pool }
     }
 }
 
@@ -34,7 +35,7 @@ impl SoupRepo for PgSoupRepo {
                 // Extract the EntityFilterAst from the tuple (Frecency, EntityFilterAst)
                 Either::Left(Either::Left(
                     expanded::dynamic::expanded_dynamic_cursor_soup(
-                        &self.inner,
+                        &self.pool.0,
                         ExpandedDynamicCursorArgs {
                             user_id: req.user_id,
                             limit: req.limit,
@@ -46,7 +47,7 @@ impl SoupRepo for PgSoupRepo {
             }
             SimpleSortQuery::ItemsFilter(ast) => Either::Left(Either::Right(
                 expanded::dynamic::expanded_dynamic_cursor_soup(
-                    &self.inner,
+                    &self.pool.0,
                     ExpandedDynamicCursorArgs {
                         user_id: req.user_id,
                         limit: req.limit,
@@ -57,7 +58,7 @@ impl SoupRepo for PgSoupRepo {
             )),
             SimpleSortQuery::FilterFrecency(f) => Either::Right(Either::Left(
                 expanded::by_cursor::no_frecency_expanded_generic_soup(
-                    &self.inner,
+                    &self.pool.0,
                     req.user_id,
                     req.limit,
                     f,
@@ -65,7 +66,7 @@ impl SoupRepo for PgSoupRepo {
             )),
             SimpleSortQuery::NoFilter(f) => Either::Right(Either::Right(
                 expanded::by_cursor::expanded_generic_cursor_soup(
-                    &self.inner,
+                    &self.pool.0,
                     req.user_id,
                     req.limit,
                     f,
@@ -85,7 +86,7 @@ impl SoupRepo for PgSoupRepo {
             }
             SimpleSortQuery::FilterFrecency(f) => Either::Right(Either::Left(
                 expanded::by_cursor::no_frecency_expanded_generic_soup(
-                    &self.inner,
+                    &self.pool.0,
                     req.user_id,
                     req.limit,
                     f,
@@ -93,7 +94,7 @@ impl SoupRepo for PgSoupRepo {
             )),
             SimpleSortQuery::NoFilter(f) => Either::Right(Either::Right(
                 unexpanded::by_cursor::unexpanded_generic_cursor_soup(
-                    &self.inner,
+                    &self.pool.0,
                     req.user_id,
                     req.limit,
                     f,
@@ -106,14 +107,21 @@ impl SoupRepo for PgSoupRepo {
         &self,
         req: AdvancedSortParams<'a>,
     ) -> impl Future<Output = Result<Vec<SoupItem>, Self::Err>> + Send {
-        expanded::by_ids::expanded_soup_by_ids(&self.inner, req.user_id, req.entities)
+        expanded::by_ids::expanded_soup_by_ids(&self.pool.0, req.user_id, req.entities)
     }
 
     fn unexpanded_soup_by_ids<'a>(
         &self,
         req: AdvancedSortParams<'a>,
     ) -> impl Future<Output = Result<Vec<SoupItem>, Self::Err>> + Send {
-        unexpanded::by_ids::unexpanded_soup_by_ids(&self.inner, req.user_id, req.entities)
+        unexpanded::by_ids::unexpanded_soup_by_ids(&self.pool.0, req.user_id, req.entities)
+    }
+
+    fn populate_properties(
+        &self,
+        items: &mut [SoupItem],
+    ) -> impl Future<Output = Result<(), Self::Err>> + Send {
+        populate_properties(&self.pool.0, items)
     }
 }
 
@@ -129,6 +137,58 @@ fn type_err<E: std::fmt::Display>(e: E) -> sqlx::Error {
     sqlx::Error::TypeNotFound {
         type_name: e.to_string(),
     }
+}
+
+/// Fetches and populates properties for a slice of SoupItems.
+///
+/// This helper collects entity references from items that support properties,
+/// fetches their properties in bulk, and assigns them to each item.
+/// Tasks use `EntityType::Task` while regular documents use `EntityType::Document`.
+#[tracing::instrument(err, skip(db, items))]
+pub(crate) async fn populate_properties(
+    db: &sqlx::PgPool,
+    items: &mut [SoupItem],
+) -> Result<(), sqlx::Error> {
+    let entity_refs = items
+        .iter()
+        .filter_map(|item| item.to_entity_reference())
+        .collect::<Vec<_>>();
+
+    if entity_refs.is_empty() {
+        return Ok(());
+    }
+
+    let property_ids = SystemPropertyKey::all_system_property_keys();
+    let mut properties_map =
+        properties_db_client::entity_properties::get::get_bulk_entity_properties_values_filtered(
+            db,
+            &entity_refs,
+            property_ids,
+        )
+        .await
+        .map_err(|e| sqlx::Error::Decode(Box::new(e)))?;
+
+    for item in items {
+        let props = match item {
+            SoupItem::Document(x) => properties_map.remove(&x.id.to_string()),
+            SoupItem::Project(x) => properties_map.remove(&x.id.to_string()),
+            SoupItem::EmailThread(x) => properties_map.remove(&x.thread.id.to_string()),
+            SoupItem::Chat(x) => properties_map.remove(&x.id.to_string()),
+            SoupItem::Channel(_) | SoupItem::Call(_) => None,
+        };
+        if let Some(props) = props {
+            let soup_props: Vec<SoupProperty> = props.into_iter().map(SoupProperty::from).collect();
+            match item {
+                SoupItem::Document(x) => x.properties = soup_props,
+                SoupItem::Project(x) => x.properties = soup_props,
+                SoupItem::EmailThread(x) => x.properties = soup_props,
+                SoupItem::Chat(x) => x.properties = soup_props,
+                SoupItem::Channel(_) | SoupItem::Call(_) => {}
+            }
+        }
+    }
+
+    Ok(())
 }
 
 /// this defines a macro which maps the soup query types for statically checked soup queries
@@ -171,6 +231,8 @@ macro_rules! map_soup_type {
                         r.sub_type,
                         r.is_completed,
                     ),
+                    deleted_at: r.deleted_at,
+                    properties: Default::default(),
                 },
             )),
             "chat" => Ok(::models_soup::item::SoupItem::Chat(
@@ -190,6 +252,8 @@ macro_rules! map_soup_type {
                     created_at: r.created_at,
                     updated_at: r.updated_at,
                     viewed_at: r.viewed_at,
+                    deleted_at: r.deleted_at,
+                    properties: Default::default(),
                 },
             )),
             "project" => Ok(::models_soup::item::SoupItem::Project(
@@ -208,6 +272,8 @@ macro_rules! map_soup_type {
                     created_at: r.created_at,
                     updated_at: r.updated_at,
                     viewed_at: r.viewed_at,
+                    deleted_at: r.deleted_at,
+                    properties: Default::default(),
                 },
             )),
             _ => Err(sqlx::Error::TypeNotFound {

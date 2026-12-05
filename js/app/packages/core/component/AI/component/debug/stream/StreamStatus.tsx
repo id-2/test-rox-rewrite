@@ -1,8 +1,9 @@
-import type { MessageStream } from '@service-cognition/websocket';
+import type { ChatMessageStream } from '@service-connection/stream';
+import { cn } from '@ui/utils/classname';
 import { Match, Switch } from 'solid-js';
 
 type Props = {
-  stream: () => MessageStream | undefined;
+  stream: () => ChatMessageStream | undefined;
 };
 
 export function StreamStatus(props: Props) {
@@ -21,10 +22,6 @@ export function StreamStatus(props: Props) {
                 <Dot active={stream().isDone()} />
                 <span>isDone: {String(stream().isDone())}</span>
               </div>
-              <div class="flex items-center space-x-2">
-                <Dot active={stream().isErr()} />
-                <span>isErr: {String(stream().isErr())}</span>
-              </div>
             </div>
           )}
         </Match>
@@ -39,7 +36,10 @@ export function StreamStatus(props: Props) {
 function Dot(props: { active: boolean }) {
   return (
     <div
-      class={`w-3 h-3 rounded-full border border-edge ${props.active ? 'bg-accent' : ''}`}
+      class={cn(
+        'w-3 h-3 rounded-full border border-edge',
+        props.active && 'bg-accent'
+      )}
     />
   );
 }

@@ -1,18 +1,14 @@
-import { useChannelName } from '@core/component/ChannelsProvider';
+import { useChannelName } from '@core/context/channels';
 import { EntityIcon as CoreEntityIcon } from '@core/component/EntityIcon';
 import { UserIcon } from '@core/component/UserIcon';
 import { fileTypeToBlockName } from '@core/constant/allBlocks';
-import {
-  isAccessiblePreviewItem,
-  type PreviewItem,
-  type PreviewItemAccess,
-  useItemPreview,
-} from '@core/signal/preview';
+import { isAccessiblePreviewItem, useItemPreview } from '@queries/preview';
 import { tryMacroId, useDisplayName } from '@core/user';
 import type { EntityType } from '@service-properties/generated/schemas/entityType';
 import { type Accessor, createMemo, type JSX } from 'solid-js';
 import { entityTypeToItemType } from '../utils';
 import { match } from 'ts-pattern';
+import { URL_PARAMS as CHANNEL_PARAMS } from '@block-channel/constants';
 
 const PREVIEWABLE_ENTITY_TYPES: EntityType[] = [
   'DOCUMENT',
@@ -45,13 +41,6 @@ type PropertyEntityDisplayResult = {
   linkParams: Accessor<Record<string, string> | undefined>;
 };
 
-const checkPreviewItem = (item?: PreviewItem): item is PreviewItemAccess => {
-  if (!item) return false;
-  if (!isAccessiblePreviewItem(item)) return false;
-  if (item.loading) return false;
-  return true;
-};
-
 /**
  * Hook to resolve entity display information (name, icon) for property entity values.
  * Handles preview fetching, channel name resolution, and user display names.
@@ -77,10 +66,10 @@ export function usePropertyEntityDisplay(
     const eType = entityType();
     const pType = previewType();
     if (isPreviewable(eType)) {
-      return useItemPreview({
+      return useItemPreview(() => ({
         id: entityId(),
         type: pType,
-      })[0];
+      }))[0];
     }
   };
   const preview = createMemo(() => previewWrapper()?.());
@@ -129,7 +118,7 @@ export function usePropertyEntityDisplay(
       .with('TASK', () => <CoreEntityIcon targetType="task" size="xs" />)
       .with('DOCUMENT', () => {
         const item = preview();
-        if (!checkPreviewItem(item)) {
+        if (!item || !isAccessiblePreviewItem(item)) {
           return <CoreEntityIcon targetType="unknown" size="xs" />;
         }
         const { subType, fileType } = item;
@@ -138,7 +127,9 @@ export function usePropertyEntityDisplay(
       })
       .with('PROJECT', () => <CoreEntityIcon targetType="project" size="xs" />)
       .with('CHAT', () => <CoreEntityIcon targetType="chat" size="xs" />)
-      .with('COMPANY', () => <CoreEntityIcon targetType="company" size="xs" />)
+      .with('COMPANY', () => (
+        <CoreEntityIcon targetType="organization" size="xs" />
+      ))
       .with('THREAD', () => <CoreEntityIcon targetType="email" size="xs" />)
       .otherwise(() => {
         if (options && 'fallbackIcon' in options) {
@@ -157,7 +148,7 @@ export function usePropertyEntityDisplay(
       .with('THREAD', () => 'email')
       .with('DOCUMENT', () => {
         const item = preview();
-        if (!checkPreviewItem(item)) {
+        if (!item || !isAccessiblePreviewItem(item)) {
           return null;
         }
         if (item.subType?.type === 'task') {
@@ -174,7 +165,7 @@ export function usePropertyEntityDisplay(
 
     return match(entityType())
       .with('THREAD', () => ({ email_message_id: messageId }))
-      .with('CHANNEL', () => ({ channel_message_id: messageId }))
+      .with('CHANNEL', () => ({ [CHANNEL_PARAMS.message]: messageId }))
       .with('CHAT', () => ({ message_id: messageId }))
       .otherwise(() => undefined);
   });

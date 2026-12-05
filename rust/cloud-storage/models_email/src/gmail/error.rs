@@ -8,6 +8,12 @@ pub enum GmailError {
     #[error("Unauthorized: The access token is invalid or expired (401)")]
     Unauthorized,
 
+    #[error("Forbidden: Insufficient permissions (403)")]
+    Forbidden,
+
+    #[error("Server Error ({0}): {1}")]
+    ServerError(u16, String),
+
     #[error("HTTP Request Error: {0}")]
     HttpRequest(String),
 
