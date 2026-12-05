@@ -2,7 +2,7 @@ import { TEMPLATES, type Template } from '@block-md/component/templates';
 import { createBlockSignal } from '@core/block';
 import { StaticMarkdown } from '@core/component/LexicalMarkdown/component/core/StaticMarkdown';
 import { setEditorStateFromMarkdown } from '@core/component/LexicalMarkdown/utils';
-import { useEmail } from '@service-gql/client';
+import { useEmail } from '@core/context/user';
 import { createCallback } from '@solid-primitives/rootless';
 import { debounce } from '@solid-primitives/scheduled';
 import type { LexicalEditor } from 'lexical';
@@ -117,7 +117,7 @@ export function TemplateSelector(props: {
     <>
       <Show when={showTemplatePreviewSignal() && selectedTemplateSignal()}>
         <Portal mount={props.editorContainerRef}>
-          <div class="absolute inset-0 w-full h-full text-ink-disabled bg-dialog overflow-hidden">
+          <div class="absolute inset-0 size-full text-ink-disabled bg-dialog overflow-hidden">
             <StaticMarkdown
               markdown={`${previewMarkdown()}`}
               theme={{

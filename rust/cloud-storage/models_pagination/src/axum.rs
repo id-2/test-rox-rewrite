@@ -1,40 +1,27 @@
 use crate::{Base64SerdeErr, Base64Str, Cursor, CursorVal, CursorWithValAndFilter, Sortable};
-use axum::extract::{FromRequestParts, Query};
+use axum::Json;
+use axum::extract::{FromRequestParts, OptionalFromRequestParts, Query};
 use axum::http::{StatusCode, request::Parts};
 use axum::response::IntoResponse;
-use axum::{Json, async_trait};
 use model_error_response::ErrorResponse;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use thiserror::Error;
 
-/// An enum which denotes either the client did not provide a cursor value
-/// or the cursor was provided and parsed.
-/// Provided but invalid cursors will be rejected as 401
-// TODO: in axum 0.8 there is OptionalFromRequestParts which is preferable to this
-#[derive(Debug)]
-pub enum CursorExtractor<Id, S: Sortable, F> {
-    /// the client provided a valid parsed cursor
-    Some(Cursor<Id, CursorVal<S>, F>),
-    /// the client did not provide a cursor param
-    None,
+/// Extension trait adding `into_query` to `Option<CursorWithValAndFilter<...>>`
+/// for convenient conversion from an optional extracted cursor to a pagination query.
+pub trait CursorOptionExt<Id, S: Sortable, F> {
+    /// Convert into a [Query] by supplying a fallback sort and filter.
+    fn into_query(self, sort: S, filter: F) -> crate::cursor::Query<Id, S, F>;
 }
 
-impl<Id, S: Sortable, F> CursorExtractor<Id, S, F> {
-    /// convert self into an [Option]CursorWithVal
-    pub fn into_option(self) -> Option<CursorWithValAndFilter<Id, S, F>> {
-        match self {
-            CursorExtractor::Some(parsed_cursor) => Some(parsed_cursor),
-            CursorExtractor::None => None,
-        }
-    }
-    /// convert self into a [Query] by supplying a fallback
-    pub fn into_query(self, sort: S, filter: F) -> crate::cursor::Query<Id, S, F> {
-        crate::cursor::Query::new(self.into_option(), sort, filter)
+impl<Id, S: Sortable, F> CursorOptionExt<Id, S, F> for Option<CursorWithValAndFilter<Id, S, F>> {
+    fn into_query(self, sort: S, filter: F) -> crate::cursor::Query<Id, S, F> {
+        crate::cursor::Query::new(self, sort, filter)
     }
 }
 
-/// represents an error that can occur while extracting a [CursorExtractor]
+/// represents an error that can occur while extracting a cursor
 /// from the axum request parts
 #[derive(Debug, Error)]
 pub enum CursorExtractErr {
@@ -44,6 +31,12 @@ pub enum CursorExtractErr {
     /// The query was too large to deserialize
     #[error("Query is too large, must be < 32kb")]
     SizeErr,
+    /// The cursor query parameters could not be parsed
+    #[error("invalid cursor query parameters")]
+    InvalidQueryParamsErr,
+    /// Both forward and backward cursors were provided.
+    #[error("provide only one of cursor or previous_cursor")]
+    MutuallyExclusiveErr,
 }
 
 impl IntoResponse for CursorExtractErr {
@@ -52,19 +45,31 @@ impl IntoResponse for CursorExtractErr {
             CursorExtractErr::DecodeErr(Base64SerdeErr::DecodeErr(_e)) => (
                 StatusCode::BAD_REQUEST,
                 Json(ErrorResponse {
-                    message: "failed to decode cursor value",
+                    message: "failed to decode cursor value".into(),
                 }),
             ),
             CursorExtractErr::DecodeErr(Base64SerdeErr::SerdeErr(_e)) => (
                 StatusCode::BAD_REQUEST,
                 Json(ErrorResponse {
-                    message: "the cursor contained unexpected data",
+                    message: "the cursor contained unexpected data".into(),
                 }),
             ),
             CursorExtractErr::SizeErr => (
                 StatusCode::BAD_REQUEST,
                 Json(ErrorResponse {
-                    message: "Query is too large, must be <32kb",
+                    message: "Query is too large, must be <32kb".into(),
+                }),
+            ),
+            CursorExtractErr::InvalidQueryParamsErr => (
+                StatusCode::BAD_REQUEST,
+                Json(ErrorResponse {
+                    message: "invalid cursor query parameters".into(),
+                }),
+            ),
+            CursorExtractErr::MutuallyExclusiveErr => (
+                StatusCode::BAD_REQUEST,
+                Json(ErrorResponse {
+                    message: "provide only one of cursor or previous_cursor".into(),
                 }),
             ),
         }
@@ -72,8 +77,29 @@ impl IntoResponse for CursorExtractErr {
     }
 }
 
-#[async_trait]
-impl<S, Id, Sort, F> FromRequestParts<S> for CursorExtractor<Id, Sort, F>
+fn decode_cursor<Id, Sort, F>(
+    encoded: Base64Str<CursorWithValAndFilter<Id, Sort, F>>,
+) -> Result<CursorWithValAndFilter<Id, Sort, F>, CursorExtractErr>
+where
+    Sort: Sortable + DeserializeOwned,
+    Sort::Value: DeserializeOwned,
+    Id: DeserializeOwned,
+    F: DeserializeOwned,
+{
+    let bytes = encoded.len();
+    if bytes > 32_000 {
+        return Err(CursorExtractErr::SizeErr);
+    }
+
+    encoded
+        .decode(|bytes| {
+            let mut deserializer = serde_json::Deserializer::from_slice(&bytes);
+            <CursorWithValAndFilter<Id, Sort, F>>::deserialize(&mut deserializer)
+        })
+        .map_err(CursorExtractErr::DecodeErr)
+}
+
+impl<S, Id, Sort, F> OptionalFromRequestParts<S> for Cursor<Id, CursorVal<Sort>, F>
 where
     S: Send + Sync,
     Sort: Sortable + DeserializeOwned,
@@ -84,35 +110,82 @@ where
     type Rejection = CursorExtractErr;
 
     #[tracing::instrument(err, skip(parts, state))]
-    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
+    async fn from_request_parts(
+        parts: &mut Parts,
+        state: &S,
+    ) -> Result<Option<Self>, Self::Rejection> {
         #[derive(Deserialize)]
         struct Params {
-            cursor: String,
+            cursor: Option<String>,
         }
-        let Ok(Query(Params { cursor })) = <Query<Params>>::from_request_parts(parts, state).await
-        else {
-            return Ok(CursorExtractor::None);
+        let Query(Params { cursor }) = <Query<Params>>::from_request_parts(parts, state)
+            .await
+            .map_err(|_| CursorExtractErr::InvalidQueryParamsErr)?;
+
+        let Some(cursor) = cursor else {
+            return Ok(None);
         };
 
         let encoded: Base64Str<CursorWithValAndFilter<Id, Sort, F>> =
             Base64Str::new_from_string(cursor);
 
-        let bytes = encoded.len();
-        if bytes > 32_000 {
-            return Err(CursorExtractErr::SizeErr);
+        let decoded = decode_cursor(encoded)?;
+
+        Ok(Some(decoded))
+    }
+}
+
+/// A parsed bidirectional cursor used for pagination.
+#[derive(Debug)]
+pub enum BidirectionalCursor<Id, S: Sortable, F> {
+    /// The client provided a cursor to fetch the next page.
+    Next(Cursor<Id, CursorVal<S>, F>),
+    /// The client provided a cursor to fetch the previous page.
+    Previous(Cursor<Id, CursorVal<S>, F>),
+}
+
+impl<S, Id, Sort, F> OptionalFromRequestParts<S> for BidirectionalCursor<Id, Sort, F>
+where
+    S: Send + Sync,
+    Sort: Sortable + DeserializeOwned,
+    Sort::Value: DeserializeOwned,
+    Id: DeserializeOwned,
+    F: DeserializeOwned,
+{
+    type Rejection = CursorExtractErr;
+
+    #[tracing::instrument(err, skip(parts, state))]
+    async fn from_request_parts(
+        parts: &mut Parts,
+        state: &S,
+    ) -> Result<Option<Self>, Self::Rejection> {
+        #[derive(Deserialize)]
+        struct Params {
+            cursor: Option<String>,
+            previous_cursor: Option<String>,
         }
+        let Query(Params {
+            cursor,
+            previous_cursor,
+        }) = <Query<Params>>::from_request_parts(parts, state)
+            .await
+            .map_err(|_| CursorExtractErr::InvalidQueryParamsErr)?;
 
-        let decoded = encoded
-            .decode(|bytes| {
-                let mut deserializer = serde_json::Deserializer::from_slice(&bytes);
-                deserializer.disable_recursion_limit();
-                <CursorWithValAndFilter<Id, Sort, F>>::deserialize(&mut deserializer)
-            })
-            .inspect_err(|e| {
-                dbg!(e);
-            })
-            .map_err(CursorExtractErr::DecodeErr)?;
-
-        Ok(CursorExtractor::Some(decoded))
+        match (cursor, previous_cursor) {
+            (Some(_), Some(_)) => Err(CursorExtractErr::MutuallyExclusiveErr),
+            (Some(cursor), None) => {
+                let encoded: Base64Str<CursorWithValAndFilter<Id, Sort, F>> =
+                    Base64Str::new_from_string(cursor);
+                let decoded = decode_cursor(encoded)?;
+                Ok(Some(BidirectionalCursor::Next(decoded)))
+            }
+            (None, Some(previous_cursor)) => {
+                let encoded: Base64Str<CursorWithValAndFilter<Id, Sort, F>> =
+                    Base64Str::new_from_string(previous_cursor);
+                let decoded = decode_cursor(encoded)?;
+                Ok(Some(BidirectionalCursor::Previous(decoded)))
+            }
+            (None, None) => Ok(None),
+        }
     }
 }

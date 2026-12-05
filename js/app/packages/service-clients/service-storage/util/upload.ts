@@ -1,4 +1,4 @@
-import { withAnalytics } from '@coparse/analytics';
+import { analytics } from '@app/lib/analytics';
 import type { FileTypeString, MimeType } from '@core/block';
 import { blockAcceptedMimetypeToFileExtension } from '@core/constant/allBlocks';
 import { PaywallKey, usePaywallState } from '@core/constant/PaywallState';
@@ -11,9 +11,8 @@ import { filenameWithoutExtension } from '@service-storage/util/filename';
 import { uploadToPresignedUrl } from '@service-storage/util/uploadToPresignedUrl';
 import { storageWS } from '@service-storage/websocket';
 import { createUploadToast, toast } from 'core/component/Toast/Toast';
+import { FileTypeMap } from '../fileTypeMap';
 import { uploadDocx } from './uploadDocx';
-
-const { track, TrackingEvents } = withAnalytics();
 
 const dismissToast = (toastId: number | null) => {
   if (toastId !== null) toaster.dismiss(toastId);
@@ -105,10 +104,11 @@ export async function upload(
   const isZip = fileTypeOrExtension === 'zip';
 
   if (!options?.skipAnalytics) {
-    track(TrackingEvents.UPLOAD.FILE, {
+    analytics.track('upload_file', {
       fileType: fileTypeOrExtension,
       fileName: file.name,
       fileSize: file.size,
+      destination: 'dss',
       folder: isZip,
     });
   }
@@ -208,12 +208,21 @@ export async function upload(
     },
   ] = newfile;
 
+  const fallbackMime = fileType
+    ? (FileTypeMap[fileType as keyof typeof FileTypeMap]?.mime as
+        | MimeType
+        | undefined)
+    : undefined;
+  const resolvedContentType = (contentType ||
+    fallbackMime ||
+    'application/octet-stream') as MimeType;
+
   if (
     !(await uploadWithPresignedUrl({
       presignedUrl,
       buffer,
       sha,
-      type: contentType,
+      type: resolvedContentType,
     }))
   ) {
     console.error('failed to upload', documentId, 'removing...');

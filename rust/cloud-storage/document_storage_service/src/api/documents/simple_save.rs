@@ -1,5 +1,6 @@
 use std::str::FromStr;
 
+use crate::api::context::EntityAccessService;
 use crate::{
     api::{context::ApiContext, documents::utils},
     model::response::documents::save::{SaveDocumentResponse, SaveDocumentResponseData},
@@ -11,14 +12,15 @@ use axum::{
     http::StatusCode,
     response::IntoResponse,
 };
-use macro_middleware::cloud_storage::ensure_access::document::DocumentAccessExtractor;
+use entity_access::inbound::axum_extractors::DocumentAccessExtractor;
 use model::document::response::DocumentResponseMetadata;
 use model::{
-    document::{DocumentBasic, FileType, FileTypeExt, build_cloud_storage_bucket_document_key},
+    document::{DocumentBasic, FileType, FileTypeExt},
     response::{GenericErrorResponse, GenericResponse},
     user::UserContext,
 };
 use models_permissions::share_permission::access_level::EditAccessLevel;
+use s3_key::build_cloud_storage_bucket_document_key;
 use serde::Deserialize;
 
 #[derive(Deserialize)]
@@ -46,7 +48,7 @@ pub struct Params {
     )]
 #[tracing::instrument(skip(_access, state, user_context, document_context, multipart), fields(user_id=?user_context.user_id))]
 pub async fn handler(
-    _access: DocumentAccessExtractor<EditAccessLevel>,
+    _access: DocumentAccessExtractor<EditAccessLevel, EntityAccessService>,
     State(state): State<ApiContext>,
     user_context: Extension<UserContext>,
     document_context: Extension<DocumentBasic>,
@@ -118,7 +120,6 @@ pub async fn handler(
         document.owner.as_ref(),
         &document.document_id,
         document.document_version_id,
-        Some(file_type.as_str()),
     );
 
     if let Err(e) = state.s3_client.upload_document(&key, file_content).await {

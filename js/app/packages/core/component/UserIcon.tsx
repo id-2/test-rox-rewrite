@@ -1,170 +1,240 @@
-import { toast } from '@core/component/Toast/Toast';
-import { macroIdToEmail, tryMacroId, useDisplayName } from '@core/user';
+import { ENABLE_PROFILE_PICTURES } from '@core/constant/featureFlags';
+import { staticFileSizedUrl } from '@core/constant/servers';
+import { internalDrag } from '@core/directive/internalDragState';
+import { useProfilePictureUrl } from '@core/signal/profilePicture';
+import {
+  macroIdToEmail,
+  tryMacroId,
+  useDisplayName,
+  useDisplayNameParts,
+} from '@core/user';
 import { isOk } from '@core/util/maybeResult';
 import Trash from '@phosphor-icons/core/regular/trash.svg?component-solid';
 import { commsServiceClient } from '@service-comms/client';
-import { debounce } from '@solid-primitives/scheduled';
-import { createMemo, createSignal, Match, Show, Switch } from 'solid-js';
+import { Avatar, type AvatarSize } from '@ui';
+import { createMemo, Match, Show, Switch } from 'solid-js';
 import { useSplitLayout } from '../../app/component/split-layout/layout';
-import { ProfilePicture } from './ProfilePicture';
 import { Tooltip } from './Tooltip';
 import { UserTooltip } from './UserTooltip';
 
+export type UserIconSize = AvatarSize;
+
 export type UserIconProps = {
   isDeleted?: boolean;
-  size?: 'xs' | 'sm' | 'md' | 'lg' | 'xl' | 'fill';
+  size?: UserIconSize;
   suppressClick?: boolean;
   showTooltip?: boolean;
-  // TODO: remove imageUrl. not actively used.
-  imageURL?: string;
-  fetchUrl?: boolean;
+  class?: string;
 } & ({ id: string; email?: never } | { email: string; id?: never });
 
-export type SizeClass = {
-  container: string;
-  icon: string;
-  text: string;
-};
+function getInitials(
+  firstName: string,
+  lastName: string,
+  email: string
+): string {
+  const first = firstName.trim();
+  const last = lastName.trim();
 
-export function UserIcon(props: UserIconProps) {
-  const displayName = createMemo(() => {
-    if (!props.id) return () => props.email;
-    const [displayName] = useDisplayName(tryMacroId(props.id));
-    return displayName;
-  });
+  if (first && last) {
+    return (first[0] + last[0]).toUpperCase();
+  }
+  if (first) {
+    return first[0].toUpperCase();
+  }
+  return email.substring(0, 1).toUpperCase();
+}
+
+/**
+ * Internal render. Image or fallback.
+ */
+function ProfileImage(props: { id?: string; email?: string }) {
+  const macroId = createMemo(() =>
+    props.id ? tryMacroId(props.id) : undefined
+  );
 
   const email = createMemo(() => {
-    const macroId = props.id && tryMacroId(props.id);
-    if (macroId) {
-      return macroIdToEmail(macroId);
+    if (props.id) {
+      const id = tryMacroId(props.id);
+      return id ? macroIdToEmail(id) : props.email || 'User';
     }
-    if (props.email) return props.email;
+    return props.email || 'User';
   });
 
-  const sizeClasses = createMemo(() => {
-    switch (props.size || 'md') {
-      case 'xs':
-        return {
-          container: 'size-4',
-          icon: 'w-2 h-2',
-          text: 'text-[8px] leading-none',
-        };
-      case 'sm':
-        return {
-          container: 'size-6',
-          icon: 'w-3 h-3',
-          text: 'text-xs leading-none',
-        };
-      case 'md':
-        return {
-          container: 'size-8',
-          icon: 'w-4 h-4',
-          text: 'text-lg leading-none',
-        };
-      case 'lg':
-        return {
-          container: 'size-10',
-          icon: 'w-5 h-5',
-          text: 'text-lg leading-none',
-        };
-      case 'xl':
-        return {
-          container: 'size-25',
-          icon: 'w-16 h-16',
-          text: 'text-[48px] leading-none',
-        };
-      case 'fill':
-        return {
-          container: 'w-full h-full',
-          icon: 'w-full h-full',
-          text: 'text-[min(85%,3rem)] leading-none',
-        };
-    }
+  const { firstName, lastName } = useDisplayNameParts(macroId());
+
+  const initials = () => getInitials(firstName(), lastName(), email());
+
+  if (!ENABLE_PROFILE_PICTURES) {
+    return (
+      <Avatar.Fallback class="font-semibold">{initials()}</Avatar.Fallback>
+    );
+  }
+
+  const [profilePicUrl] = useProfilePictureUrl(props.id);
+
+  return (
+    <Show
+      when={profilePicUrl()}
+      fallback={
+        <Avatar.Fallback class="font-semibold">{initials()}</Avatar.Fallback>
+      }
+      keyed
+    >
+      {(url) => (
+        <Avatar.Image
+          src={staticFileSizedUrl(url, 'small')}
+          onError={(e) => {
+            if (e.currentTarget.src !== url) {
+              e.currentTarget.src = url;
+            }
+          }}
+          ref={(el) => internalDrag(el)}
+        />
+      )}
+    </Show>
+  );
+}
+
+/**
+ * Avatar content based on user state (deleted, has id, has email, or unknown).
+ */
+function UserIconContent(props: {
+  id?: string;
+  email?: string;
+  isDeleted?: boolean;
+}) {
+  return (
+    <Switch>
+      <Match when={props.isDeleted}>
+        <Trash />
+      </Match>
+      <Match when={props.id} keyed>
+        {(id) => <ProfileImage id={id} />}
+      </Match>
+      <Match when={!props.id && props.email} keyed>
+        {(email) => <ProfileImage email={email} />}
+      </Match>
+      <Match when={!props.id && !props.email}>
+        <Avatar.Fallback class="font-semibold">?</Avatar.Fallback>
+      </Match>
+    </Switch>
+  );
+}
+
+/**
+ * User avatar with profile picture, tooltip, and DM click behavior.
+ * For pure styling without user-specific behavior, use `<Avatar>` from @ui.
+ */
+export function UserIcon(props: UserIconProps) {
+  const size = () => props.size ?? 'md';
+
+  const macroId = createMemo(() =>
+    props.id ? tryMacroId(props.id) : undefined
+  );
+
+  const [displayName] = useDisplayName(macroId());
+
+  const email = createMemo(() => {
+    const id = macroId();
+    if (id) return macroIdToEmail(id);
+    return props.email;
   });
 
   const { replaceOrInsertSplit } = useSplitLayout();
 
   const getOrCreateDm = async () => {
-    if (props.id) {
-      const result = await commsServiceClient.getOrCreateDirectMessage({
-        recipient_id: props.id,
-      });
-      const channelId = isOk(result) && result[1]?.channel_id;
-      if (channelId) {
-        replaceOrInsertSplit({
-          type: 'channel',
-          id: channelId,
-        });
-      }
-    }
+    if (!props.id) return;
+
+    const result = await commsServiceClient.getOrCreateDirectMessage({
+      recipient_id: props.id,
+    });
+
+    const channelId = isOk(result) && result[1]?.channel_id;
+    if (!channelId) return;
+
+    replaceOrInsertSplit({ type: 'channel', id: channelId });
   };
 
-  const icon = createMemo(() => (
-    <div
-      onMouseDown={props.suppressClick ? undefined : getOrCreateDm}
-      class={`${sizeClasses().container} shrink-0 rounded-full bg-ink-extra-muted text-panel`}
-    >
-      <Switch>
-        <Match when={props.isDeleted}>
-          <div
-            class={`${sizeClasses().container} shrink-0 rounded-full bg-ink-extra-muted/50 items-center`}
-          >
-            <Trash class={`${sizeClasses().icon} shrink-0`} />
-          </div>
-        </Match>
-        <Match when={props.id}>
-          <ProfilePicture id={props.id} sizeClass={sizeClasses()} />
-        </Match>
-        <Match when={!props.id && props.email}>
-          <ProfilePicture
-            id={undefined}
-            email={props.email}
-            sizeClass={sizeClasses()}
-          />
-        </Match>
-      </Switch>
-    </div>
-  ));
+  const showTooltip = () => props.showTooltip !== false;
+  const hasTooltipContent = () => displayName() || email();
 
-  const [copied, setCopied] = createSignal(false);
-
-  const resetCopied = debounce(() => setCopied(false), 800);
-
-  function handleCopyEmail(e: MouseEvent) {
-    e.stopPropagation();
-    const email_ = email();
-    if (!email_) return;
-
-    setCopied(true);
-    navigator.clipboard.writeText(email_);
-    toast.success('Email copied');
-    resetCopied();
-  }
+  const triggerClass = () =>
+    size() === 'fill' ? 'size-full' : 'inline-flex shrink-0';
 
   return (
-    <Show
-      when={
-        props.showTooltip !== false && (displayName().length > 0 || email())
-      }
-      fallback={icon()}
-    >
-      <Tooltip
-        placement="bottom"
-        class={sizeClasses().container}
-        unstyled
-        tooltip={
-          <UserTooltip
-            displayName={displayName()() || ''}
-            email={email()}
+    <Switch>
+      <Match when={!showTooltip() || !hasTooltipContent()}>
+        <Avatar
+          size={size()}
+          class={props.class}
+          onMouseDown={props.suppressClick ? undefined : getOrCreateDm}
+        >
+          <UserIconContent
             id={props.id}
+            email={props.email}
             isDeleted={props.isDeleted}
-            copied={copied()}
-            onCopyEmail={handleCopyEmail}
           />
-        }
-      >
-        {icon()}
-      </Tooltip>
-    </Show>
+        </Avatar>
+      </Match>
+
+      <Match when={macroId()} keyed>
+        {(id) => (
+          <Tooltip
+            placement="left"
+            class={triggerClass()}
+            unstyled
+            tooltip={(close) => (
+              <UserTooltip
+                displayName={displayName() || email() || ''}
+                email={email()}
+                id={id}
+                isDeleted={props.isDeleted}
+                onClose={close}
+              />
+            )}
+          >
+            <Avatar
+              size={size()}
+              class={props.class}
+              onMouseDown={props.suppressClick ? undefined : getOrCreateDm}
+            >
+              <UserIconContent
+                id={id}
+                email={props.email}
+                isDeleted={props.isDeleted}
+              />
+            </Avatar>
+          </Tooltip>
+        )}
+      </Match>
+
+      <Match when={email()}>
+        <Tooltip
+          placement="left"
+          class={triggerClass()}
+          unstyled
+          tooltip={(close) => (
+            <UserTooltip
+              displayName={email() || ''}
+              email={email()}
+              isDeleted={props.isDeleted}
+              onClose={close}
+            />
+          )}
+        >
+          <Avatar
+            size={size()}
+            class={props.class}
+            onMouseDown={props.suppressClick ? undefined : getOrCreateDm}
+          >
+            <UserIconContent
+              id={props.id}
+              email={props.email}
+              isDeleted={props.isDeleted}
+            />
+          </Avatar>
+        </Tooltip>
+      </Match>
+    </Switch>
   );
 }

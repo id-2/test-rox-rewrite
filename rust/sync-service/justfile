@@ -13,19 +13,18 @@ test-no-alarm: setup worker_build_setup
     worker-build --release --no-default-features --features create-default-state,bebop-owned-all
     npx vitest
 
-# run qa-env pointing to local worker
-debug: setup
-  npx wrangler dev &
-  cd ./qa-env && npm install && npm run dev
-
 setup:
     npm install && cd bebop/ && npx bebopc build
 
 worker_build_setup:
     cargo install worker-build
 
+# initialize the local D1 database used by wrangler dev
+migrate-d1-local:
+  CI=true npx wrangler d1 migrations apply USER_PEER_MAPPING --local --config wrangler.toml
+
 # run worker using wrangler / miniflare
-dev:
+dev: migrate-d1-local
   npx wrangler dev
 
 # clean testing artifacts
@@ -34,6 +33,10 @@ clean:
 
 deploy-dev:
   npx wrangler deploy --env dev
+
+  
+deploy-dev-dry:
+  npx wrangler deploy --env dev --dry-run
 
 deploy-prod:
   npx wrangler deploy --env prod

@@ -1,10 +1,6 @@
 use crate::{
     OpensearchClient, Result, delete,
-    search::{
-        emails::{EmailSearchArgs, search_emails},
-        model::SearchHit,
-    },
-    upsert::{self, email::UpsertEmailArgs},
+    upsert::{self, BulkUpsertResult, email::UpsertEmailArgs},
 };
 
 impl OpensearchClient {
@@ -14,13 +10,14 @@ impl OpensearchClient {
         upsert::email::upsert_email_message(&self.inner, upsert_email_args).await
     }
 
-    pub async fn search_emails(&self, args: EmailSearchArgs) -> Result<Vec<SearchHit>> {
-        search_emails(&self.inner, args).await
-    }
-
-    /// Deletes all email messages with the specified thread_id
-    pub async fn delete_email_by_thread_id(&self, thread_id: &str) -> Result<()> {
-        delete::email::delete_email_by_thread_id(&self.inner, thread_id).await
+    /// Bulk upserts email messages into the opensearch index
+    #[tracing::instrument(skip(self, messages))]
+    pub async fn bulk_upsert_email_messages(
+        &self,
+        messages: &[UpsertEmailArgs],
+        index_override: Option<&str>,
+    ) -> Result<BulkUpsertResult> {
+        upsert::email::bulk_upsert_email_messages(&self.inner, messages, index_override).await
     }
 
     /// Deletes a particular email message

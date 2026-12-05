@@ -1,9 +1,11 @@
-import { DeprecatedIconButton } from '@core/component/DeprecatedIconButton';
+import type { ReplyType } from '@block-email/util/replyType';
+import { useEmail } from '@core/context/user';
 import ArrowBendDoubleUpLeft from '@icon/regular/arrow-bend-double-up-left.svg';
 import ArrowBendUpLeft from '@icon/regular/arrow-bend-up-left.svg';
 import ArrowBendUpRight from '@icon/regular/arrow-bend-up-right.svg';
-import type { MessageWithBodyReplyless } from '@service-email/generated/schemas';
-import { useEmail } from '@service-gql/client';
+import type { ApiMessage } from '@service-email/generated/schemas';
+import { createCallback } from '@solid-primitives/rootless';
+import { Button } from '@ui';
 import { type Setter, Show } from 'solid-js';
 import { getEmailFormRegistry } from './EmailFormContext';
 
@@ -11,7 +13,7 @@ const EMAIL_MESSAGE_ACTIONS = ['reply', 'reply-all', 'forward'] as const;
 export type EmailMessageAction = (typeof EMAIL_MESSAGE_ACTIONS)[number];
 
 export function MessageActions(props: {
-  message: MessageWithBodyReplyless;
+  message: ApiMessage;
   showActions: boolean;
   setShowReply: Setter<boolean>;
   isLastMessage?: boolean;
@@ -39,6 +41,18 @@ export function MessageActions(props: {
     return !allActionsHidden;
   };
 
+  const onChangeReplyType = (type: ReplyType) => {
+    return createCallback(() => {
+      props.setShowReply(true);
+      const form = formRegistry.getOrInit({
+        type: 'replying_to',
+        messageID: props.message.db_id ?? '',
+      });
+      form.setReplyType(type);
+      form.setShouldFocusInput(true);
+    });
+  };
+
   return (
     <div
       class="flex flex-row items-center gap-4 transition-opacity"
@@ -53,56 +67,32 @@ export function MessageActions(props: {
         }
         fallback={
           <Show when={!props.hiddenActions?.includes('reply')}>
-            <DeprecatedIconButton
-              icon={ArrowBendUpLeft}
-              theme="clear"
-              onClick={() => {
-                if (!props.isLastMessage) {
-                  props.setShowReply(true);
-                }
-                const form = formRegistry.getOrInit(props.message.db_id ?? '');
-                form.setReplyType('reply');
-                form.setShouldFocusInput(true);
-              }}
-              tooltip={{
-                label: 'Reply',
-              }}
-            />
+            <Button
+              class="size-8 p-0 border-0 bg-transparent hover:bg-hover hover-transition-bg text-ink gap-0.5 active:bg-hover active:text-ink active:border-transparent"
+              onClick={onChangeReplyType('reply')}
+              tooltip={<span>Reply</span>}
+            >
+              <ArrowBendUpLeft class="size-5" />
+            </Button>
           </Show>
         }
       >
-        <DeprecatedIconButton
-          icon={ArrowBendDoubleUpLeft}
-          theme="clear"
-          onClick={() => {
-            if (!props.isLastMessage) {
-              props.setShowReply(true);
-            }
-            const form = formRegistry.getOrInit(props.message.db_id ?? '');
-            form.setReplyType('reply-all');
-            form.setShouldFocusInput(true);
-          }}
-          tooltip={{
-            label: 'Reply all',
-          }}
-        />
+        <Button
+          class="size-8 p-0 border-0 bg-transparent hover:bg-hover hover-transition-bg text-ink gap-0.5 active:bg-hover active:text-ink active:border-transparent"
+          onClick={onChangeReplyType('reply-all')}
+          tooltip={<span>Reply all</span>}
+        >
+          <ArrowBendDoubleUpLeft class="size-5" />
+        </Button>
       </Show>
       <Show when={!props.hiddenActions?.includes('forward')}>
-        <DeprecatedIconButton
-          icon={ArrowBendUpRight}
-          theme="clear"
-          onClick={() => {
-            if (!props.isLastMessage) {
-              props.setShowReply(true);
-            }
-            const form = formRegistry.getOrInit(props.message.db_id ?? '');
-            form.setReplyType('forward');
-            form.setShouldFocusInput(true);
-          }}
-          tooltip={{
-            label: 'Forward',
-          }}
-        />
+        <Button
+          class="size-8 p-0 border-0 bg-transparent hover:bg-hover hover-transition-bg text-ink gap-0.5 active:bg-hover active:text-ink active:border-transparent"
+          onClick={onChangeReplyType('forward')}
+          tooltip={<span>Forward</span>}
+        >
+          <ArrowBendUpRight class="size-5" />
+        </Button>
       </Show>
     </div>
   );

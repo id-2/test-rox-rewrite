@@ -32,23 +32,26 @@ export default defineConfig({
         },
       },
       {
-        // @ui package Storybook component tests
-        extends: './packages/ui/.storybook/vitest.config.ts',
-        test: {
-          name: 'storybook',
-        },
-      },
-      {
         test: {
           include: ['scripts/**/*.{test,spec}.{ts,tsx}'],
           name: 'scripts',
         },
       },
       {
-        extends: './packages/lexical-core/vitest.config.ts',
         test: {
-          include: ['packages/lexical-core/**/*.{test,spec}.{ts,tsx}'],
+          environment: 'jsdom',
+          globals: true,
+          include: ['../lexical-core/**/*.{test,spec}.{ts,tsx}'],
           name: 'lexical-core',
+        },
+      },
+      {
+        plugins: [tsconfigPaths()],
+        test: {
+          environment: 'jsdom',
+          globals: true,
+          include: ['packages/theme/**/*.{test,spec}.{ts,tsx}'],
+          name: 'theme',
         },
       },
       {
@@ -59,10 +62,23 @@ export default defineConfig({
         },
       },
       {
+        extends: './packages/core/vitest.config.ts',
+        test: {
+          include: ['packages/channel/**/*.{test,spec}.{ts,tsx}'],
+          name: 'channel',
+        },
+      },
+      {
         extends: './packages/notifications/vitest.config.ts',
         test: {
           include: ['packages/notifications/**/*.{test,spec}.{ts,tsx}'],
           name: 'notifications',
+        },
+      },
+      {
+        test: {
+          include: ['packages/block-email/**/*.{test,spec}.{ts,tsx}'],
+          name: 'block-email',
         },
       },
     ],

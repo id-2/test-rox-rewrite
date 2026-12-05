@@ -1,5 +1,6 @@
 import CheckCircle from '@icon/regular/check-circle.svg';
 import Spinner from '@icon/regular/spinner.svg';
+import { cn } from '@ui';
 import {
   type Accessor,
   createEffect,
@@ -17,6 +18,7 @@ interface FloatingInputLoaderProps {
   successDuration?: number;
   loadingText?: string;
   successText?: string;
+  class?: string;
 }
 
 export function FloatingInputLoader(props: FloatingInputLoaderProps) {
@@ -24,7 +26,6 @@ export function FloatingInputLoader(props: FloatingInputLoaderProps) {
   const successDuration = props.successDuration ?? 500;
 
   const [loaderState, setLoaderState] = createSignal<LoaderState>('hidden');
-  // Track what content to display - keeps showing success during fade-out
   const [displayState, setDisplayState] = createSignal<'loading' | 'success'>(
     'loading'
   );
@@ -45,7 +46,6 @@ export function FloatingInputLoader(props: FloatingInputLoaderProps) {
 
   onCleanup(clearTimeouts);
 
-  // Use on() to only react to isLoading changes, not loaderState changes
   createEffect(
     on(
       () => props.isLoading(),
@@ -67,7 +67,6 @@ export function FloatingInputLoader(props: FloatingInputLoaderProps) {
             setDisplayState('success');
             setLoaderState('success');
             successTimeoutId = setTimeout(() => {
-              // Keep displayState as 'success' during fade-out to prevent flash
               setLoaderState('hidden');
               loadingStartTime = null;
             }, successDuration);
@@ -82,11 +81,13 @@ export function FloatingInputLoader(props: FloatingInputLoaderProps) {
 
   return (
     <div
-      class={`absolute bottom-full left-1/2 -translate-x-1/2 mb-2 transition-all duration-200 ease-out ${
+      class={cn(
+        'absolute bottom-full left-1/2 -translate-x-1/2 mb-2 transition-all duration-200 ease-out',
         isVisible()
           ? 'opacity-100 translate-y-0'
-          : 'opacity-0 translate-y-1 pointer-events-none'
-      }`}
+          : 'opacity-0 translate-y-1 pointer-events-none',
+        props.class
+      )}
     >
       <div class="flex items-center gap-2 px-3 py-1.5 rounded-md bg-panel border border-edge-muted shadow-sm">
         <Show

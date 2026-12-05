@@ -1,5 +1,4 @@
 import { clamp } from '@block-canvas/util/math';
-import { withAnalytics } from '@coparse/analytics';
 import { LoadErrors } from '@core/block';
 import { CircleSpinner } from '@core/component/CircleSpinner';
 import { staticFileIdEndpoint } from '@core/constant/servers';
@@ -53,7 +52,7 @@ function ErrorMessage(props: {
 
   return (
     <div
-      class="flex flex-col w-full h-full text-center bg-menu/40 rounded border border-dashed border-edge items-center justify-center"
+      class="flex flex-col size-full text-center bg-menu/40 rounded border border-dashed border-edge items-center justify-center"
       style={{
         'border-radius': getBorderRadius(props.node),
         'font-size': TOOLTIP_FONTSIZE / currentScale() + 'px',
@@ -126,8 +125,6 @@ export function DSSMedia(props: { node: MediaNode; mode: RenderMode }) {
       transform: `scaleX(${props.node.flipX ? '-1' : '1'}) scaleY(${props.node.flipY ? '-1' : '1'})`,
     };
   });
-
-  const { track, TrackingEvents } = withAnalytics();
 
   const [url, setUrl] = createSignal('');
   const [error, setError] = createSignal<
@@ -315,7 +312,7 @@ export function DSSMedia(props: { node: MediaNode; mode: RenderMode }) {
       );
       return (
         <div
-          class="relative w-full h-full pointer-events-auto"
+          class="relative size-full pointer-events-auto"
           style={{
             width: props.node.width + 'px',
             height: props.node.height + 'px',
@@ -330,10 +327,10 @@ export function DSSMedia(props: { node: MediaNode; mode: RenderMode }) {
           {
             // TODO: pull out as renderPlayControls()
             (hoveringOverVideo() || !videoIsPlaying()) && (
-              <div class="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-10 flex pointer-events-auto cursor-auto">
+              <div class="absolute top-1/2 left-1/2 -translate-1/2 z-10 flex pointer-events-auto cursor-auto">
                 <div
                   onPointerDown={handleVideoRewind}
-                  class="text-panel bg-edge/50 rounded-full flex items-center justify-center"
+                  class="text-panel bg-edge rounded-full flex items-center justify-center"
                   style={{
                     'margin-right': 10 / currentScale() + 'px',
                     ...size(),
@@ -343,7 +340,7 @@ export function DSSMedia(props: { node: MediaNode; mode: RenderMode }) {
                 </div>
                 <div
                   onPointerDown={handleVideoClick}
-                  class="text-panel bg-edge/50 rounded-full flex items-center justify-center"
+                  class="text-panel bg-edge rounded-full flex items-center justify-center"
                   style={size()}
                 >
                   {controlIcon}
@@ -361,9 +358,6 @@ export function DSSMedia(props: { node: MediaNode; mode: RenderMode }) {
               ...imageFlip(),
             }}
             src={url()}
-            onError={(e) => {
-              track(TrackingEvents.BLOCKVIDEO.PLAYBACK.ERROR, { error: e });
-            }}
             controls={false}
             onplay={() => {
               setShowVideoControls(() => true);
@@ -386,7 +380,7 @@ export function DSSMedia(props: { node: MediaNode; mode: RenderMode }) {
       useSimpleSelectionBox={false}
     >
       <div
-        class="w-full h-full overflow-hidden"
+        class="size-full overflow-hidden"
         style={{
           'border-radius': getBorderRadius(props.node),
           'border-color':

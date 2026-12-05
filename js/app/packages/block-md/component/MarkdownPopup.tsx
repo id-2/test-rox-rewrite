@@ -2,10 +2,8 @@ import { useSplitLayout } from '@app/component/split-layout/layout';
 import { useIsAuthenticated } from '@core/auth';
 import { useBlockId } from '@core/block';
 import type { Completion } from '@core/client/completion';
-import { structuredOutputCompletion } from '@core/client/structuredOutput';
 import { ChatMessageMarkdown } from '@core/component/AI/component/message/ChatMessageMarkdown';
-import { DeprecatedTextButton } from '@core/component/DeprecatedTextButton';
-import { AskAi } from '@core/component/GeneralizedPopup/AskAI';
+// import { AskAi } from '@core/component/GeneralizedPopup/AskAI';
 import { GeneralizedPopup } from '@core/component/GeneralizedPopup/Popup';
 import { LocationHighlight } from '@core/component/LexicalMarkdown/component/core/Highlights';
 import {
@@ -20,41 +18,41 @@ import {
   registerRootEventListener,
 } from '@core/component/LexicalMarkdown/plugins';
 import {
+  $canConvertCheckboxesToTasks,
+  CONVERT_CHECKBOXES_TO_TASKS,
+  isCheckboxToTaskPluginEnabled,
+} from '@core/component/LexicalMarkdown/plugins/checkbox-to-task';
+import {
   HIGHLIGHT_SELECTED_NODES,
   POPUP_REPLACE_TEXT,
   popupPlugin,
   RECOMPUTE_SELECTION_RECT,
   REMOVE_HIGHLIGHT_SELECTED_NODES,
 } from '@core/component/LexicalMarkdown/plugins/popup/popupPlugin';
-import {
-  $canConvertCheckboxesToTasks,
-  CONVERT_CHECKBOXES_TO_TASKS,
-  isCheckboxToTaskPluginEnabled,
-} from '@core/component/LexicalMarkdown/plugins/checkbox-to-task';
-import { toast } from '@core/component/Toast/Toast';
 import { ScopedPortal } from '@core/component/ScopedPortal';
-import { isTouchDevice } from '@core/mobile/isTouchDevice';
-import { isMobileWidth } from '@core/mobile/mobileWidth';
+import { toast } from '@core/component/Toast/Toast';
+import { useUserId } from '@core/context/user';
+import { isMobile } from '@core/mobile/isMobile';
 import { blockElementSignal } from '@core/signal/blockElement';
-import { blockMetadataSignal } from '@core/signal/load';
 import { useCanComment, useCanEdit } from '@core/signal/permissions';
+import { createMarkdownFile } from '@core/util/create';
+import { useBlockDocumentName } from '@core/util/currentBlockDocumentName';
 import { debouncedDependent } from '@core/util/debounce';
-import { createFromMarkdownText } from '@core/util/md';
 import { getScrollParentElement } from '@core/util/scrollParent';
 import type { NodeIdMappings } from '@lexical-core';
-import { useUserId } from '@service-gql/client';
 import MacroGridLoader from '@macro-icons/macro-grid-noise-loader-4.svg';
 import CheckIcon from '@phosphor-icons/core/bold/check-bold.svg?component-solid';
 import ClipboardIcon from '@phosphor-icons/core/bold/clipboard-bold.svg?component-solid';
 import NotesIcon from '@phosphor-icons/core/bold/file-md-bold.svg?component-solid';
 import LoadingIcon from '@phosphor-icons/core/bold/spinner-gap-bold.svg?component-solid';
 import PaperPlaneRight from '@phosphor-icons/core/fill/paper-plane-right-fill.svg?component-solid';
+import CheckSquareIcon from '@phosphor-icons/core/regular/check-square.svg?component-solid';
 import LinkIcon from '@phosphor-icons/core/regular/link.svg?component-solid';
 import PencilIcon from '@phosphor-icons/core/regular/pencil.svg?component-solid';
-import CheckSquareIcon from '@phosphor-icons/core/regular/check-square.svg?component-solid';
+import { generateTitle } from '@service-cognition/client';
 import { makeResizeObserver } from '@solid-primitives/resize-observer';
 import { createCallback } from '@solid-primitives/rootless';
-import { GlitchText } from '@ui/components/GlitchText';
+import { Button, Layer } from '@ui';
 import {
   $getLocationUrl,
   $getSelectionLocation,
@@ -71,6 +69,7 @@ import {
   untrack,
   useContext,
 } from 'solid-js';
+import { Dynamic } from 'solid-js/web';
 import { FormatTools } from './FormatTools';
 
 const MENU_ID = 'markdown-popup';
@@ -141,9 +140,9 @@ export function MarkdownPopup(props: {
     observe(block);
   });
 
-  const selectedText = () => selection()?.text ?? undefined;
-  const selectedNodesText = () => selection()?.nodeText ?? undefined;
-  const selectionType = () => selection()?.type ?? undefined;
+  const _selectedText = () => selection()?.text ?? undefined;
+  const _selectedNodesText = () => selection()?.nodeText ?? undefined;
+  const _selectionType = () => selection()?.type ?? undefined;
 
   createEffect(
     on([selection], () => {
@@ -208,12 +207,12 @@ export function MarkdownPopup(props: {
   );
 
   const MarkdownPopupToolbar = () => {
-    const isAuthenticated = useIsAuthenticated();
-    const [completion, setCompletion] = createSignal<Completion | undefined>(
+    const _isAuthenticated = useIsAuthenticated();
+    const [completion, _setCompletion] = createSignal<Completion | undefined>(
       undefined
     );
 
-    const [completionType, setCompletionType] = createSignal<
+    const [completionType, _setCompletionType] = createSignal<
       'explain' | 'bullet' | 'translate' | 'rewrite' | undefined
     >(undefined);
 
@@ -262,46 +261,12 @@ export function MarkdownPopup(props: {
       }
     };
 
-    async function generateTitleForMarkdown(markdownText: string) {
-      try {
-        const schema = {
-          type: 'object',
-          properties: {
-            title: {
-              type: 'string',
-              description:
-                'A concise and informative title that describes the following text excerpt',
-            },
-          },
-          required: ['title'],
-          additionalProperties: false,
-        };
-
-        const result = await structuredOutputCompletion(
-          `Generate a concise and informative title that describes the following markdown text:\n\n${markdownText}`,
-          schema,
-          'markdown_title_generator'
-        );
-
-        if (
-          typeof result === 'object' &&
-          result !== null &&
-          'title' in result &&
-          typeof result.title === 'string'
-        ) {
-          return result.title;
-        }
-      } catch (e) {
-        console.error(e);
-      }
-      return undefined;
-    }
-
     const handleReplaceText = createCallback(async (newText: string) => {
       editor.dispatchCommand(POPUP_REPLACE_TEXT, newText);
       setPopupVisible(false);
     });
 
+    const name = useBlockDocumentName();
     const handleEditInMarkdown = createCallback(async () => {
       setIsLoading(true);
       const content = completion()?.content;
@@ -309,22 +274,14 @@ export function MarkdownPopup(props: {
         return;
       }
 
-      const title: string | undefined = await generateTitleForMarkdown(content);
-      const maybeDoc = await createFromMarkdownText({
-        markdown: content,
-        title:
-          title ?? `${blockMetadataSignal()?.documentName} - AI Explanation`,
-        preserveNewLines: false,
+      const title = await generateTitle(content);
+      const documentId = await createMarkdownFile({
+        content,
+        title: title ?? `${name()} - AI Explanation`,
       });
 
-      if ('error' in maybeDoc) {
-        console.error('Error opening AI message in Notes', maybeDoc.error);
-        setIsLoading(false);
-        return;
-      }
-
-      const documentId = maybeDoc.documentId;
       if (!documentId) {
+        console.error('Error opening AI message in Notes');
         setIsLoading(false);
         return;
       }
@@ -359,7 +316,7 @@ export function MarkdownPopup(props: {
       });
     };
 
-    const contentSize = () => {
+    const _contentSize = () => {
       let charCount = 0;
       editor.getEditorState().read(() => {
         const root = $getRoot();
@@ -369,7 +326,7 @@ export function MarkdownPopup(props: {
       return charCount;
     };
 
-    let handleRewrite = (_instructions: string) => {};
+    const handleRewrite = (_instructions: string) => {};
 
     createEffect(
       on([completionType, rewriteInputRef], () => {
@@ -420,59 +377,53 @@ export function MarkdownPopup(props: {
     return (
       <>
         <div
-          class="gap-1 flex flex-row items-center flex-nowrap"
+          class="gap-1 flex flex-row items-center flex-nowrap p-0"
           ref={buttonRowRef}
         >
-          <Show
-            when={
-              isAuthenticated() &&
-              !!selectedText() &&
-              selectionType() === 'range' &&
-              blockId
-            }
-          >
-            <AskAi
-              attachmentId={blockId}
-              blockName="md"
-              setCompletion={setCompletion}
-              setCompletionType={setCompletionType}
-              selectedText={selectedText()!}
-              canEdit={canEdit()}
-              contentSize={contentSize}
-              selectedNodesText={selectedNodesText()}
-              registerRewriteMethod={(fn: (instructions: string) => void) => {
-                handleRewrite = fn;
-              }}
-            />
-          </Show>
-          <Show
-            when={
-              !isMobileWidth() &&
-              !isTouchDevice() &&
-              (canEdit() || canComment())
-            }
-          >
+          {/*<Show
+						when={
+							ENABLE_MARKDOWN_AI_GENERATE &&
+							isAuthenticated() &&
+							!!selectedText() &&
+							selectionType() === "range" &&
+							blockId
+						}
+					>
+						<AskAi
+							attachmentId={blockId}
+							blockName="md"
+							setCompletion={setCompletion}
+							setCompletionType={setCompletionType}
+							selectedText={selectedText()!}
+							canEdit={canEdit()}
+							contentSize={contentSize}
+							selectedNodesText={selectedNodesText()}
+							registerRewriteMethod={(fn: (instructions: string) => void) => {
+								handleRewrite = fn;
+							}}
+						/>
+					</Show>*/}
+          <Show when={!isMobile() && (canEdit() || canComment())}>
             <FormatTools withinPopup />
           </Show>
           <Show when={shouldShowCheckboxToTaskButton()}>
-            <DeprecatedTextButton
-              width={'w-12'}
-              theme="clear"
-              icon={isConverting() ? LoadingIcon : CheckSquareIcon}
-              text={isConverting() ? 'Converting...' : 'Tasks'}
+            <Button
+              size="sm"
+              variant="ghost"
               onClick={handleConvertToTasks}
               disabled={isConverting()}
-            />
+            >
+              <Dynamic
+                component={isConverting() ? LoadingIcon : CheckSquareIcon}
+                class="size-4"
+              />
+              {isConverting() ? 'Converting...' : 'Tasks'}
+            </Button>
           </Show>
-          <DeprecatedTextButton
-            width={'w-12'}
-            theme="clear"
-            icon={
-              locationCopied()
-                ? () => <CheckIcon class="text-success size-4" />
-                : LinkIcon
-            }
-            text={locationCopied() ? 'Copied' : 'Share'}
+          <Button
+            size="sm"
+            class="px-2 text-xs rounded-xs py-1.25"
+            variant="ghost"
             onClick={async () => {
               const location = editor.read(() =>
                 $getLocationUrl('md', blockId)
@@ -482,7 +433,13 @@ export function MarkdownPopup(props: {
               setLocationCopied(true);
               setTimeout(() => setLocationCopied(false), 2000);
             }}
-          />
+          >
+            <Dynamic
+              component={locationCopied() ? CheckIcon : LinkIcon}
+              class={locationCopied() ? 'text-success-ink size-4' : 'size-4'}
+            />
+            Share
+          </Button>
         </div>
 
         <Show when={!completion() && completionType() === 'rewrite'}>
@@ -492,7 +449,7 @@ export function MarkdownPopup(props: {
             </p>
             <div class="flex flex-row items-center space-x-2 w-full px-2">
               <textarea
-                class={`resize-none rounded-xs w-full p-2 my-3 text-sm h-max-[800px] overflow-hidden ring-1 ring-edge/50 bg-hover`}
+                class="resize-none rounded-xs w-full p-2 my-3 text-sm h-max-[800px] overflow-hidden ring-1 ring-edge bg-hover"
                 ref={setRewriteInputRef}
                 rows={1}
                 onSubmit={(e) => e.preventDefault()}
@@ -510,7 +467,7 @@ export function MarkdownPopup(props: {
                 }}
               />
               <button
-                class={`bg-transparent rounded-full hover:scale-110! transition ease-in-out delay-150 flex flex-col justify-center items-center py-1`}
+                class="bg-transparent rounded-full hover:scale-110! transition ease-in-out delay-150 flex flex-col justify-center items-center py-1"
                 onClick={() => {
                   handleRewrite(inputVal());
                 }}
@@ -519,7 +476,7 @@ export function MarkdownPopup(props: {
                   width={20}
                   height={20}
                   color="var(--color-accent)"
-                  class={`text-accent-ink !fill-accent`}
+                  class="text-accent-ink fill-accent!"
                 />
               </button>
             </div>
@@ -547,11 +504,10 @@ export function MarkdownPopup(props: {
                       height={20}
                       class="text-accent"
                     />
-                    <GlitchText from="Reading document" continuous />
                   </div>
                 }
               >
-                <div class="break-words p-2">
+                <div class="wrap-break-word p-2">
                   <ChatMessageMarkdown
                     text={completion().content}
                     generating={isGenerating}
@@ -560,7 +516,7 @@ export function MarkdownPopup(props: {
                     }}
                   />
                 </div>
-                <div class="border-t-1 border-edge">
+                <div class="border-t border-edge">
                   <div class="flex flex-row justify-end text-ink-muted mt-1">
                     <Show when={completionType() === 'rewrite'}>
                       {' '}
@@ -589,11 +545,11 @@ export function MarkdownPopup(props: {
                           <Show
                             when={!isLoading() && !isGenerating()}
                             fallback={
-                              <LoadingIcon class="w-3 h-3 animate-spin" />
+                              <LoadingIcon class="size-3 animate-spin" />
                             }
                           >
                             {' '}
-                            <PencilIcon class="w-3 h-3" />{' '}
+                            <PencilIcon class="size-3" />{' '}
                           </Show>{' '}
                           <p>Accept Changes</p>{' '}
                         </button>{' '}
@@ -608,11 +564,9 @@ export function MarkdownPopup(props: {
                       >
                         <Show
                           when={!isLoading() && !isGenerating()}
-                          fallback={
-                            <LoadingIcon class="w-3 h-3 animate-spin" />
-                          }
+                          fallback={<LoadingIcon class="size-3 animate-spin" />}
                         >
-                          <NotesIcon class="w-3 h-3 text-note" />
+                          <NotesIcon class="size-3 text-note" />
                         </Show>
                         <p>Edit in Notes</p>
                       </button>
@@ -624,17 +578,13 @@ export function MarkdownPopup(props: {
                       >
                         <Show
                           when={!isGenerating()}
-                          fallback={
-                            <LoadingIcon class="w-3 h-3 animate-spin" />
-                          }
+                          fallback={<LoadingIcon class="size-3 animate-spin" />}
                         >
                           <Show
                             when={!copied()}
-                            fallback={
-                              <CheckIcon class="w-3 h-3 text-success" />
-                            }
+                            fallback={<CheckIcon class="size-3 text-success" />}
                           >
-                            <ClipboardIcon class="w-3 h-3" />
+                            <ClipboardIcon class="size-3" />
                           </Show>
                         </Show>
                         <p>{copied() ? 'Copied!' : 'Copy'}</p>
@@ -694,16 +644,18 @@ export function MarkdownPopup(props: {
       </ScopedPortal>
       <Show when={showPopup() && anchorRef()}>
         <ScopedPortal scope="local">
-          <GeneralizedPopup
-            PopupComponents={MarkdownPopupToolbar}
-            anchor={{
-              ref: anchorRef()!,
-              blockId: `${blockId}`,
-              blockType: 'md',
-            }}
-            useBlockBoundary={true}
-            ref={setMenuRef}
-          />
+          <Layer depth={2}>
+            <GeneralizedPopup
+              PopupComponents={MarkdownPopupToolbar}
+              anchor={{
+                ref: anchorRef()!,
+                blockId: `${blockId}`,
+                blockType: 'md',
+              }}
+              useBlockBoundary={true}
+              ref={setMenuRef}
+            />
+          </Layer>
         </ScopedPortal>
       </Show>
       <Show when={highlightLocation()}>

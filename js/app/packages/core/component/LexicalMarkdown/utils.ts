@@ -21,13 +21,21 @@ import {
   mergeRegister,
 } from '@lexical/utils';
 import {
+  $isDocumentMentionNode,
+  $isMentionNode,
   $isWatermarkNode,
   ALL_TRANSFORMERS,
   EXTERNAL_TRANSFORMERS,
   INITIALIZE_LOCAL_STATUS,
   INTERNAL_TRANSFORMERS,
 } from '@lexical-core';
+import { SKIP_SCROLL_INTO_VIEW_TAG } from '@lexical-core/constants';
 import {
+  $getId,
+  INITIALIZE_DOCUMENT_IDS,
+} from '@lexical-core/plugins/nodeIdPlugin';
+import {
+  $addUpdateTag,
   $createParagraphNode,
   $createRangeSelection,
   $createTextNode,
@@ -62,19 +70,16 @@ import {
   type SerializedEditorState,
   type SerializedLexicalNode,
   type SerializedParagraphNode,
+  SKIP_DOM_SELECTION_TAG,
   type TextNode,
 } from 'lexical';
 import type { Setter } from 'solid-js';
-import {
-  $getId,
-  INITIALIZE_DOCUMENT_IDS,
-} from '../../../lexical-core/plugins/nodeIdPlugin';
 import { MarkdownEditorErrors } from './constants';
 import {
   $applyDocumentMetadataFromSerialized,
   $getDocumentMetadata,
 } from './plugins';
-import { MARKDOWN_VERSION_COUNTER, STAGING_TAG } from './version';
+import { MARKDOWN_VERSION_COUNTER } from './version';
 
 /**
  * Type guard to check if the object is a LexicalEditor
@@ -214,11 +219,7 @@ export function initializeEditorWithVersionedState(
       editor.dispatchCommand(INITIALIZE_LOCAL_STATUS, peerId);
     }
     if (metadata.version > MARKDOWN_VERSION_COUNTER) {
-      if (metadata.environmentTags?.includes(STAGING_TAG)) {
-        return MarkdownEditorErrors.STAGING_VERSION_MISMATCH_ERROR;
-      } else {
-        return MarkdownEditorErrors.VERSION_MISMATCH_ERROR;
-      }
+      return MarkdownEditorErrors.VERSION_MISMATCH_ERROR;
     }
     return null;
   } catch (e) {
@@ -235,6 +236,7 @@ export function initializeEditorEmpty(
   peerId?: () => string | undefined
 ) {
   editor.update(() => {
+    $addUpdateTag(SKIP_DOM_SELECTION_TAG);
     const root = $getRoot();
     root.clear();
     root.append($createParagraphNode().append($createTextNode('')));
@@ -344,9 +346,15 @@ export function setEditorStateFromMarkdown(
   const transformers = weakTransformersByEditor.get(editor)![target];
 
   if (!inUpdate) {
-    editor.update(() =>
-      $convertFromMarkdownString(markdown, transformers, node, preserveNewLines)
-    );
+    editor.update(() => {
+      $addUpdateTag(SKIP_DOM_SELECTION_TAG);
+      $convertFromMarkdownString(
+        markdown,
+        transformers,
+        node,
+        preserveNewLines
+      );
+    });
     editor.read(() => {});
     return editor.getEditorState();
   } else {
@@ -402,6 +410,10 @@ export function $isEmpty() {
       if (!$isParagraphNode(firstChild)) {
         return false;
       }
+      // Early return on pasted mentions before preview can fetch their names.
+      $traverseNodes(child, (n) => {
+        if ($isMentionNode(n)) return false;
+      });
     }
 
     if (child.getTextContent() !== '') return false;
@@ -1264,5 +1276,64 @@ export function forceSingleLine(editor: LexicalEditor) {
       }
     },
     { discrete: true, tag: 'force-single-line' }
+  );
+}
+
+/**
+ * Check if the editor content is only a single document mention and nothing else.
+ * This is used to determine if a document mention should be converted to a card
+ * before sending in channels.
+ */
+export function $isSingleDocumentMention(): boolean {
+  const root = $getRoot();
+  const rootChildren = root.getChildren();
+
+  // Must have exactly one child
+  if (rootChildren.length !== 1) return false;
+
+  const firstChild = rootChildren[0];
+
+  // The child must be a paragraph
+  if (!$isParagraphNode(firstChild)) return false;
+
+  const paragraphChildren = firstChild.getChildren();
+
+  // The paragraph must have exactly one child
+  if (paragraphChildren.length !== 1) return false;
+
+  const onlyChild = paragraphChildren[0];
+
+  // That child must be a DocumentMentionNode
+  return $isDocumentMentionNode(onlyChild);
+}
+
+/**
+ * Resolves with the *next committed* EditorState, then unregisters itself.
+ * Useful when you're already inside an implicit update (e.g. command handler)
+ * and need the post-commit state.
+ */
+export function pendingEditorState(
+  editor: LexicalEditor
+): Promise<EditorState> {
+  return new Promise<EditorState>((resolve) => {
+    const unregister = editor.registerUpdateListener(({ editorState }) => {
+      unregister();
+      resolve(editorState);
+    });
+  });
+}
+
+/**
+ * Calls `editor.focus()` on the editor instance with `SKIP_SCROLL_INTO_VIEW_TAG`
+ * to prevent focus scrolling
+ */
+export function focusEditorWithoutScroll(editor: LexicalEditor): void {
+  editor.update(
+    () => {
+      editor.focus();
+    },
+    {
+      tag: SKIP_SCROLL_INTO_VIEW_TAG,
+    }
   );
 }

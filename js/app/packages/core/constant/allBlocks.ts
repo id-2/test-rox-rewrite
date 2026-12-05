@@ -6,7 +6,7 @@ import {
   type FileTypeString,
   type MimeType,
 } from '@core/block';
-import type { SubType } from '@macro-entity';
+import type { SubType } from '@entity';
 import type { ItemType } from '@service-storage/client';
 import type { BasicDocumentSubTypeProperty } from '@service-storage/generated/schemas';
 import type { BasicDocumentFileType } from '@service-storage/generated/schemas/basicDocumentFileType';
@@ -157,6 +157,8 @@ export function fileTypeToBlockName(
 ): BlockName | BlockAlias {
   if (!blockOrFiletype) return 'unknown';
 
+  if (blockOrFiletype === 'channel_message') return 'channel';
+
   if (ENABLE_DOCX_TO_PDF) {
     if (blockOrFiletype === 'docx' || blockOrFiletype === 'write') {
       return icon ? 'write' : 'pdf';
@@ -204,8 +206,8 @@ export function blockNameToDefaultFile(block?: BlockName | string | null) {
   return DefaultFilename;
 }
 
-type ItemLike = {
-  type: ItemType;
+export type ItemLike = {
+  type: ItemType | 'call';
   fileType?: BasicDocumentFileType;
   subType?: SubType | BasicDocumentSubTypeProperty;
   name?: string;
@@ -218,11 +220,12 @@ type ItemLike = {
  * itemToBlockName({ type: 'document', fileType: 'py' }) // 'code'
  * itemToBlockName({ type: 'document', fileType: 'md', subType: { type: 'task', is_completed: false } }) // 'task'
  * itemToBlockName({ type: 'chat' }) // 'chat'
- * @return The block name or undefined if there is no appropriate block.
+ * @return The block name
  */
 export function itemToBlockName(
-  item: ItemLike
-): BlockName | BlockAlias | undefined {
+  item: ItemLike,
+  icon?: boolean
+): BlockName | BlockAlias {
   const subTypeName =
     item.subType && 'type' in item.subType
       ? (item.subType.type as string)
@@ -231,9 +234,9 @@ export function itemToBlockName(
     return subTypeName;
   }
   if (item.fileType) {
-    return fileTypeToBlockName(item.fileType);
+    return fileTypeToBlockName(item.fileType, icon);
   }
-  return fileTypeToBlockName(item.type);
+  return fileTypeToBlockName(item.type, icon);
 }
 
 /**
@@ -241,11 +244,10 @@ export function itemToBlockName(
  * aliases.
  * @example
  * itemToBlockName({ type: 'document', fileType: 'md', subType: 'task' }) // 'md'
- * @return The block name or undefined if there is no appropriate block.
+ * @return The block name
  */
 export function itemToResolvedBlockName(item: ItemLike) {
   const maybeAliased = itemToBlockName(item);
-  if (!maybeAliased) return;
   return resolveBlockAlias(maybeAliased);
 }
 

@@ -1,8 +1,8 @@
-import { DeprecatedIconButton } from '@core/component/DeprecatedIconButton';
 import { ScopedPortal } from '@core/component/ScopedPortal';
+import { LabelAndHotKey } from '@core/component/Tooltip';
 import { TOKENS } from '@core/hotkey/tokens';
 import CloseIcon from '@icon/regular/x.svg';
-import { BrightJoins } from '@ui/components/BrightJoins';
+import { Button, Layer } from '@ui';
 import { registerHotkey } from 'core/hotkey/hotkeys';
 import { type JSX, type ParentProps, Show } from 'solid-js';
 import { useSplitPanel } from '../layoutUtils';
@@ -32,7 +32,7 @@ function DrawerInner(props: ParentProps<{ id: string }>) {
   }
 
   return (
-    <div class="w-full h-full p-2 overflow-auto shrink" ref={ref}>
+    <div class="size-full p-2 overflow-auto shrink" ref={ref}>
       {props.children}
     </div>
   );
@@ -64,7 +64,7 @@ export function SplitDrawer(
   };
 
   const getPositionClasses = () => {
-    const baseClasses = `absolute bg-menu border-edge/50 z-2 flex flex-col`;
+    const baseClasses = `absolute bg-panel border-edge-muted z-annotation-layer flex flex-col`;
     let positionClasses = '';
     switch (props.side) {
       case 'top':
@@ -74,10 +74,10 @@ export function SplitDrawer(
         positionClasses = 'top-unset left-px right-px bottom-px border-t';
         break;
       case 'left':
-        positionClasses = 'bottom-px left-px border-r';
+        positionClasses = 'bottom-px left-px border-r border-t';
         break;
       case 'right':
-        positionClasses = 'bottom-px right-px border-l';
+        positionClasses = 'bottom-px right-px border-l border-t';
         break;
       default:
         break;
@@ -100,13 +100,13 @@ export function SplitDrawer(
     const baseClasses = 'absolute pattern-panel pattern-diagonal-4 opacity-100';
     switch (props.side) {
       case 'left':
-        return `${baseClasses} h-full w-4 left-0 top-0 -translate-x-[calc(100%_+_1px)] mask-l-from-0`;
+        return `${baseClasses} h-full w-4 left-0 top-0 -translate-x-[calc(100%+1px)] mask-l-from-0`;
       case 'right':
-        return `${baseClasses} h-full w-4 left-0 top-0 -translate-x-[calc(100%_+_1px)] mask-l-from-0`;
+        return `${baseClasses} h-full w-4 left-0 top-0 -translate-x-[calc(100%+1px)] mask-l-from-0`;
       case 'top':
-        return `${baseClasses} w-full h-4 left-0 top-0 -translate-y-[calc(100%_+_1px)] mask-t-from-0`;
+        return `${baseClasses} w-full h-4 left-0 top-0 -translate-y-[calc(100%+1px)] mask-t-from-0`;
       case 'bottom':
-        return `${baseClasses} w-full h-4 left-0 bottom-0 translate-y-[calc(100%_+_1px)] mask-b-from-0`;
+        return `${baseClasses} w-full h-4 left-0 bottom-0 translate-y-[calc(100%+1px)] mask-b-from-0`;
       default:
         return baseClasses;
     }
@@ -115,33 +115,35 @@ export function SplitDrawer(
   return (
     <Show when={drawerControl.isOpen()}>
       <ScopedPortal scope="split">
-        <div
-          class="inset-px bg-modal-overlay absolute"
-          style={{ top: `${contentOffsetTop()}px` }}
-          onClick={drawerControl.close}
-        />
-        <div class={getPositionClasses()} style={{ ...getSizeStyle() }}>
-          <div class={getGradientMaskClasses()} />
-          <BrightJoins dots={[true, true, true, true]} />
-          <div class="flex items-center justify-start gap-2 shrink-0">
-            <Show when={props.title}>
-              <h3 class="text-md font-medium text-content-secondary shrink truncate m-3">
-                {props.title}
-              </h3>
-            </Show>
-            <div class="grow" />
-            <DeprecatedIconButton
-              icon={CloseIcon}
-              theme="clear"
-              size="sm"
-              tooltip={{ label: 'Close' }}
-              onClick={drawerControl.close}
-            />
+        <Layer depth={2}>
+          <div
+            class="inset-px bg-modal-overlay absolute"
+            style={{ top: `${contentOffsetTop()}px` }}
+            onClick={drawerControl.close}
+          />
+          <div class={getPositionClasses()} style={{ ...getSizeStyle() }}>
+            <div class={getGradientMaskClasses()} />
+            <div class="flex items-center justify-start gap-2 shrink-0 px-2">
+              <Show when={props.title}>
+                <h3 class="text-md font-medium text-content-secondary shrink truncate my-3">
+                  {props.title}
+                </h3>
+              </Show>
+              <div class="grow" />
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                tooltip={<LabelAndHotKey label="Close" />}
+                onClick={drawerControl.close}
+              >
+                <CloseIcon />
+              </Button>
+            </div>
+            <div class="size-full overflow-hidden">
+              <DrawerInner id={props.id}>{props.children}</DrawerInner>
+            </div>
           </div>
-          <div class="size-full overflow-hidden">
-            <DrawerInner id={props.id}>{props.children}</DrawerInner>
-          </div>
-        </div>
+        </Layer>
       </ScopedPortal>
     </Show>
   );

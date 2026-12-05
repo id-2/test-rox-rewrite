@@ -1,27 +1,32 @@
-import { useGlobalNotificationSource } from '@app/component/GlobalAppState';
-import {
-  SplitHeaderLeft,
-  SplitHeaderRight,
-} from '@app/component/split-layout/components/SplitHeader';
+import { CollapsibleHeaderItem } from '@app/component/split-layout/components/CollapsibleHeaderItem';
+import { SplitHeaderLeft } from '@app/component/split-layout/components/SplitHeader';
 import { SplitLabel } from '@app/component/split-layout/components/SplitLabel';
-import { SplitToolbarRight } from '@app/component/split-layout/components/SplitToolbar';
+import type { ChannelTabId } from '@channel/Channel/channel-tabs';
 import { useBlockId } from '@core/block';
-import { useChannelName } from '@core/component/ChannelsProvider';
-import { DeprecatedIconButton } from '@core/component/DeprecatedIconButton';
-import { BlockLiveIndicators } from '@core/component/LiveIndicators';
-import { NotificationsModal } from '@core/component/NotificationsModal';
-import { toast } from '@core/component/Toast/Toast';
+import { type TabItem, Tabs } from '@core/component/Tabs';
 import { UserIcon } from '@core/component/UserIcon';
-import { buildSimpleEntityUrl } from '@core/util/url';
+import { useChannelName } from '@core/context/channels';
+import { useUserId } from '@core/context/user';
+import { isMobile } from '@core/mobile/isMobile';
+import ChatTextIcon from '@icon/regular/chat-text.svg';
 import HashIcon from '@icon/regular/hash.svg';
-import LinkIcon from '@icon/regular/link.svg';
-import { useChannelQuery } from '@queries/channel/channel';
-import type { ChannelParticipant } from '@service-comms/generated/models/channelParticipant';
+import PaperclipIcon from '@icon/regular/paperclip.svg';
+import UsersIcon from '@icon/regular/users.svg';
+import PhoneIcon from '@macro-icons/wide/call.svg';
+import type { ChannelParticipant } from '@queries/channel/types';
+import { ChannelTypeEnum } from '@service-comms/client';
 import type { ChannelType } from '@service-comms/generated/models/channelType';
-import { useUserId } from '@service-gql/client';
-import { Show } from 'solid-js';
-import { AttachmentsModal } from './AttachmentsModal';
-import { ParticipantManager } from './ParticipantManager';
+import { type Component, type JSX, Show } from 'solid-js';
+
+const CHANNEL_TAB_ICONS: Record<
+  string,
+  Component<JSX.SvgSVGAttributes<SVGSVGElement>>
+> = {
+  messages: ChatTextIcon,
+  attachments: PaperclipIcon,
+  participants: UsersIcon,
+  call: PhoneIcon,
+};
 
 type TopIconProps = {
   channelType: ChannelType;
@@ -36,90 +41,96 @@ function TopIcon(props: TopIconProps) {
 
   return (
     <Show
-      when={props.channelType === 'direct_message' && recipient()}
-      fallback={<HashIcon class="w-4 h-4" />}
+      when={props.channelType === ChannelTypeEnum.DirectMessage && recipient()}
+      fallback={<HashIcon class="size-4 shrink-0" />}
     >
       {(recipient) => {
         return (
-          <UserIcon id={recipient().user_id} isDeleted={false} size="xs" />
+          <UserIcon id={recipient().user_id} isDeleted={false} size="sm" />
         );
       }}
     </Show>
   );
 }
 
-export function Top(props: { channelID: string }) {
-  const channel = useChannelQuery(() => props.channelID);
+type TopProps = {
+  channelType: ChannelType;
+  participants: ChannelParticipant[];
+  channelName: string;
+  channelId: string;
+};
 
-  const channelType = () => channel.data?.channel?.channel_type ?? 'private';
-  const participantCount = () => channel.data?.participants.length ?? 0;
-  const participants = () => channel.data?.participants ?? [];
+type ChannelTopLeftProps = TopProps & {
+  lockRename?: boolean;
+  tabs?: readonly TabItem[];
+  activeTab?: ChannelTabId;
+  onTabChange?: (value: ChannelTabId) => void;
+};
+
+export function ChannelTopLeft(props: ChannelTopLeftProps) {
   const blockId = useBlockId();
-  const notificationSource = useGlobalNotificationSource();
-
-  function handleCopyLink() {
-    navigator.clipboard.writeText(
-      buildSimpleEntityUrl(
-        {
-          type: 'channel',
-          id: blockId,
-        },
-        {}
-      )
-    );
-    toast.success('Link copied to clipboard');
-  }
-  const _channelName = useChannelName(
+  const channelName = useChannelName(
     blockId,
-    channel.data?.channel?.name ?? 'New Channel'
+    props.channelName ?? 'New Channel'
   );
 
-  const channelName = () => {
-    return channel.data?.channel?.name ?? _channelName() ?? 'New Channel';
-  };
+  const iconTabList = () =>
+    (props.tabs ?? []).map((tab) => {
+      const Icon = CHANNEL_TAB_ICONS[tab.value];
+      return {
+        value: tab.value,
+        label: Icon ? <Icon class="size-4 touch:size-6" /> : tab.label,
+      };
+    });
 
   return (
-    <>
-      <SplitHeaderLeft>
-        <div class="h-full my-auto flex gap-2 justify-center items-center">
-          <div class="z-3 relative flex items-center gap-2 max-w-full h-full shrink">
-            <TopIcon
-              channelType={channelType()}
-              participants={participants()}
-            />
-            <SplitLabel
-              label={channelName()}
-              id={channel.data?.channel.id}
-              itemType="channel"
-            />
-          </div>
-        </div>
-      </SplitHeaderLeft>
-      <SplitHeaderRight>
-        <BlockLiveIndicators />
-      </SplitHeaderRight>
-      <SplitToolbarRight>
-        <div class="p-1 flex flex-row gap-1 items-center h-full">
-          <Show when={channelType() === 'public'}>
-            <DeprecatedIconButton
-              theme="clear"
-              size="sm"
-              tooltip={{ label: 'Copy Link to Public Channel' }}
-              icon={LinkIcon}
-              onClick={handleCopyLink}
-            />
-          </Show>
-          <NotificationsModal
-            entity={{ id: blockId, type: 'channel' }}
-            notificationSource={notificationSource}
-            buttonSize="sm"
+    <SplitHeaderLeft>
+      <div class="ph-no-capture z-page-overlay relative flex items-center gap-2 max-w-full h-full shrink min-w-15">
+        <TopIcon
+          channelType={props.channelType}
+          participants={props.participants}
+        />
+        <SplitLabel
+          label={channelName() ?? 'New Channel'}
+          lockRename={props.lockRename}
+          renameOverrides={{ channelType: props.channelType }}
+          maxDisplayLength={48}
+        />
+      </div>
+      <Show when={props.tabs && props.activeTab && props.onTabChange}>
+        <Show
+          when={!isMobile()}
+          fallback={
+            <div class="ph-no-capture flex items-center min-w-0 shrink-0 h-full">
+              <Tabs
+                list={iconTabList()}
+                value={props.activeTab}
+                onChange={(value) => props.onTabChange?.(value as ChannelTabId)}
+              />
+            </div>
+          }
+        >
+          <CollapsibleHeaderItem
+            id="channel-tabs"
+            priority={1}
+            containerClass="ph-no-capture min-w-0 shrink-0 h-full"
+            expanded={() => (
+              <Tabs
+                list={[...(props.tabs ?? [])]}
+                value={props.activeTab}
+                onChange={(value) => props.onTabChange?.(value as ChannelTabId)}
+              />
+            )}
+            collapsed={() => (
+              <Tabs
+                list={iconTabList()}
+                value={props.activeTab}
+                onChange={(value) => props.onTabChange?.(value as ChannelTabId)}
+              />
+            )}
           />
-          <AttachmentsModal />
-          <Show when={channelType() !== 'direct_message'}>
-            <ParticipantManager participantCount={participantCount()} />
-          </Show>
-        </div>
-      </SplitToolbarRight>
-    </>
+        </Show>
+      </Show>
+    </SplitHeaderLeft>
   );
 }

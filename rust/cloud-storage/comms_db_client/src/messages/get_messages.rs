@@ -24,11 +24,15 @@ pub async fn get_messages(
             thread_id,
             edited_at as "edited_at: chrono::DateTime<chrono::Utc>",
             deleted_at as "deleted_at: chrono::DateTime<chrono::Utc>"
-        FROM comms_messages
-        WHERE channel_id = $1
-        AND ($2::timestamptz IS NULL OR created_at >= $2)
+        FROM (
+            SELECT *
+            FROM comms_messages
+            WHERE channel_id = $1
+            AND ($2::timestamptz IS NULL OR created_at >= $2)
+            ORDER BY created_at DESC
+            LIMIT $3
+        ) AS latest_messages
         ORDER BY created_at ASC
-        LIMIT $3
         "#,
         channel_id,
         since,
@@ -63,6 +67,7 @@ pub async fn get_channel_messages(
     db: &Pool<Postgres>,
     limit: i64,
     offset: i64,
+    only_deleted: Option<bool>,
 ) -> Result<Vec<(Uuid, Uuid)>> {
     let messages = sqlx::query!(
         r#"
@@ -70,12 +75,17 @@ pub async fn get_channel_messages(
             channel_id,
             id
         FROM comms_messages
+        WHERE
+            $3::bool IS NULL
+            OR ($3 AND deleted_at IS NOT NULL)
+            OR (NOT $3 AND deleted_at IS NULL)
         ORDER BY created_at ASC
         LIMIT $1
         OFFSET $2
         "#,
         limit,
-        offset
+        offset,
+        only_deleted,
     )
     .map(|row| (row.channel_id, row.id))
     .fetch_all(db)

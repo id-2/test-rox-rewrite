@@ -1,11 +1,9 @@
-import { ClippedPanel } from '@core/component/ClippedPanel';
-import { DialogWrapper } from '@core/component/DialogWrapper';
+import { SoupContextProvider } from '@app/component/next-soup/soup-context';
 import clickOutside from '@core/directive/clickOutside';
 import { registerHotkey, useHotkeyDOMScope } from '@core/hotkey/hotkeys';
-import { Dialog } from '@kobalte/core/dialog';
+import { Dialog, Surface } from '@ui';
 import { createMemo, createSignal, For, Show } from 'solid-js';
 import { Dynamic } from 'solid-js/web';
-import { createStubSoupContext } from '../../SoupContext';
 import { SplitPanelContext, type SplitPanelContextType } from '../context';
 import type {
   PopoverSplitOptions,
@@ -74,6 +72,8 @@ function PopoverSplitModal(props: {
     removeFromHistory: () => {},
     registerContentChangeListener: () => {},
     unregisterContentChangeListener: () => {},
+    previousContent: () => null,
+    history: () => [],
     getUrlSegments: () => [],
     getUrl: () => '',
     meta: () =>
@@ -91,7 +91,6 @@ function PopoverSplitModal(props: {
     handle: stubHandle,
     splitHotkeyScope: `popover-${props.popover.id}`,
     isPanelActive: () => true,
-    soupContext: createStubSoupContext(),
     panelRef,
     panelSize: { width: null, height: null },
     contentOffsetTop,
@@ -101,6 +100,7 @@ function PopoverSplitModal(props: {
       typeof setPreviewState,
     ],
     layoutRefs: {},
+    headerCollapser: { register: () => () => {} },
   };
 
   const [bindHotKeyDom, scopeId] = useHotkeyDOMScope(
@@ -125,29 +125,22 @@ function PopoverSplitModal(props: {
           props.onClose();
         }
       }}
-      modal={true}
+      contentRef={(r) => {
+        setPanelRef(r);
+        bindHotKeyDom(r);
+      }}
     >
-      <Dialog.Overlay class="fixed inset-0 z-modal-overlay bg-transparent" />
-      <div class={`fixed inset-0 z-modal flex pointer-events-none isolate`}>
-        <Dialog.Content
-          use:clickOutside={() => props.onClose()}
-          ref={(r) => {
-            bindHotKeyDom(r);
-          }}
-        >
-          <DialogWrapper>
-            <Dialog.Content class="portal-scope">
-              <ClippedPanel active tl ref={setPanelRef}>
-                <SplitPanelContext.Provider value={stubPanelContext}>
-                  <Show when={props.popover.mount}>
-                    <Dynamic component={props.popover.mount.element} />
-                  </Show>
-                </SplitPanelContext.Provider>
-              </ClippedPanel>
-            </Dialog.Content>
-          </DialogWrapper>
-        </Dialog.Content>
-      </div>
+      <Surface depth={2} active>
+        <div class="*:max-h-[75vh]">
+          <SplitPanelContext.Provider value={stubPanelContext}>
+            <SoupContextProvider>
+              <Show when={props.popover.mount}>
+                <Dynamic component={props.popover.mount.element} />
+              </Show>
+            </SoupContextProvider>
+          </SplitPanelContext.Provider>
+        </div>
+      </Surface>
     </Dialog>
   );
 }

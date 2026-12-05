@@ -8,8 +8,6 @@ mod list_documents_with_access;
 mod save_document;
 pub mod v2;
 
-pub mod copy_document;
-pub mod document_bom;
 pub use delete_document::*;
 pub use get_document::*;
 pub use get_document_list::*;
@@ -20,7 +18,7 @@ pub use list_documents_with_access::*;
 pub use save_document::*;
 pub mod build_pdf_modification_data;
 pub mod create_blank_docx;
-mod document_email;
+pub mod document_email;
 pub mod document_shas;
 pub mod get_all_documents;
 pub mod get_document_history;

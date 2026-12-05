@@ -1,3 +1,4 @@
+#[allow(unused_imports)]
 use crate::api::context::AppState;
 use crate::api::extractors::{ChannelId, ChannelMember};
 use axum::http::StatusCode;
@@ -15,7 +16,7 @@ pub struct GetMentionsResponse {
 
 #[utoipa::path(
         get,
-        path = "/channels/{channel_id}/mentions",
+        path = "/comms/channels/{channel_id}/mentions",
         tag = "channels",
         operation_id = "get_mentions_for_channel",
         params(

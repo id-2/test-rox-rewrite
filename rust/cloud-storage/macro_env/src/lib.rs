@@ -5,8 +5,6 @@ use macro_env_var::VarNameErr;
 use std::{fmt::Display, str::FromStr};
 use thiserror::Error;
 
-pub mod ext;
-
 mod var {
     macro_env_var::env_var!(
         #[derive(Clone)]
@@ -47,7 +45,7 @@ impl Environment {
         Ok(Self::from_str(&v)?)
     }
 
-    /// attempt to create a new [Environment] falling back to local if we fail to construct
+    /// attempt to create a new [Environment] falling back to prod if we fail to construct
     pub fn new_or_prod() -> Self {
         Self::new_from_env().unwrap_or(Environment::Production)
     }

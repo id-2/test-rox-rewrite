@@ -58,7 +58,7 @@ pub(in crate::api::oauth2) async fn handler(
             (
                 StatusCode::BAD_REQUEST,
                 Json(ErrorResponse {
-                    message: "unable to decode original url",
+                    message: "unable to decode original url".into(),
                 }),
             )
                 .into_response()
@@ -70,7 +70,7 @@ pub(in crate::api::oauth2) async fn handler(
                 (
                     StatusCode::BAD_REQUEST,
                     Json(ErrorResponse {
-                        message: "unable to parse to original url",
+                        message: "unable to parse to original url".into(),
                     }),
                 )
                     .into_response()
@@ -80,9 +80,14 @@ pub(in crate::api::oauth2) async fn handler(
     };
 
     if let Some(session_code) = session_code {
-        // Append the session code to the url
-        url.query_pairs_mut()
-            .append_pair("session_code", &session_code);
+        // Strip any existing token params from the URL before appending the new one
+        let filtered: Vec<(String, String)> = url
+            .query_pairs()
+            .filter(|(k, _)| k != "token")
+            .map(|(k, v)| (k.into_owned(), v.into_owned()))
+            .collect();
+        url.query_pairs_mut().clear().extend_pairs(filtered);
+        url.query_pairs_mut().append_pair("token", &session_code);
 
         ctx.macro_cache_client
             .set_mobile_login_session(&session_code, &refresh_token)
@@ -92,7 +97,7 @@ pub(in crate::api::oauth2) async fn handler(
                 (
                     StatusCode::INTERNAL_SERVER_ERROR,
                     Json(ErrorResponse {
-                        message: "unable to store session code",
+                        message: "unable to store session code".into(),
                     }),
                 )
                     .into_response()

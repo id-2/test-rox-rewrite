@@ -12,8 +12,12 @@ SET session_replication_role = 'replica';
 INSERT INTO public."Organization" ("id", "name", "status")
 VALUES (1, 'Test Org', 'PILOT')
 ON CONFLICT DO NOTHING;
-INSERT INTO public."User" ("id", "email", "stripeCustomerId", "organizationId")
-VALUES ('macro|user@user.com', 'user@user.com', 'stripe_id', 1);
+
+INSERT INTO public."macro_user" ("id", "username", "email", "stripe_customer_id")
+VALUES ('a1111111-1111-1111-1111-111111111111', 'user@user.com', 'user@user.com', 'stripe_id');
+
+INSERT INTO public."User" ("id", "email", "stripeCustomerId", "organizationId", "macro_user_id")
+VALUES ('macro|user@user.com', 'user@user.com', 'stripe_id', 1, 'a1111111-1111-1111-1111-111111111111');
 
 -- Item Creation with distinct timestamp orders
 -- Project: Newest created, Oldest updated, Middle viewed
@@ -36,10 +40,10 @@ INSERT INTO public."DocumentInstance" ("id", "documentId", "sha")
 VALUES (1, 'dddddddd-dddd-dddd-dddd-dddddddddddd', 'sha-charlie');
 
 -- User Access
-INSERT INTO public."UserItemAccess" ("id", "user_id", "item_id", "item_type", "access_level")
-VALUES (gen_random_uuid(), 'macro|user@user.com', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'project', 'owner'),
-       (gen_random_uuid(), 'macro|user@user.com', 'cccccccc-1111-1111-1111-111111111111', 'chat', 'owner'),
-       (gen_random_uuid(), 'macro|user@user.com', 'dddddddd-dddd-dddd-dddd-dddddddddddd', 'document', 'owner');
+INSERT INTO public.entity_access ("entity_id", "entity_type", "source_id", "source_type", "access_level")
+VALUES ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'project', 'macro|user@user.com', 'user', 'owner'),
+       ('cccccccc-1111-1111-1111-111111111111', 'chat', 'macro|user@user.com', 'user', 'owner'),
+       ('dddddddd-dddd-dddd-dddd-dddddddddddd', 'document', 'macro|user@user.com', 'user', 'owner');
 
 -- User History with its own distinct ordering
 INSERT INTO public."UserHistory" ("userId", "itemId", "itemType", "updatedAt")

@@ -124,19 +124,19 @@ export const Hotkey = (props: HotkeyProps) => {
     'children',
     'lowercase',
   ]);
-  const tokenShortcut = local.token
-    ? getPrettyHotkeyStringByToken(local.token)
-    : undefined;
+  const tokenShortcut = createMemo(() =>
+    local.token ? getPrettyHotkeyStringByToken(local.token) : undefined
+  );
 
   const hotkey = createMemo(() => {
     // fallback for when we specify a shortcut directly instead of a hotkey token
-    if (local.shortcut && !tokenShortcut) {
+    if (local.shortcut && !tokenShortcut()) {
       return breakApartHotkeyString(local.shortcut);
     }
-    if (!tokenShortcut) {
+    if (!tokenShortcut()) {
       return { key: '', modifiers: [] };
     }
-    return breakApartHotkeyString(tokenShortcut);
+    return breakApartHotkeyString(tokenShortcut() ?? '');
   });
 
   const normalizedKey = () => {
@@ -194,9 +194,9 @@ export function BasicHotkey(
         classList={{
           'font-mono inline-flex items-center': true,
           [hotkeyStyles[props.theme || 'base'].hotkey]: true,
-          'text-[11px]/[8px] px-1 py-1 space-x-1':
+          'text-[11px]/[8px] p-1 space-x-1':
             props.size === 'base' || !props.size,
-          'text-[16px]/[24px] px-[9px] space-x-2': props.size === 'lg',
+          'text-[16px]/[24px] px-2.25 space-x-2': props.size === 'lg',
         }}
       >
         <Hotkey {...props} class="flex gap-[1ch]" />

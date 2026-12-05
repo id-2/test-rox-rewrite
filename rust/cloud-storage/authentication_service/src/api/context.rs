@@ -1,34 +1,66 @@
 use std::sync::Arc;
 
+use analytics_client::AnalyticsClient;
 use axum::extract::FromRef;
+use github::domain::service::GithubLinkServiceImpl;
+use github::outbound::github_auth_client::GithubAuthImpl;
+use github::outbound::github_oauth_client::GithubOauthImpl;
+use github::outbound::pg_github_repo::PgGithubRepo;
 use macro_auth::middleware::decode_jwt::JwtValidationArgs;
 use macro_cache_client::MacroCache;
 use macro_env::Environment;
 use macro_env_var::env_var;
 use macro_middleware::auth::internal_access::InternalApiSecretKey;
 use native_app_service::{domain::service::NativeAppServiceImpl, outbound::DefaultBundleFetcher};
+use notification::outbound::queue::SqsQueue;
+use notification::{
+    domain::service::SqsNotificationIngress, outbound::rate_limit::RedisRateLimitAdapter,
+};
+use rate_limit::domain::service::RateLimitServiceImpl;
+use referral::{
+    domain::service::ReferralServiceImpl,
+    outbound::{pg_referral_repo::PgReferralRepo, stripe_discount_client::StripeDiscountClient},
+};
 use remote_env_var::LocalOrRemoteSecret;
 use roles_and_permissions::{
     domain::service::UserRolesAndPermissionsServiceImpl, outbound::pgpool::MacroDB,
 };
 use sqlx::PgPool;
-use teams::{
-    domain::team_service::TeamServiceImpl, outbound::customer_repo::CustomerRepositoryImpl,
-    outbound::team_repo::TeamRepositoryImpl,
-};
+
+use crate::config::StripePriceIds;
+
+pub(crate) type NotificationIngressType = SqsNotificationIngress<SqsQueue>;
+
+pub(crate) type TeamsServiceType = teams::domain::team_service::TeamServiceImpl<
+    teams::outbound::team_repo::TeamRepositoryImpl,
+    teams::outbound::customer_repo::CustomerRepositoryImpl,
+    teams::outbound::team_channels_repo::TeamChannelsRepositoryImpl,
+    UserRolesAndPermissionsServiceImpl<MacroDB, MacroDB>,
+    NotificationIngressType,
+>;
+
+type RateLimiter = RateLimitServiceImpl<RedisRateLimitAdapter<redis::Client>>;
+
+pub(crate) type ReferralServiceType = ReferralServiceImpl<
+    PgReferralRepo,
+    StripeDiscountClient,
+    Arc<SqsNotificationIngress<SqsQueue>>,
+>;
+
+pub(crate) type GithubLinkServiceType =
+    GithubLinkServiceImpl<PgGithubRepo, GithubOauthImpl, GithubAuthImpl>;
 
 #[derive(Clone, FromRef)]
 pub(crate) struct ApiContext {
     pub db: PgPool,
-    pub auth_client: Arc<authentication_service::service::fusionauth_client::FusionAuthClient>,
+    pub github_link_service: Arc<GithubLinkServiceType>,
+    pub auth_client: Arc<fusionauth::FusionAuthClient>,
     pub macro_cache_client: Arc<MacroCache>,
     pub stripe_client: Arc<stripe::Client>,
-    pub comms_client: Arc<comms_service_client::CommsServiceClient>,
     pub document_storage_service_client:
         Arc<document_storage_service_client::DocumentStorageServiceClient>,
-    pub notification_service_client: Arc<notification_service_client::NotificationServiceClient>,
     pub ses_client: Arc<ses_client::Ses>,
-    pub macro_notify_client: Arc<macro_notify::MacroNotify>,
+    pub notification_ingress_service: Arc<NotificationIngressType>,
     pub sqs_client: Arc<sqs_client::SQS>,
     pub environment: Environment,
     pub jwt_args: JwtValidationArgs,
@@ -37,14 +69,13 @@ pub(crate) struct ApiContext {
     pub stripe_webhook_secret: LocalOrRemoteSecret<StripeWebhookSecretKey>,
     pub user_roles_and_permissions_service:
         Arc<UserRolesAndPermissionsServiceImpl<MacroDB, MacroDB>>, // Note: since FromRef doesn't support generics we have to specify the concrete types here
-    pub teams_service: Arc<
-        TeamServiceImpl<
-            TeamRepositoryImpl,
-            CustomerRepositoryImpl,
-            UserRolesAndPermissionsServiceImpl<MacroDB, MacroDB>,
-        >,
-    >,
+    pub teams_service: Arc<TeamsServiceType>,
     pub native_app_service: Arc<NativeAppServiceImpl<DefaultBundleFetcher>>,
+    pub analytics_client: Arc<AnalyticsClient>,
+    pub referral_service: Arc<ReferralServiceType>,
+    pub rate_limit_service: RateLimiter,
+    /// The stripe price ids
+    pub stripe_price_ids: StripePriceIds,
 }
 
 env_var! {
@@ -61,12 +92,19 @@ env_var! {
     pub struct MacroApiTokenPrivateSecretKey;
 }
 
+env_var! {
+    #[derive(Clone)]
+    pub struct MacroApiTokenExpirySeconds;
+}
+
 #[derive(Clone)]
 pub struct MacroApiTokenContext {
     /// The issuer of the macro-api-token
     pub issuer: MacroApiTokenIssuer,
     /// The macro api token private key used to sign macro-api tokens
     pub macro_api_token_private_key: LocalOrRemoteSecret<MacroApiTokenPrivateSecretKey>,
+    /// The token expiry duration in seconds
+    pub expiry_seconds: usize,
 }
 
 #[derive(Clone)]

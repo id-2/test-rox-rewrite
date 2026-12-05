@@ -11,6 +11,7 @@ use system_properties::{StatusOption, SystemPropertyKey};
 use uuid::Uuid;
 
 use super::error::PropertiesErr;
+use super::model::EntityPropertyInfo;
 use super::ports::{NotificationService, PermissionService, PropertiesRepo};
 use super::service::PropertiesService;
 
@@ -141,6 +142,19 @@ where
             .await
             .map_err(anyhow::Error::from)?;
         Ok(())
+    }
+
+    #[tracing::instrument(skip(self), fields(entity_id = %entity_id, entity_type = ?entity_type), err)]
+    async fn get_entity_properties(
+        &self,
+        entity_id: &str,
+        entity_type: EntityType,
+    ) -> Result<Vec<EntityPropertyInfo>, PropertiesErr> {
+        Ok(self
+            .repository
+            .get_entity_properties(entity_id, entity_type)
+            .await
+            .map_err(anyhow::Error::from)?)
     }
 
     #[tracing::instrument(skip(self), fields(entity_id = %entity_id, entity_type = ?entity_type, property_definition_id = %property_definition_id))]
@@ -278,5 +292,22 @@ where
             .map_err(anyhow::Error::from)?;
 
         Ok(())
+    }
+
+    #[tracing::instrument(skip(self), err)]
+    async fn get_owner_and_deleted(
+        &self,
+        entity_id: &str,
+        entity_type: EntityType,
+    ) -> Result<(String, bool), PropertiesErr> {
+        if let Some(permission_service) = self.permission_service.as_ref() {
+            let result = permission_service
+                .get_owner_and_deleted(entity_id, entity_type)
+                .await
+                .map_err(anyhow::Error::from)?;
+
+            return Ok(result);
+        }
+        Err(PropertiesErr::PermissionServiceNotConfigured)
     }
 }

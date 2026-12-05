@@ -1,5 +1,4 @@
 import { ZOOM_TARGETS } from '@block-canvas/constants';
-import { withAnalytics } from '@coparse/analytics';
 import { isMobileWidth } from '@core/mobile/mobileWidth';
 import Tooltip from '@corvu/tooltip';
 import Minus from '@icon/regular/minus.svg';
@@ -7,8 +6,6 @@ import Plus from '@icon/regular/plus.svg';
 import { onMount, Show } from 'solid-js';
 import { useToolManager } from '../signal/toolManager';
 import { useRenderState } from '../store/RenderState';
-
-const { track, TrackingEvents } = withAnalytics();
 
 const nextInList = (list: number[], current: number, larger = true) => {
   if (larger) {
@@ -54,7 +51,6 @@ export function ZoomWidget() {
 
   const resetZoom = () => {
     animateTo({ scale: 1 }, 200, true);
-    track(TrackingEvents.BLOCKCANVAS.RESETZOOM);
   };
 
   onMount(() => {
@@ -89,12 +85,12 @@ export function ZoomWidget() {
           <Tooltip.Content>
             <div
               class="flex items-center justify-center 
-                      bg-ink p-[6px] text-panel text-sm
+                      bg-ink p-1.5 text-panel text-sm
                       rounded-md shadow-xs"
             >
               Reset zoom
             </div>
-            <Tooltip.Arrow class="text-ink text-xs w-1 h-1" />
+            <Tooltip.Arrow class="text-ink text-xs size-1" />
           </Tooltip.Content>
         </Tooltip.Portal>
       </Tooltip>

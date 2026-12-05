@@ -2,13 +2,22 @@ import type { Component } from 'solid-js';
 import { Show } from 'solid-js';
 import { useInlineEditor } from '../../hooks';
 import { formatPropertyValue } from '../../utils';
-import { EmptyValue, type PropertyValueProps } from './ValueComponents';
+import {
+  EmptyValue,
+  type PropertyValueProps,
+  stubSaveHandler,
+} from './ValueComponents';
 
 /**
  * Display component for string properties with inline editing
  */
 export const TextValue: Component<PropertyValueProps> = (props) => {
-  const editor = useInlineEditor(props.property, props.onRefresh);
+  const saveHandler = () => props.saveHandler ?? stubSaveHandler;
+  const editor = useInlineEditor(
+    props.property,
+    saveHandler(),
+    props.onRefresh
+  );
 
   const supportsInline = () =>
     props.canEdit &&
@@ -42,7 +51,7 @@ export const TextValue: Component<PropertyValueProps> = (props) => {
       fallback={
         <button
           onClick={handleClick}
-          class="text-left px-2 py-0.5 border border-edge-muted bg-transparent block max-w-full break-words cursor-default"
+          class="text-left px-2 py-0.5 border border-edge-muted bg-transparent block max-w-full wrap-break-word cursor-default"
           classList={{
             'text-ink': supportsInline(),
             'text-ink-muted': !supportsInline(),
@@ -66,6 +75,7 @@ export const TextValue: Component<PropertyValueProps> = (props) => {
             el.setSelectionRange(el.value.length, el.value.length);
           }, 0);
         }}
+        placeholder={`Set ${props.property.displayName}...`}
         value={editor.inputValue()}
         onInput={(e) => editor.setInputValue(e.currentTarget.value)}
         onBlur={editor.save}

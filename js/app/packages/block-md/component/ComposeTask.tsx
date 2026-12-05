@@ -1,10 +1,11 @@
+import { useSplitLayout } from '@app/component/split-layout/layout';
 import { useSplitPanelOrThrow } from '@app/component/split-layout/layoutUtils';
-import { DeprecatedIconButton } from '@core/component/DeprecatedIconButton';
+import { CircleSpinner } from '@core/component/CircleSpinner';
 import { EntityIcon } from '@core/component/EntityIcon';
 import { MiniToggleSwitch } from '@core/component/FormControls/MiniToggleSwitch';
 import { Hotkey } from '@core/component/Hotkey';
-import { BlockLink } from '@core/component/LexicalMarkdown/component/core/BlockLink';
-import { MarkdownTextarea } from '@core/component/LexicalMarkdown/component/core/MarkdownTextarea';
+import { buildConfig } from '@core/component/LexicalMarkdown/builder/MarkdownConfigBuilder';
+import { MarkdownShell } from '@core/component/LexicalMarkdown/builder/MarkdownShell';
 import { StaticMarkdown } from '@core/component/LexicalMarkdown/component/core/StaticMarkdown';
 import { unifiedListMarkdownTheme } from '@core/component/LexicalMarkdown/theme';
 import { initializeEditorEmpty } from '@core/component/LexicalMarkdown/utils';
@@ -29,25 +30,25 @@ import type {
 } from '@core/component/Properties/types';
 import { toast } from '@core/component/Toast/Toast';
 import { itemToSafeName } from '@core/constant/allBlocks';
+import { useUserId } from '@core/context/user';
 import { registerHotkey, useHotkeyDOMScope } from '@core/hotkey/hotkeys';
 import { createTask } from '@core/util/create';
 import { filterMap } from '@core/util/list';
 import { isErr } from '@core/util/maybeResult';
 import { buildSimpleEntityUrl } from '@core/util/url';
+import CheckIcon from '@icon/bold/check-bold.svg';
+import ArrowSquareOutIcon from '@icon/regular/arrow-square-out.svg';
 import LinkIcon from '@icon/regular/link-simple.svg';
+import SplitIcon from '@icon/regular/square-half.svg';
 import TrashIcon from '@icon/regular/trash.svg';
 import XIcon from '@icon/regular/x.svg';
-import {
-  queryKeys,
-  useQueryClient as useEntityQueryClient,
-} from '@macro-entity';
 import { useUpsertToHistoryMutation } from '@queries/history/history';
-import { useUserId } from '@service-gql/client';
+import { refetchSoupEntity } from '@queries/soup/cache';
 import { propertiesServiceClient } from '@service-properties/client';
 import type { PropertyDefinition } from '@service-properties/generated/schemas/propertyDefinition';
 import { debounce } from '@solid-primitives/scheduled';
 import { useQuery } from '@tanstack/solid-query';
-import { Button } from '@ui/components/Button';
+import { Button } from '@ui';
 import type { LexicalEditor } from 'lexical';
 import { createEffect, createSignal, onMount, Show, Suspense } from 'solid-js';
 import { createStore, reconcile, type Store, unwrap } from 'solid-js/store';
@@ -101,20 +102,8 @@ async function createTaskWithProperties(
     return null;
   }
 
-  toast.embed(
-    () => (
-      <TaskToastPreview id={documentId} title={taskTitle} body={taskContent} />
-    ),
-    {
-      duration: 2_000,
-    }
-  );
-
-  // Invalidate queries to refresh DSS and add to history
-  const entityQueryClient = useEntityQueryClient();
-  entityQueryClient.invalidateQueries({
-    queryKey: queryKeys.all.dss,
-  });
+  // refetchSoupEntity is already called inside createTask — just upsert to history
+  refetchSoupEntity(documentId, 'document');
 
   // Upsert the new task to history
   upsertToHistory({
@@ -163,53 +152,12 @@ function extractPropertyValue(
  * @param props
  * @returns
  */
-function TaskToastPreview(props: { title: string; body: string; id: string }) {
-  const [linkCopied, setLinkCopied] = createSignal(false);
-  onMount(() => {
-    try {
-      const url = buildSimpleEntityUrl(
-        {
-          type: 'task',
-          id: props.id,
-        },
-        {}
-      );
-      navigator.clipboard.writeText(url);
-      setLinkCopied(true);
-    } finally {
-    }
-  });
 
-  return (
-    <BlockLink blockOrFileName="task" id={props.id}>
-      <div class="text-ink size-full w-96">
-        <div class="flex row items-center gap-2 mb-4">
-          <EntityIcon targetType="task" />
-          <span class="text-base font-medium">
-            {props.title ||
-              itemToSafeName({
-                type: 'document',
-                subType: { type: 'task' },
-              })}
-          </span>
-        </div>
-        <div class="text-ink-muted text-sm h-fit max-h-18 w-full truncate">
-          <StaticMarkdown
-            markdown={props.body}
-            theme={unifiedListMarkdownTheme}
-            singleLine
-          />
-        </div>
-        <Show when={linkCopied()}>
-          <div class="text-xs flex items-center gap-2 bg-success-bg text-success-ink rounded-sm mt-2 p-1">
-            <LinkIcon class="size-4" />
-            Link Copied to Clipboard
-          </div>
-        </Show>
-      </div>
-    </BlockLink>
-  );
-}
+export type ComposeTaskSuccess = {
+  documentId: string;
+  title: string;
+  content: string;
+};
 
 export interface ComposeTaskProps {
   onCreateTask?: (title: string, content: string) => void;
@@ -217,18 +165,45 @@ export interface ComposeTaskProps {
   initialTitle?: string;
   initialContent?: string;
   placeholder?: string;
+  initialAssigneeIds?: string[];
+  /**
+   * When provided, replaces the default success behavior (auto-copy link +
+   * toast) so the caller can handle the created task however it needs.
+   */
+  onSuccess?: (result: ComposeTaskSuccess) => void;
+  /**
+   * Fires when the user submits and the dialog closes but the create-task
+   * network call is still in flight. The originating editor can use this to
+   * drop in an await placeholder which onSuccess later replaces.
+   */
+  onCreateStart?: (init: { title: string; content: string }) => void;
+  /**
+   * Fires if the create-task API call fails after the dialog has been closed.
+   * Pairs with onCreateStart for placeholder cleanup.
+   */
+  onCreateFailure?: () => void;
 }
 
 export function ComposeTask(props: ComposeTaskProps) {
   const splitPanel = useSplitPanelOrThrow();
+  const { popoverSplit, openWithSplit } = useSplitLayout();
   const currentUserId = useUserId();
 
   const getDefaultPropertyValues = (): Record<string, PropertyApiValues> => {
-    const id = currentUserId();
+    const ids = (() => {
+      if (props.initialAssigneeIds && props.initialAssigneeIds.length > 0) {
+        return [...new Set(props.initialAssigneeIds)];
+      }
+      const id = currentUserId();
+      return id ? [id] : [];
+    })();
     return {
       [SYSTEM_PROPERTY_IDS.ASSIGNEES]: {
         valueType: 'ENTITY' as const,
-        refs: id ? [{ entity_id: id, entity_type: 'USER' as const }] : [],
+        refs: ids.map((entity_id) => ({
+          entity_id,
+          entity_type: 'USER' as const,
+        })),
       },
       [SYSTEM_PROPERTY_IDS.STATUS]: {
         valueType: 'SELECT_STRING' as const,
@@ -239,12 +214,17 @@ export function ComposeTask(props: ComposeTaskProps) {
 
   // draft init logic
   const initializeFromDraft = () => {
-    if (!props.initialTitle && !props.initialContent) {
+    if (
+      !props.initialTitle &&
+      !props.initialContent &&
+      !props.initialAssigneeIds?.length
+    ) {
       const draft = loadTaskComposerDraft();
       if (draft) {
         return {
           title: draft.title,
           content: draft.content,
+          editorState: draft.editorState,
           propertyValues: draft.propertyValues,
           isDraftLoaded: true,
         };
@@ -253,6 +233,7 @@ export function ComposeTask(props: ComposeTaskProps) {
     return {
       title: props.initialTitle ?? '',
       content: props.initialContent ?? '',
+      editorState: undefined,
       propertyValues: getDefaultPropertyValues(),
       isDraftLoaded: false,
     };
@@ -272,6 +253,7 @@ export function ComposeTask(props: ComposeTaskProps) {
   );
   const [createMore, setCreateMore] = createSignal(false);
   const [errorMessage, setErrorMessage] = createSignal<string>('');
+  const [isCreating, setIsCreating] = createSignal(false);
 
   const [propertyValues, setPropertyValues] = createStore<
     Record<string, PropertyApiValues>
@@ -297,6 +279,7 @@ export function ComposeTask(props: ComposeTaskProps) {
     debouncedSave({
       title: currentTitle,
       content: currentContent,
+      editorState: bodyEditor()?.getEditorState().toJSON(),
       propertyValues: currentProperties,
     });
   });
@@ -345,7 +328,7 @@ export function ComposeTask(props: ComposeTaskProps) {
     );
   };
 
-  const properties = () => {
+  const properties = (): Property[] => {
     return filterMap(COMPOSER_PROPERTIES, (id) => {
       const definition = definitions().get(id);
       if (!definition) return;
@@ -356,8 +339,8 @@ export function ComposeTask(props: ComposeTaskProps) {
         isMultiSelect: definition.is_multi_select,
         owner: definition.owner,
         specificEntityType: definition.specific_entity_type ?? null,
-        updatedAt: '',
-        createdAt: '',
+        updatedAt: new Date(0),
+        createdAt: new Date(0),
         valueType: definition.data_type,
         value: extractPropertyValue(definition, propertyValues, options()),
         options: options().get(definition.id),
@@ -372,12 +355,96 @@ export function ComposeTask(props: ComposeTaskProps) {
     saveDate: async (property: Property, date: Date) => {
       setPropertyValues(property.propertyDefinitionId, {
         valueType: 'DATE',
-        value: date.toISOString(),
+        value: date,
       });
     },
   };
 
+  const showTaskCreatedToast = async (
+    documentId: string,
+    taskTitle: string,
+    taskContent: string
+  ) => {
+    const TaskEntityIcon = (p: { class?: string }) => (
+      <EntityIcon targetType="task" class={p.class} />
+    );
+
+    // Auto-copy link to clipboard
+    const url = buildSimpleEntityUrl({ type: 'task', id: documentId });
+    let linkCopied = false;
+    try {
+      await navigator.clipboard.writeText(url);
+      linkCopied = true;
+    } catch {
+      toast.failure('Failed to copy link to clipboard');
+    }
+
+    toast.custom(
+      {
+        title: 'Task Created',
+        icon: () => <CheckIcon class="text-success size-5" />,
+        color: 'var(--color-success)',
+        content: () => (
+          <>
+            <div class="bg-hover p-2 rounded-sm line-clamp-3 space-y-2">
+              <div class="flex gap-2 items-center">
+                <TaskEntityIcon class="size-4" />
+                <h1 class="text-base font-semibold mb-1 truncate">
+                  {taskTitle ||
+                    itemToSafeName({
+                      type: 'document',
+                      subType: { type: 'task' },
+                    })}
+                </h1>
+              </div>
+              <Show when={taskContent.length > 0}>
+                <div class="truncate">
+                  <StaticMarkdown
+                    markdown={taskContent}
+                    theme={unifiedListMarkdownTheme}
+                    singleLine
+                  />
+                </div>
+              </Show>
+            </div>
+            <Show when={linkCopied}>
+              <div class="mt-1 flex items-center gap-1 rounded-sm p-1 bg-success-bg text-success-ink">
+                <LinkIcon class="size-3" />
+                <span>Link auto-copied to clipboard</span>
+              </div>
+            </Show>
+          </>
+        ),
+        actions: [
+          {
+            label: 'Open',
+            icon: ArrowSquareOutIcon,
+            onClick: () => {
+              openWithSplit(
+                { type: 'task', id: documentId },
+                { referredFrom: null }
+              );
+            },
+          },
+          {
+            label: 'Open (New Split)',
+            icon: SplitIcon,
+            onClick: () => {
+              openWithSplit(
+                { type: 'task', id: documentId },
+                { referredFrom: null, preferNewSplit: true }
+              );
+            },
+          },
+        ],
+      },
+      { duration: 5_000 }
+    );
+  };
+
   const handleCreateTask = async () => {
+    if (isCreating()) return;
+
     const taskTitle = title().trim();
     const taskContent = content().trim();
 
@@ -387,9 +454,56 @@ export function ComposeTask(props: ComposeTaskProps) {
     }
     setErrorMessage('');
 
+    setIsCreating(true);
+
     const properties = structuredClone(Object.entries(unwrap(propertyValues)));
 
-    createTaskWithProperties(
+    if (!createMore()) {
+      // Snapshot the draft locally, then clear localStorage so a new dialog
+      // opened while this creation is in flight starts blank.
+      const draftSnapshot = {
+        title: taskTitle,
+        content: taskContent,
+        propertyValues: structuredClone(unwrap(propertyValues)),
+      };
+      clearTaskComposerDraft();
+      // Close the dialog immediately
+      splitPanel.handle.close();
+      props.onClose?.();
+      console.log(
+        '[ComposeTask] dispatching onCreateStart, hasHandler=',
+        Boolean(props.onCreateStart)
+      );
+      props.onCreateStart?.({ title: taskTitle, content: taskContent });
+
+      const documentId = await createTaskWithProperties(
+        taskTitle,
+        taskContent,
+        properties,
+        definitions(),
+        (params) => upsertToHistoryMutation.mutate(params)
+      );
+
+      setIsCreating(false);
+
+      if (!documentId) {
+        props.onCreateFailure?.();
+        // Restore the draft and re-open so the user can retry
+        saveTaskComposerDraft(draftSnapshot);
+        popoverSplit({ type: 'component', id: 'task-compose' });
+        return;
+      }
+
+      if (props.onSuccess) {
+        props.onSuccess({ documentId, title: taskTitle, content: taskContent });
+      } else {
+        showTaskCreatedToast(documentId, taskTitle, taskContent);
+      }
+      props.onCreateTask?.(taskTitle, taskContent);
+      return;
+    }
+
+    const documentId = await createTaskWithProperties(
       taskTitle,
       taskContent,
       properties,
@@ -397,22 +511,29 @@ export function ComposeTask(props: ComposeTaskProps) {
       (params) => upsertToHistoryMutation.mutate(params)
     );
 
-    // Clear draft and reset form
+    setIsCreating(false);
+
+    if (!documentId) {
+      return;
+    }
+
+    // Success: clear draft and notify
     clearTaskComposerDraft();
-    setTitle('');
-    setContent('');
-    setPropertyValues(reconcile(getDefaultPropertyValues()));
-    setIsDraftLoaded(false);
-
-    const ed = bodyEditor();
-    ed && initializeEditorEmpty(ed);
-
-    if (!createMore()) {
-      splitPanel.handle.close();
-      props.onCreateTask?.(taskTitle, taskContent);
-      props.onClose?.();
+    if (props.onSuccess) {
+      props.onSuccess({ documentId, title: taskTitle, content: taskContent });
     } else {
-      props.onCreateTask?.(taskTitle, taskContent);
+      showTaskCreatedToast(documentId, taskTitle, taskContent);
+    }
+    props.onCreateTask?.(taskTitle, taskContent);
+
+    if (createMore()) {
+      // Reset form for next task
+      setTitle('');
+      setContent('');
+      setPropertyValues(reconcile(getDefaultPropertyValues()));
+      setIsDraftLoaded(false);
+      const ed = bodyEditor();
+      ed && initializeEditorEmpty(ed);
     }
   };
 
@@ -470,41 +591,56 @@ export function ComposeTask(props: ComposeTaskProps) {
     runWithInputFocused: true,
   });
 
+  const editorConfig = buildConfig('markdown')
+    .withMentions()
+    .withEmojis()
+    .withActions()
+    .withCode()
+    .withMedia({ fileDrop: true })
+    .withSelectionData()
+    .onChange(setContent)
+    .onFocusLeave({
+      onStart: (e) => editorFocusChange(e, -1),
+      onEnd: (e) => editorFocusChange(e, +1),
+    })
+    .onEscape(() => {
+      containerRef()?.focus();
+      return true;
+    });
+
+  const editor = editorConfig.buildHandle().lexical;
+  setBodyEditor(editor);
+
   return (
     <div
-      class="flex flex-col relative bracket-never"
+      class="flex flex-col relative h-full max-h-full min-h-0"
       tabIndex={-1}
       ref={setContainerRef}
     >
       <div class="flex items-center gap-1 p-2">
         <Show when={splitPanel?.handle.isPopover()}>
-          <DeprecatedIconButton
-            icon={XIcon}
-            onClick={handleClose}
-            size="sm"
-            tabIndex={-1}
-            theme="current"
-          />
+          <Button onMouseDown={handleClose} tabIndex={-1} size="icon-sm">
+            <XIcon />
+          </Button>
         </Show>
         <div class="flex items-center gap-2 flex-1">
           <span class="text-sm font-medium text-ink-disabled/50">
             Create Task
           </span>
         </div>
-        <Show when={title() || content()}>
-          <DeprecatedIconButton
-            icon={TrashIcon}
-            onClick={handleClearDraft}
-            size="sm"
-            tabIndex={-1}
-            theme="current"
-            title="Clear draft"
-          />
-        </Show>
+        <Button
+          onMouseDown={handleClearDraft}
+          tabIndex={-1}
+          tooltip="Clear Draft"
+          size="icon-sm"
+          disabled={!(content().trim() || title())}
+        >
+          <TrashIcon />
+        </Button>
       </div>
-      <div class="w-full border-b border-edge-muted/50" />
-      <div class="p-2">
-        <div class="flex-shrink-0 flex p-2 gap-2 items-center">
+      <div class="border-b border-edge-muted" />
+      <div class="p-2 flex-1 min-h-0 flex flex-col">
+        <div class="shrink-0 flex p-2 gap-2 items-center">
           <EntityIcon targetType="task" size="sm" />
           <input
             type="text"
@@ -516,7 +652,8 @@ export function ComposeTask(props: ComposeTaskProps) {
                 setErrorMessage('');
               }
             }}
-            class="w-full py-2 text-xl font-medium placeholder-ink-placeholder/50"
+            disabled={isCreating()}
+            class="w-full py-2 text-xl font-medium placeholder-ink-placeholder/50 disabled:opacity-50"
             on:keydown={(e) => {
               if (e.key === 'Escape') {
                 const container = containerRef();
@@ -538,22 +675,18 @@ export function ComposeTask(props: ComposeTaskProps) {
           />
         </div>
 
-        <div class="min-h-0 text-base m-2">
-          <MarkdownTextarea
-            editable={() => true}
-            onChange={(value) => setContent(value)}
-            initialValue={content()}
-            placeholder={props.placeholder ?? 'Add description...'}
-            captureEditor={setBodyEditor}
-            onEscape={() => {
-              containerRef()?.focus();
-              return true;
-            }}
-            onFocusLeaveStart={(e) => editorFocusChange(e, -1)}
-            onFocusLeaveEnd={(e) => editorFocusChange(e, +1)}
-            portalScope={splitPanel.handle.isPopover() ? 'local' : 'block'}
-          />
-        </div>
+        <MarkdownShell
+          config={editorConfig}
+          initialState={initialState.editorState}
+          initialValue={
+            initialState.editorState
+              ? undefined
+              : initialState.content || undefined
+          }
+          placeholder={props.placeholder ?? 'Add description...'}
+          portalScope={splitPanel.handle.isPopover() ? 'local' : 'block'}
+          class="shrink min-h-0 h-[unset] text-base px-2 overflow-y-auto"
+        />
 
         <Suspense>
           <PropertiesProvider
@@ -569,6 +702,8 @@ export function ComposeTask(props: ComposeTaskProps) {
               <PropertyGrid
                 properties={properties()}
                 columns={2}
+                withDelete={false}
+                withPin={false}
               ></PropertyGrid>
               <Modals />
             </div>
@@ -577,14 +712,14 @@ export function ComposeTask(props: ComposeTaskProps) {
       </div>
 
       <Show when={errorMessage()}>
-        <div class="w-full border-b border-edge-muted/50" />
-        <div class="px-2 py-2">
+        <div class="w-full border-b border-edge-muted" />
+        <div class="p-2">
           <div class="text-sm text-failure-ink px-3 py-2">{errorMessage()}</div>
         </div>
       </Show>
 
-      <div class="w-full border-b border-edge-muted/50" />
-      <div class="flex-shrink-0 flex justify-between items-center p-2 gap-2">
+      <div class="w-full border-b border-edge-muted" />
+      <div class="shrink-0 flex justify-between items-center p-2 gap-2">
         <MiniToggleSwitch
           size="SM"
           label="Create More"
@@ -594,12 +729,18 @@ export function ComposeTask(props: ComposeTaskProps) {
         />
         <Button
           onClick={handleCreateTask}
-          class="border border-edge-muted pr-1"
-          disabled={title().trim().length === 0}
+          class="px-3 pr-2"
+          disabled={title().trim().length === 0 || isCreating()}
+          variant="base"
         >
-          <EntityIcon targetType="task" theme="monochrome" />
+          <Show
+            when={isCreating()}
+            fallback={<EntityIcon targetType="task" theme="monochrome" />}
+          >
+            <CircleSpinner width={16} height={16} />
+          </Show>
           Create Task
-          <div class="text-[0.625rem] text-ink-extra-muted ml-auto border border-edge-muted/50 px-1.5 py-1 font-sans rounded-xs">
+          <div class="text-xxs text-ink-extra-muted ml-auto border border-edge-muted px-1.5 py-1 font-sans rounded-xs">
             <Hotkey shortcut="cmd+enter" />
           </div>
         </Button>

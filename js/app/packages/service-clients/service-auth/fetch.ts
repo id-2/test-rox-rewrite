@@ -39,19 +39,17 @@ export async function getMacroApiToken() {
     return apiToken;
   }
 
-  if (!macroApiTokenPromise) {
-    macroApiTokenPromise = new Promise((resolve, reject) =>
-      authServiceClient.macroApiToken().then(([err, result]) => {
-        if (err) {
-          reject(err);
-        } else if (result) {
-          resolve(result.macro_api_token);
-        } else {
-          reject(new Error('No result from macroApiToken'));
-        }
-      })
-    );
-  }
+  macroApiTokenPromise = new Promise((resolve, reject) =>
+    authServiceClient.macroApiToken().then(([err, result]) => {
+      if (err) {
+        reject(err);
+      } else if (result) {
+        resolve(result.macro_api_token);
+      } else {
+        reject(new Error('No result from macroApiToken'));
+      }
+    })
+  );
   return macroApiTokenPromise;
 }
 
@@ -121,6 +119,11 @@ export async function fetchWithAuth<
         return {
           code: 'UNAUTHORIZED',
           message: 'Unauthorized access',
+        };
+      case 409:
+        return {
+          code: 'CONFLICT',
+          message: 'Resource conflict',
         };
       case 410:
         return {

@@ -1,3 +1,4 @@
+use anyhow::Context;
 use model::thread::EmailThreadPermission;
 use models_permissions::share_permission::SharePermissionV2;
 use models_permissions::share_permission::access_level::AccessLevel;
@@ -79,10 +80,24 @@ pub async fn get_share_permission_id(
             .await?
             .id
         }
+        "call" => {
+            sqlx::query_scalar!(
+                r#"
+            SELECT share_permission_id as "share_permission_id!"
+            FROM (
+            SELECT share_permission_id FROM calls WHERE id = $1
+            UNION ALL
+            SELECT share_permission_id FROM call_records WHERE id = $1
+        ) t
+        LIMIT 1
+        "#,
+                macro_uuid::string_to_uuid(item_id).unwrap(),
+            )
+            .fetch_one(db)
+            .await?
+        }
         _ => {
-            return Err(anyhow::anyhow!(format!(
-                "unsupported item type {item_type}"
-            )));
+            anyhow::bail!("unsupported item type {item_type}");
         }
     };
 
@@ -351,6 +366,56 @@ pub async fn get_email_thread_permission(
         user_id: row.user_id,
         project_id: row.project_id,
     }))
+}
+
+/// THIS IS COPIED FROM EMAIL_DB_CLIENT and is needed in the `insert_thread_share_permission`
+/// in macro_middleware crate
+#[tracing::instrument(skip(pool))]
+pub async fn get_macro_id_from_thread_id(
+    pool: &sqlx::Pool<sqlx::Postgres>,
+    thread_id: &str,
+) -> anyhow::Result<Option<String>> {
+    let thread_id = macro_uuid::string_to_uuid(thread_id).context("invalid uuid")?;
+
+    let macro_id = sqlx::query_scalar!(
+        r#"
+        SELECT l.macro_id
+        FROM email_threads t
+        JOIN email_links l ON t.link_id = l.id
+        WHERE t.id = $1
+        "#,
+        &thread_id
+    )
+    .fetch_optional(pool)
+    .await
+    .with_context(|| format!("Failed to fetch macro_id for thread ID {}", thread_id))?;
+
+    Ok(macro_id)
+}
+
+/// COPIED FROM COMMS_DB_CLIENT
+/// Check which of the given channels the user is a participant of.
+pub async fn check_channels_for_user(
+    db: &sqlx::Pool<sqlx::Postgres>,
+    user_id: &str,
+    channel_ids: &[uuid::Uuid],
+) -> Result<Vec<uuid::Uuid>, sqlx::Error> {
+    let channels = sqlx::query!(
+        r#"
+        SELECT c.id
+        FROM comms_channels c
+        INNER JOIN comms_channel_participants cp ON cp.channel_id = c.id 
+        WHERE cp.user_id = $1 AND cp.left_at IS NULL
+        AND c.id = ANY($2::uuid[])
+        "#,
+        user_id,
+        channel_ids
+    )
+    .map(|row| row.id)
+    .fetch_all(db)
+    .await?;
+
+    Ok(channels)
 }
 
 /// Retrieves all document, chat, and project IDs associated with the given share permission IDs

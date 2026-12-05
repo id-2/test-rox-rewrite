@@ -1,16 +1,16 @@
 import { useGlobalBlockOrchestrator } from '@app/component/GlobalAppState';
+import { isSidebarVisible } from '@app/component/sidebarVisibility';
 import { activeElement } from '@app/signal/focus';
 import { Resize } from '@core/component/Resize';
+import { isNativeMobilePlatform } from '@core/mobile/isNativeMobilePlatform';
 import { tabTitleSignal } from '@core/signal/tabTitle';
-import { createElementSize } from '@solid-primitives/resize-observer';
 import { useNavigate } from '@solidjs/router';
-import { useHotkeyDOMScope } from 'core/hotkey/hotkeys';
+import { cn } from '@ui';
 import {
   type Accessor,
   createEffect,
   createMemo,
   createSelector,
-  createSignal,
   For,
   on,
   onCleanup,
@@ -18,27 +18,24 @@ import {
   Show,
   Suspense,
 } from 'solid-js';
-import { Dynamic } from 'solid-js/web';
-import {
-  createNavigationEntityListShortcut,
-  createSoupContext,
-} from '../SoupContext';
 import { PopoverSplitRenderer } from './components/PopoverSplitRenderer';
-import { SplitContainer } from './components/SplitContainer';
-import { SplitLayoutContext, SplitPanelContext } from './context';
-import { useSplitLayout } from './layout';
+import { SplitPanel } from './components/SplitPanel';
+import { SplitLayoutContext } from './context';
 import {
   createSplitLayout,
   type SplitContent,
   SplitEvent,
   type SplitEventWithType,
-  type SplitHandle,
   type SplitId,
   type SplitManager,
   type SplitState,
 } from './layoutManager';
 import { decodePairs } from './layoutUtils';
-import { registerSplitHotkeys } from './registerSplitHotkeys';
+import {
+  createMobileSwipeLayout,
+  type MobileSwipeLayout,
+} from './mobile/createMobileSwipeLayout';
+import { MobileSwipeBackContainer } from './mobile/MobileSwipeBackContainer';
 
 type SplitLayoutContainerProps = {
   pairs: string[];
@@ -47,8 +44,7 @@ type SplitLayoutContainerProps = {
 
 function getParentSplitId(element: Element | null) {
   if (!element || !element.isConnected) return null;
-  // Checking the parent element here so that we don't get the split container itself.
-  const splitParent = element.parentElement?.closest('[data-split-container]');
+  const splitParent = element.closest('[data-split-container]');
   if (!splitParent) return null;
   const splitId = splitParent.getAttribute('data-split-id');
   if (!splitId) return null;
@@ -74,7 +70,7 @@ function createLayoutUrlSync(
 
   /** Syncs changes from the layout manager to the URL*/
   createEffect(
-    on([() => splitManager.splits().length], () => {
+    on([() => splitManager.getUrlSegments().join('/')], () => {
       if (urlLayoutDrift()) {
         // Flush the state to the url
         navigate(`/${splitManager.getUrlSegments().join('/')}`);
@@ -189,6 +185,7 @@ function createSplitFocusTracker(props: {
   const focusFromEvent = (event: SplitEventWithType) => {
     switch (event.type) {
       case SplitEvent.Insert: {
+        if (event.activate === false) break;
         const splitId = event.splitId;
         focusSplitById(splitId);
         break;
@@ -248,7 +245,11 @@ function createSplitFocusTracker(props: {
       if (!element) return;
 
       const parentId = getParentSplitId(element);
-      if (parentId && element instanceof HTMLElement) {
+      if (
+        parentId &&
+        element instanceof HTMLElement &&
+        !element.closest('[data-no-focus-restore]')
+      ) {
         lastFocusedChildBySplitId.set(parentId, element);
       }
 
@@ -274,8 +275,14 @@ export function SplitLayoutContainer(props: SplitLayoutContainerProps) {
   const splitManager = createSplitLayout(blockOrchestrator, decodedPairs());
   const [, setTabTitle] = tabTitleSignal;
 
+  // Create the mobile swipe layout once on mobile devices.
+  const mobileSwipeLayout: MobileSwipeLayout | undefined =
+    isNativeMobilePlatform()
+      ? createMobileSwipeLayout(splitManager)
+      : undefined;
+
   // Store a ref to each panel by id
-  let panelRefs = new Map<SplitId, HTMLDivElement>();
+  const panelRefs = new Map<SplitId, HTMLDivElement>();
   createEffect(
     on(splitManager.events, (event) => {
       if (event.type === SplitEvent.Remove) {
@@ -304,30 +311,51 @@ export function SplitLayoutContainer(props: SplitLayoutContainerProps) {
 
   return (
     <SplitLayoutContext.Provider value={{ manager: splitManager }}>
-      <Resize.Zone
-        direction="horizontal"
-        gutter={4}
-        captureResizeCtx={splitManager.setResizeContext}
+      <div
+        class={cn('size-full p-2 mobile:p-0', { 'pl-0': isSidebarVisible() })}
       >
-        <For each={ids()}>
-          {(id, index) => (
-            <Show when={splitManager.getSplit(id)}>
-              {(handle) => (
-                <Suspense>
-                  <Resize.Panel id={id} minSize={400} index={index()}>
-                    <SplitPanel
-                      split={splits()[index()]!}
-                      handle={handle()}
-                      active={activeSplitSelector(id)}
-                      setPanelRef={(panelRef) => panelRefs.set(id, panelRef)}
-                    />
-                  </Resize.Panel>
-                </Suspense>
-              )}
-            </Show>
-          )}
-        </For>
-      </Resize.Zone>
+        <Show
+          when={isNativeMobilePlatform() && mobileSwipeLayout}
+          fallback={
+            // Desktop: side-by-side resizable splits.
+            <Resize.Zone
+              direction="horizontal"
+              gutter={8}
+              captureResizeCtx={splitManager.setResizeContext}
+            >
+              <For each={ids()}>
+                {(id, index) => (
+                  <Show when={splitManager.getSplit(id)}>
+                    {(handle) => (
+                      <Suspense>
+                        <Resize.Panel id={id} minSize={400} index={index()}>
+                          <SplitPanel
+                            split={splits()[index()]!}
+                            handle={handle()}
+                            active={activeSplitSelector(id)}
+                            setPanelRef={(panelRef) =>
+                              panelRefs.set(id, panelRef)
+                            }
+                            index={index()}
+                          />
+                        </Resize.Panel>
+                      </Suspense>
+                    )}
+                  </Show>
+                )}
+              </For>
+            </Resize.Zone>
+          }
+        >
+          {/* Mobile: stacked FG/BG layout with swipe-back gesture. */}
+          <MobileSwipeBackContainer
+            splitManager={splitManager}
+            mobileSwipeLayout={mobileSwipeLayout!}
+            splits={splits}
+            panelRefs={panelRefs}
+          />
+        </Show>
+      </div>
       <PopoverSplitRenderer
         popovers={splitManager.popovers}
         onClosePopover={(id) => {
@@ -337,95 +365,5 @@ export function SplitLayoutContainer(props: SplitLayoutContainerProps) {
         }}
       />
     </SplitLayoutContext.Provider>
-  );
-}
-
-type SplitPanelProps = {
-  split: SplitState;
-  handle: SplitHandle;
-  active: boolean;
-  setPanelRef: (ref: HTMLDivElement) => void;
-};
-
-function SplitPanel(props: SplitPanelProps) {
-  const [panelRef, setPanelRef] = createSignal<HTMLDivElement | null>(null);
-  const [attachHotKeys, splitHotkeyScope] = useHotkeyDOMScope(
-    `split=${props.split.id}`
-  );
-
-  const panelSize = createElementSize(panelRef);
-  const [contentOffsetTop, setContentOffsetTop] = createSignal(0);
-
-  const soupContext = createSoupContext({
-    splitId: props.split.id,
-    domRef: panelRef,
-  });
-
-  const [previewState, setPreviewState] = createSignal(false);
-
-  const splitLayoutHelpers = useSplitLayout();
-  registerSplitHotkeys({
-    splitHotkeyScope,
-    insertSplit: splitLayoutHelpers.insertSplit,
-    closeSplit: () => props.handle.close(),
-    toggleSpotlight: () => props.handle.toggleSpotlight(),
-    canGoBack: () => props.handle.canGoBack(),
-    goBack: () => props.handle.goBack(),
-    canGoForward: () => props.handle.canGoForward(),
-    goForward: () => props.handle.goForward(),
-    setSelectedView: (view) => soupContext.setSelectedView(view),
-    replaceSplit: splitLayoutHelpers.replaceSplit,
-    splitName: () => props.handle.displayName(),
-    getSplitCount: () => splitLayoutHelpers.getSplitCount(),
-    isNotUnifiedList: () => {
-      const content = props.handle.content();
-      return !(content.type === 'component' && content.id === 'unified-list');
-    },
-  });
-
-  const splitName = createMemo(() => {
-    const { type, id } = props.split.content;
-    if (type === 'component') return id;
-
-    return type;
-  });
-
-  createNavigationEntityListShortcut({
-    splitName,
-    splitHandle: props.handle,
-    splitHotkeyScope,
-    soupContext,
-    previewState: [previewState, setPreviewState],
-    getSplitCount: () => splitLayoutHelpers.getSplitCount(),
-  });
-
-  return (
-    <SplitPanelContext.Provider
-      value={{
-        handle: props.handle,
-        splitHotkeyScope,
-        soupContext,
-        isPanelActive: () => props.active,
-        panelRef,
-        panelSize,
-        layoutRefs: {},
-        contentOffsetTop,
-        setContentOffsetTop,
-        previewState: [previewState, setPreviewState],
-      }}
-    >
-      <SplitContainer
-        id={props.split.id}
-        ref={(ref) => {
-          setPanelRef(ref);
-          props.setPanelRef(ref);
-          attachHotKeys(ref);
-        }}
-      >
-        <Suspense>
-          <Dynamic component={props.split.mount.element} />
-        </Suspense>
-      </SplitContainer>
-    </SplitPanelContext.Provider>
   );
 }

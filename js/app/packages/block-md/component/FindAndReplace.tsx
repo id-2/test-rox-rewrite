@@ -18,6 +18,7 @@ import CaretUp from '@icon/regular/caret-up.svg';
 import MagnifyingGlass from '@icon/regular/magnifying-glass.svg';
 import X from '@icon/regular/x.svg';
 import { createCallback } from '@solid-primitives/rootless';
+import { cn } from '@ui';
 import type { JSX } from 'solid-js';
 import { createEffect, createSignal, on, onCleanup, Show } from 'solid-js';
 
@@ -300,7 +301,12 @@ export function FindAndReplace() {
                 )}
               </Show>
               <MagnifyingGlass
-                class={`size-4 ${findAndReplaceStore.isSearching ? 'animate-pulse text-accent-ink' : 'text-ink '}`}
+                class={cn(
+                  'size-4',
+                  findAndReplaceStore.isSearching
+                    ? 'animate-pulse text-accent-ink'
+                    : 'text-ink'
+                )}
               />
             </div>
           </Tooltip>
@@ -333,10 +339,10 @@ export function FindAndReplace() {
                       : 'no matches'}
                 </p>
               </div>
-              <div class=" ml-4 flex justify-end items-center">
+              <div class="ml-4 flex justify-end items-center">
                 <Tooltip tooltip={`Previous Match`}>
                   <div
-                    class="flex items-center px-1 w-6 h-6 justify-center rounded-md hover:bg-hover hover-transition-bg"
+                    class="flex items-center px-1 size-6 justify-center rounded-md hover:bg-hover hover-transition-bg"
                     onMouseDown={() => {
                       jumpTo('prev');
                     }}
@@ -346,7 +352,7 @@ export function FindAndReplace() {
                 </Tooltip>
                 <Tooltip tooltip={`Next Match`}>
                   <div
-                    class="flex items-center px-1 w-6 h-6 justify-center rounded-md hover:bg-hover hover-transition-bg"
+                    class="flex items-center px-1 size-6 justify-center rounded-md hover:bg-hover hover-transition-bg"
                     onMouseDown={() => {
                       jumpTo('next');
                     }}
@@ -356,7 +362,7 @@ export function FindAndReplace() {
                 </Tooltip>
                 <Tooltip tooltip={`Close Search Bar`}>
                   <div
-                    class="flex items-center px-1 w-6 h-6 justify-center rounded-md hover:bg-hover hover-transition-bg"
+                    class="flex items-center px-1 size-6 justify-center rounded-md hover:bg-hover hover-transition-bg"
                     onMouseDown={closeSearch}
                   >
                     <X />
@@ -381,10 +387,10 @@ export function FindAndReplace() {
                   onKeyDown={replaceKeyDownHandler}
                 />
               </div>
-              <div class="flex flex-grow justify-center ml-2">
+              <div class="flex grow justify-center ml-2">
                 <Tooltip tooltip={`Replace`}>
                   <div
-                    class="flex items-center px-1 w-6 h-6 justify-center rounded-md hover:bg-hover hover-transition-bg"
+                    class="flex items-center px-1 size-6 justify-center rounded-md hover:bg-hover hover-transition-bg"
                     onMouseDown={() => {
                       replaceTextAtIndex();
                     }}
@@ -394,7 +400,7 @@ export function FindAndReplace() {
                 </Tooltip>
                 <Tooltip tooltip={`Replace All`}>
                   <div
-                    class="flex items-center px-1 w-6 h-6 justify-center rounded-md hover:bg-hover hover-transition-bg"
+                    class="flex items-center px-1 size-6 justify-center rounded-md hover:bg-hover hover-transition-bg"
                     onMouseDown={() => {
                       replaceTextAll();
                     }}

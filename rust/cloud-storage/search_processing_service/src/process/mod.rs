@@ -1,3 +1,4 @@
+mod call;
 mod channel;
 mod chat;
 pub mod context;
@@ -36,12 +37,8 @@ pub async fn process_message(
             user::remove_user_profile(&ctx.opensearch_client, &user_profile_id).await?;
         }
         SearchQueueMessage::ChannelMessageUpdate(message) => {
-            channel::process_channel_message_update(
-                &ctx.opensearch_client,
-                &ctx.comms_service_client,
-                &message,
-            )
-            .await?;
+            channel::process_channel_message_update(&ctx.opensearch_client, &ctx.db, &message)
+                .await?;
         }
         SearchQueueMessage::RemoveChannelMessage(message) => {
             channel::process_remove_channel_message(&ctx.opensearch_client, &message).await?;
@@ -51,9 +48,13 @@ pub async fn process_message(
                 .await?;
         }
         SearchQueueMessage::ExtractEmailThreadMessage(message) => {
-            email::upsert::process_upsert_thread_message(
+            email::upsert::process_upsert_thread_message(&ctx.opensearch_client, &ctx.db, &message)
+                .await?;
+        }
+        SearchQueueMessage::ExtractEmailThreadBatch(message) => {
+            email::upsert::process_upsert_thread_batch_message(
                 &ctx.opensearch_client,
-                &ctx.email_client,
+                &ctx.db,
                 &message,
             )
             .await?;
@@ -62,12 +63,8 @@ pub async fn process_message(
             email::remove::process_remove_message(&ctx.opensearch_client, &message).await?;
         }
         SearchQueueMessage::ExtractEmailMessage(message) => {
-            email::upsert::process_upsert_message(
-                &ctx.opensearch_client,
-                &ctx.email_client,
-                &message,
-            )
-            .await?;
+            email::upsert::process_upsert_message(&ctx.opensearch_client, &ctx.db, &message)
+                .await?;
         }
         SearchQueueMessage::RemoveDocument(message) => {
             document::process_remove_message(&ctx.opensearch_client, &message).await?;
@@ -99,6 +96,12 @@ pub async fn process_message(
         SearchQueueMessage::RemoveChatMessage(message) => {
             chat::remove_chat_message(&ctx.opensearch_client, &message).await?;
         }
+        SearchQueueMessage::CallRecord(message) => {
+            call::process_call_record(&ctx.opensearch_client, &ctx.db, &message).await?;
+        }
+        SearchQueueMessage::RemoveCallRecord(message) => {
+            call::process_remove_call_record(&ctx.opensearch_client, &message).await?;
+        }
     }
 
     ctx.worker.cleanup_message(message).await?;
@@ -129,6 +132,7 @@ mod tests {
                 document_id: "document_id".to_string(),
                 file_type: FileType::Pdf,
                 document_version_id: None,
+                index_override: None,
             }
         );
 
@@ -147,6 +151,7 @@ mod tests {
                 document_id: "document_id".to_string(),
                 file_type: FileType::Docx,
                 document_version_id: Some("1".to_string()),
+                index_override: None,
             }
         );
 
@@ -174,6 +179,7 @@ mod tests {
                 document_id: "253880fb-77d4-4e6c-856d-9f52c2d9a8b0".to_string(),
                 file_type: FileType::Md,
                 document_version_id: Some("565533".to_string()),
+                index_override: None,
             })
         );
 

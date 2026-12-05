@@ -10,6 +10,7 @@ import {
 import { ScopedPortal } from '@core/component/ScopedPortal';
 import clickOutside from '@core/directive/clickOutside';
 import { createCallback } from '@solid-primitives/rootless';
+import { cn } from '@ui';
 import type { LexicalEditor } from 'lexical';
 import type { Accessor, JSXElement } from 'solid-js';
 import {
@@ -50,7 +51,10 @@ function MenuItem(props: {
 }) {
   return (
     <button
-      class={`text-start w-full rounded-sm text-xs p-1 px-2 hover:bg-hover hover-transition-bg ${props.selected ? 'bg-active' : ''} items-center`}
+      class={cn(
+        'text-start w-full rounded-sm text-xs p-1 px-2 hover:bg-hover hover-transition-bg items-center',
+        props.selected && 'bg-active'
+      )}
       onClick={props.onClick}
       on:mouseover={() => props.setSelected(props.index)}
     >
@@ -153,7 +157,7 @@ function InnerGenerateMenu(props: GenerateMenuProps) {
   return (
     <ScopedPortal scope="local">
       <div
-        class={`z-100 flex flex-col rounded-md -mt-7`}
+        class="z-full-page-modal-base flex flex-col rounded-md -mt-7"
         style={{
           width: targetWidth() + 'px',
         }}

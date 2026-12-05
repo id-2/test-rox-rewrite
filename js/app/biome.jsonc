@@ -1,5 +1,5 @@
 {
-  "$schema": "https://biomejs.dev/schemas/2.2.6/schema.json",
+  "$schema": "https://biomejs.dev/schemas/2.4.12/schema.json",
   "vcs": {
     "clientKind": "git",
     "enabled": true,
@@ -17,7 +17,7 @@
       "packages/service-clients/**/generated/**",
       "!packages/filesystem",
       "!packages/_app-mobile",
-      "!packages/loro-mirror/packages",
+      "!../loro-mirror/packages",
       "**/generated/tools",
       "!wireframe",
       "!packages/app/dist",
@@ -38,7 +38,7 @@
     "enabled": true,
     "actions": {
       "source": {
-        "organizeImports": "off"
+        "organizeImports": "on"
       }
     }
   },
@@ -68,6 +68,21 @@
         "noPrivateImports": "error"
       },
       "style": {
+        "noRestrictedImports": {
+          "level": "error",
+          "options": {
+            "paths": {
+              "@loro-mirror/core": "Use @loro-mirror/packages/core/src so app and loro-mirror share the app's loro-crdt instance.",
+              "loro-mirror-monorepo": "Use @loro-mirror/packages/* source imports; do not consume loro-mirror as an installed package."
+            },
+            "patterns": [
+              {
+                "group": ["@loro-mirror/core/*"],
+                "message": "Use @loro-mirror/packages/* source imports; do not consume loro-mirror as an installed package."
+              }
+            ]
+          }
+        },
         "useBlockStatements": "off",
         "useConst": "off",
         "noNonNullAssertion": "off",
@@ -126,9 +141,9 @@
     },
     {
       "includes": [
-        "packages/block-theme/**",
-        "packages/app/component/dock/Dock.tsx",
-        "packages/app/component/settings/**"
+        "packages/app/component/settings/**",
+        "packages/theme/**",
+        "packages/ui/**"
       ],
       "formatter": {
         "enabled": false
@@ -142,7 +157,7 @@
       }
     },
     {
-      "includes": ["packages/service-clients/**"],
+      "includes": ["packages/service-clients/**/generated/**"],
       "assist": {
         "actions": {
           "source": {

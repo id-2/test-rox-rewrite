@@ -11,7 +11,6 @@ local_queue = []
 
 [dependencies]
 anyhow = { workspace = true }
-aws-config = { workspace = true }
 aws-sdk-lambda = { workspace = true }
 aws-sdk-s3 = { workspace = true }
 aws-sdk-secretsmanager = { workspace = true }
@@ -20,6 +19,7 @@ axum = { workspace = true }
 futures = { workspace = true }
 http-body-util = { workspace = true }
 lambda_client = { path = "../lambda_client" }
+macro_aws_config = { path = "../macro_aws_config", features = ["s3"] }
 macro_cors = { path = "../macro_cors" }
 macro_db_client = { path = "../macro_db_client" }
 macro_entrypoint = { path = "../macro_entrypoint" }
@@ -29,9 +29,10 @@ macro_middleware = { path = "../macro_middleware", default-features = false, fea
 ] }
 macro_uuid = { path = "../macro_uuid" }
 model = { path = "../model" }
+s3_key = { path = "../s3_key" }
 nix = { version = "0.29.0", features = ["process", "signal"] }
 remote_env_var = { path = "../remote_env_var" }
-rs-libreoffice-bindings = "0.0.7"
+rs-libreoffice-bindings = { git = "https://github.com/macro-inc/rs-libreoffice-bindings", rev = "056a40ddfac1d9650be30b9f0b4b934e9266c7dc" }
 s3_client = { path = "../s3_client" }
 secretsmanager_client = { path = "../secretsmanager_client" }
 serde = { workspace = true }

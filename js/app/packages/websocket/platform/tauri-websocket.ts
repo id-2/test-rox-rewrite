@@ -1,5 +1,9 @@
 import { isTauri } from '@core/util/platform';
-import TauriWebsocket from '@tauri-apps/plugin-websocket';
+import { Channel, invoke } from '@tauri-apps/api/core';
+import TauriWebsocket, {
+  type Message as TauriMessage,
+} from '@tauri-apps/plugin-websocket';
+import { match } from 'ts-pattern';
 import type { MinimalWebSocket, WebSocketFactory } from './minimal-websocket';
 
 /**
@@ -39,47 +43,77 @@ export class TauriWebSocketWrapper implements MinimalWebSocket {
     protocols?: string | string[]
   ) {
     try {
-      // Convert protocols to the format expected by Tauri (though not directly supported in config)
-      const config =
-        protocols && protocols.length > 0
-          ? {
-              // Tauri doesn't have direct protocol support in config, but we can add headers if needed
-            }
-          : undefined;
+      // The Tauri websocket plugin does not support subprotocol negotiation, so
+      // we keep the shared factory signature for compatibility but do not
+      // forward `protocols` to the plugin connect call.
+      void protocols;
 
-      this.ws = await TauriWebsocket.connect(url, config);
+      // Workaround for https://github.com/tauri-apps/plugins-workspace/issues/3152:
+      // TauriWebsocket.connect() only exposes the listeners Set after it resolves, so
+      // messages sent by the server immediately after the handshake can arrive via IPC
+      // before addListener() is called and get dropped. Instead, we call invoke()
+      // directly and pre-register our handler BEFORE the connection is made.
+      const listeners = new Set<(message: TauriMessage) => void>();
 
-      // Set up message listener
-      this.removeListener = this.ws.addListener((message: any) => {
-        switch (message.type) {
-          case 'Text':
-            this.handleMessage(message.data);
-            break;
-          case 'Binary':
-            // Convert number array back to Uint8Array/Blob based on binaryType
-            const data =
-              this._binaryType === 'arraybuffer'
-                ? new Uint8Array(message.data).buffer
-                : new Blob([new Uint8Array(message.data)]);
+      const handleMessage = (message: TauriMessage) => {
+        match(message)
+          .with({ type: 'Text' }, ({ data }) => {
             this.handleMessage(data);
-            break;
-          case 'Close':
-            console.error('received close event');
+          })
+          .with({ type: 'Binary' }, ({ data }) => {
+            // Convert number array back to Uint8Array/Blob based on binaryType
+            const messageData =
+              this._binaryType === 'arraybuffer'
+                ? new Uint8Array(data).buffer
+                : new Blob([new Uint8Array(data)]);
+            this.handleMessage(messageData);
+          })
+          .with({ type: 'Close' }, ({ data }) => {
             this._readyState = this.CLOSED;
             const closeEvent = new CloseEvent('close', {
-              code: message.data?.code || 1000,
-              reason: message.data?.reason || '',
+              code: data?.code || 1000,
+              reason: data?.reason || '',
+              wasClean: true,
             });
             this.handleClose(closeEvent);
-            break;
-          case 'Ping':
+          })
+          .with({ type: 'Ping' }, () => {
             // Handle ping (usually automatic)
-            break;
-          case 'Pong':
+          })
+          .with({ type: 'Pong' }, () => {
             // Handle pong (usually automatic)
-            break;
-        }
+          })
+          .exhaustive();
+      };
+
+      // Register BEFORE invoke so any message that arrives during the handshake
+      // is dispatched to our handler rather than dropped into an empty Set.
+      listeners.add(handleMessage);
+
+      const onMessage = new Channel<TauriMessage>();
+      onMessage.onmessage = (message: TauriMessage) => {
+        listeners.forEach((l) => {
+          l(message);
+        });
+      };
+
+      const id = await invoke<number>('plugin:websocket|connect', {
+        url,
+        onMessage,
       });
+
+      // Reconstruct a TauriWebsocket instance from the connection id and our
+      // pre-populated listeners Set, matching the internal shape of the plugin class.
+      this.ws = new (
+        TauriWebsocket as unknown as new (
+          id: number,
+          listeners: Set<(arg: TauriMessage) => void>
+        ) => TauriWebsocket
+      )(id, listeners);
+
+      this.removeListener = () => {
+        listeners.delete(handleMessage);
+      };
 
       this._readyState = this.OPEN;
       console.log(`initialized tauri websocket for ${url}`);
@@ -91,6 +125,14 @@ export class TauriWebSocketWrapper implements MinimalWebSocket {
       this._readyState = this.CLOSED;
       const errorEvent = new Event('error');
       this.handleError(errorEvent);
+      // Fire a close event so the Websocket layer can schedule retries,
+      // matching native WebSocket behaviour where error is always followed by close.
+      const closeEvent = new CloseEvent('close', {
+        code: 1006,
+        reason: 'Connection failed',
+        wasClean: false,
+      });
+      this.handleClose(closeEvent);
     }
   }
 
@@ -213,6 +255,22 @@ export class TauriWebSocketWrapper implements MinimalWebSocket {
     }
   }
 
+  private handleSendRejection(error: unknown) {
+    if (this._readyState === this.CLOSING || this._readyState === this.CLOSED)
+      return;
+    console.error(`Tauri WebSocket send error for ${this._url}:`, error);
+    this._readyState = this.CLOSED;
+    this.removeListener?.();
+    this.handleError(new Event('error'));
+    this.handleClose(
+      new CloseEvent('close', {
+        code: 1006,
+        reason: 'Send failed',
+        wasClean: false,
+      })
+    );
+  }
+
   send(data: string | ArrayBufferLike | Blob | ArrayBufferView): void {
     if (!this.ws || this._readyState !== this.OPEN) {
       throw new Error(
@@ -220,45 +278,44 @@ export class TauriWebSocketWrapper implements MinimalWebSocket {
       );
     }
 
-    try {
-      if (typeof data === 'string') {
-        // Send as text message
-        this.ws.send({ type: 'Text', data });
+    if (typeof data === 'string') {
+      // Send as text message
+      this.ws
+        .send({ type: 'Text', data })
+        .catch((e: unknown) => this.handleSendRejection(e));
+    } else {
+      // Convert binary data to number array for Tauri
+      let uint8Array: Uint8Array;
+
+      if (data instanceof ArrayBuffer) {
+        uint8Array = new Uint8Array(data);
+      } else if (data instanceof Uint8Array) {
+        uint8Array = data;
+      } else if (data instanceof Blob) {
+        // For Blob, we need to read it first (this is async in real implementation)
+        throw new Error(
+          'Blob sending requires async handling - convert to ArrayBuffer first'
+        );
+      } else if (
+        'buffer' in data &&
+        'byteOffset' in data &&
+        'byteLength' in data
+      ) {
+        // Handle ArrayBufferView types
+        uint8Array = new Uint8Array(
+          data.buffer,
+          data.byteOffset,
+          data.byteLength
+        );
       } else {
-        // Convert binary data to number array for Tauri
-        let uint8Array: Uint8Array;
-
-        if (data instanceof ArrayBuffer) {
-          uint8Array = new Uint8Array(data);
-        } else if (data instanceof Uint8Array) {
-          uint8Array = data;
-        } else if (data instanceof Blob) {
-          // For Blob, we need to read it first (this is async in real implementation)
-          throw new Error(
-            'Blob sending requires async handling - convert to ArrayBuffer first'
-          );
-        } else if (
-          'buffer' in data &&
-          'byteOffset' in data &&
-          'byteLength' in data
-        ) {
-          // Handle ArrayBufferView types
-          uint8Array = new Uint8Array(
-            data.buffer,
-            data.byteOffset,
-            data.byteLength
-          );
-        } else {
-          // Handle SharedArrayBuffer
-          uint8Array = new Uint8Array(data);
-        }
-
-        // Send as binary message with number array
-        this.ws.send({ type: 'Binary', data: Array.from(uint8Array) });
+        // Handle SharedArrayBuffer
+        uint8Array = new Uint8Array(data);
       }
-    } catch (error) {
-      console.error('Error sending message:', error);
-      throw error;
+
+      // Send as binary message with number array
+      this.ws
+        .send({ type: 'Binary', data: Array.from(uint8Array) })
+        .catch((e: unknown) => this.handleSendRejection(e));
     }
   }
 }

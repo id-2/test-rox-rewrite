@@ -39,7 +39,6 @@ fn test_query_key_create_query() -> anyhow::Result<()> {
         query_key,
         field,
         term,
-        unified_params: None,
     })
     .to_json();
 
@@ -49,29 +48,16 @@ fn test_query_key_create_query() -> anyhow::Result<()> {
 }
 
 #[test]
-fn test_query_key_short_last_word() -> anyhow::Result<()> {
+fn test_query_key_create_query_partial() -> anyhow::Result<()> {
     let field = "test";
     let term = "test Ab";
 
     let expected = serde_json::json!({
-        "bool": {
-            "must": [
-                {
-                    "match_phrase_prefix": {
-                        "test": {
-                            "query": "test",
-                        }
-                    }
-                },
-                {
-                    "wildcard": {
-                        "test": {
-                            "case_insensitive": true,
-                            "value": "*ab*",
-                        }
-                    }
-                }
-            ]
+        "match_phrase_prefix": {
+            "test": {
+                "query": "test Ab",
+                "max_expansions": 256
+            }
         }
     });
 
@@ -79,7 +65,6 @@ fn test_query_key_short_last_word() -> anyhow::Result<()> {
         query_key: QueryKey::MatchPhrasePrefix,
         field,
         term,
-        unified_params: None,
     })
     .to_json();
 
@@ -92,7 +77,7 @@ fn test_query_key_short_last_word() -> anyhow::Result<()> {
 fn test_generate_terms_must_query() -> anyhow::Result<()> {
     let terms: Cow<'_, [&str]> = Cow::Borrowed(&["test"]);
 
-    let result = generate_terms_must_query(QueryKey::MatchPhrase, "test", terms, None);
+    let result = generate_terms_must_query(QueryKey::MatchPhrase, "test", terms);
 
     let expected = serde_json::json!({
         "match_phrase": {
@@ -103,7 +88,7 @@ fn test_generate_terms_must_query() -> anyhow::Result<()> {
     assert_eq!(result.to_json(), expected);
 
     let terms: Cow<'_, [&str]> = Cow::Borrowed(&["test", "test2"]);
-    let result = generate_terms_must_query(QueryKey::MatchPhrasePrefix, "test", terms, None);
+    let result = generate_terms_must_query(QueryKey::MatchPhrasePrefix, "test", terms);
 
     let expected = serde_json::json!({
         "bool": {
@@ -113,6 +98,7 @@ fn test_generate_terms_must_query() -> anyhow::Result<()> {
                     "match_phrase_prefix": {
                         "test": {
                             "query": "test",
+                            "max_expansions": 256
                         }
                     }
                 },
@@ -120,6 +106,7 @@ fn test_generate_terms_must_query() -> anyhow::Result<()> {
                     "match_phrase_prefix": {
                         "test": {
                             "query": "test2",
+                            "max_expansions": 256
                         }
                     }
                 }
@@ -128,98 +115,6 @@ fn test_generate_terms_must_query() -> anyhow::Result<()> {
     });
 
     assert_eq!(result.to_json(), expected);
-
-    Ok(())
-}
-
-#[test]
-fn test_create_query_unified_name() -> anyhow::Result<()> {
-    let field = "test";
-    let term = "test";
-    let query_key = QueryKey::MatchPhrase;
-
-    let expected = serde_json::json!({
-        "bool": {
-            "minimum_should_match": 1,
-            "should": [
-                {
-                    "match_phrase_prefix": {
-                        "test": {
-                            "query": "test",
-                            "boost": 1000.0
-                        }
-                    }
-                },
-                {
-                    "match": {
-                        "test": {
-                            "boost": 0.1,
-                            "minimum_should_match": "80%",
-                            "query": "test"
-                        }
-                    }
-                }
-            ]
-        }
-    });
-
-    let result = create_query(CreateQueryParams {
-        query_key,
-        field,
-        term,
-        unified_params: Some(&CreateQueryUnifiedParams {
-            name_or_content: NameOrContent::Name,
-        }),
-    })
-    .to_json();
-
-    assert_eq!(result, expected);
-
-    Ok(())
-}
-
-#[test]
-fn test_create_query_unified_content() -> anyhow::Result<()> {
-    let field = "test";
-    let term = "test";
-    let query_key = QueryKey::MatchPhrase;
-
-    let expected = serde_json::json!({
-        "bool": {
-            "minimum_should_match": 1,
-            "should": [
-                {
-                    "match_phrase_prefix": {
-                        "test": {
-                            "query": "test",
-                            "boost": 900.0
-                        }
-                    }
-                },
-                {
-                    "match": {
-                        "test": {
-                            "boost": 0.09,
-                            "minimum_should_match": "1",
-                            "query": "test"
-                        }
-                    }
-                }
-            ]
-        }
-    });
-
-    let result = create_query(CreateQueryParams {
-        query_key,
-        field,
-        term,
-        unified_params: Some(&CreateQueryUnifiedParams {
-            name_or_content: NameOrContent::Content,
-        }),
-    })
-    .to_json();
-
-    assert_eq!(result, expected);
 
     Ok(())
 }

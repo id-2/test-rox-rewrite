@@ -1,97 +1,25 @@
 use crate::api::context::ApiContext;
+use crate::api::context::EntityAccessService;
 use crate::api::util::count_occurrences;
 use axum::Json;
 use axum::extract::State;
 use axum::response::Response;
 use axum::{Extension, extract::Path, http::StatusCode, response::IntoResponse};
+use entity_access::inbound::axum_extractors::DocumentAccessExtractor;
 #[allow(unused_imports)]
 use futures::stream::TryStreamExt;
-use macro_middleware::cloud_storage::ensure_access::document::DocumentAccessExtractor;
 use model::document::DocumentBasic;
 use model::response::{
     ErrorResponse, GenericErrorResponse, GenericResponse, GenericSuccessResponse, SuccessResponse,
 };
 use model::user::UserContext;
 use models_permissions::share_permission::access_level::OwnerAccessLevel;
-use properties::PropertiesService;
 use serde::Deserialize;
 use sqs_client::search::{SearchQueueMessage, document::DocumentId};
-use uuid::Uuid;
 
 #[derive(Deserialize)]
 pub struct Params {
     pub document_id: String,
-}
-
-/// Deletes a specific document.
-/// The document will be soft deleted and appear in the user's trash for 30 days.
-#[utoipa::path(
-        tag = "document",
-        delete,
-        path = "/documents/{document_id}",
-        params(
-            ("document_id" = String, Path, description = "Document ID")
-        ),
-        responses(
-            (status = 200, body=SuccessResponse),
-            (status = 401, body=GenericErrorResponse),
-            (status = 404, body=GenericErrorResponse),
-            (status = 500, body=GenericErrorResponse),
-        )
-    )]
-#[tracing::instrument(skip(state, user_context), fields(user_id=?user_context.user_id))]
-pub async fn delete_document_handler(
-    access: DocumentAccessExtractor<OwnerAccessLevel>,
-    State(state): State<ApiContext>,
-    user_context: Extension<UserContext>,
-    Path(Params { document_id }): Path<Params>,
-    doc: Extension<DocumentBasic>,
-) -> impl IntoResponse {
-    tracing::info!("delete document");
-
-    // soft delete the document, this will remove the history and pins and mark the document as deleted
-    if let Err(e) = macro_db_client::document::soft_delete_document(&state.db, &document_id).await {
-        tracing::error!(error=?e, document_id=?document_id, "unable to soft delete document");
-        return GenericResponse::builder()
-            .message("unable to delete document")
-            .is_error(true)
-            .send(StatusCode::INTERNAL_SERVER_ERROR);
-    }
-
-    // Unlink task parent/subtasks if this is a task (no-op for non-tasks)
-    if let Ok(task_id) = Uuid::parse_str(&document_id) {
-        if let Err(e) = state
-            .properties_service
-            .link_parent_task(task_id, None)
-            .await
-        {
-            tracing::warn!(error = ?e, "failed to unlink parent task on delete");
-        }
-        if let Err(e) = state
-            .properties_service
-            .link_subtasks(task_id, vec![])
-            .await
-        {
-            tracing::warn!(error = ?e, "failed to unlink subtasks on delete");
-        }
-    }
-
-    let response_data = GenericSuccessResponse { success: true };
-
-    macro_project_utils::update_project_modified(
-        &state.db,
-        &state.macro_notify_client,
-        macro_project_utils::ProjectModifiedArgs {
-            project_id: doc.project_id.clone(),
-            old_project_id: None,
-            user_id: user_context.user_id.clone(),
-        },
-    )
-    .await;
-
-    GenericResponse::builder()
-        .data(&response_data)
-        .send(StatusCode::OK)
 }
 
 /// Permanently deletes a document.
@@ -110,9 +38,9 @@ pub async fn delete_document_handler(
             (status = 500, body=GenericErrorResponse),
         )
     )]
-#[tracing::instrument(skip(state, user_context), fields(user_id=?user_context.user_id))]
+#[tracing::instrument(skip(state, user_context, _access), fields(user_id=?user_context.user_id))]
 pub async fn permanently_delete_document_handler(
-    access: DocumentAccessExtractor<OwnerAccessLevel>,
+    _access: DocumentAccessExtractor<OwnerAccessLevel, EntityAccessService>,
     State(state): State<ApiContext>,
     user_context: Extension<UserContext>,
     document_context: Extension<DocumentBasic>,
@@ -131,7 +59,7 @@ pub async fn permanently_delete_document_handler(
                 (
                     StatusCode::INTERNAL_SERVER_ERROR,
                     Json(ErrorResponse {
-                        message: "unable to get bom parts",
+                        message: "unable to get bom parts".into(),
                     }),
                 )
                     .into_response()
@@ -155,7 +83,7 @@ pub async fn permanently_delete_document_handler(
                 (
                     StatusCode::INTERNAL_SERVER_ERROR,
                     Json(ErrorResponse {
-                        message: "unable to decrement sha ref counts",
+                        message: "unable to decrement sha ref counts".into(),
                     }),
                 )
                     .into_response()
@@ -170,17 +98,18 @@ pub async fn permanently_delete_document_handler(
             (
                 StatusCode::INTERNAL_SERVER_ERROR,
                 Json(ErrorResponse {
-                    message: "unable to delete document",
+                    message: "unable to delete document".into(),
                 }),
             )
                 .into_response()
         })?;
 
     // Delete entity mentions where this doc is the source
-    if let Err(e) = state
-        .comms_service_client
-        .delete_mentions_by_source(vec![document_id.clone()])
-        .await
+    if let Err(e) = comms_db_client::entity_mentions::delete_entity_mentions_by_source(
+        &state.db,
+        vec![document_id.clone()],
+    )
+    .await
     {
         tracing::error!(error=?e, "unable to delete entity mentions");
     }
@@ -195,7 +124,7 @@ pub async fn permanently_delete_document_handler(
             (
                 StatusCode::INTERNAL_SERVER_ERROR,
                 Json(ErrorResponse {
-                    message: "unable to enqueue document delete",
+                    message: "unable to enqueue document delete".into(),
                 }),
             )
                 .into_response()
@@ -212,7 +141,7 @@ pub async fn permanently_delete_document_handler(
             (
                 StatusCode::INTERNAL_SERVER_ERROR,
                 Json(ErrorResponse {
-                    message: "unable to send message to search extractor queue",
+                    message: "unable to send message to search extractor queue".into(),
                 }),
             )
                 .into_response()

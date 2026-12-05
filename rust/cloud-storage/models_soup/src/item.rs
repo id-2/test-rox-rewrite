@@ -1,3 +1,4 @@
+use crate::call_record::SoupCallRecord;
 use crate::document::SoupDocument;
 use crate::email_thread::SoupEnrichedEmailThreadPreview;
 use crate::project::SoupProject;
@@ -5,6 +6,7 @@ use crate::{chat::SoupChat, comms::SoupChannel};
 use chrono::{DateTime, Utc};
 use model_entity::{Entity, EntityType};
 use models_pagination::{Identify, SimpleSortMethod, SortOn};
+use models_properties::{EntityReference, EntityType as PropertiesEntityType};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -17,6 +19,7 @@ pub enum SoupItem {
     Project(SoupProject),
     EmailThread(SoupEnrichedEmailThreadPreview),
     Channel(SoupChannel),
+    Call(SoupCallRecord),
 }
 
 impl SoupItem {
@@ -38,6 +41,9 @@ impl SoupItem {
             SoupItem::Channel(channel) => {
                 EntityType::Channel.with_entity_string(channel.channel.channel.id.0.to_string())
             }
+            SoupItem::Call(record) => {
+                EntityType::Call.with_entity_string(record.call_id.to_string())
+            }
         }
     }
 
@@ -48,6 +54,7 @@ impl SoupItem {
             SoupItem::Project(soup_project) => soup_project.updated_at,
             SoupItem::EmailThread(soup_thread) => soup_thread.thread.updated_at,
             SoupItem::Channel(soup_channel) => soup_channel.channel.channel.updated_at,
+            SoupItem::Call(record) => record.ended_at.unwrap_or(record.started_at),
         }
     }
 }
@@ -87,17 +94,11 @@ impl SoupItem {
             (SoupItem::Project(soup_project), SimpleSortMethod::ViewedUpdated) => {
                 soup_project.viewed_at.unwrap_or(soup_project.updated_at)
             }
-            (SoupItem::EmailThread(thread), SimpleSortMethod::ViewedAt) => {
-                thread.thread.viewed_at.unwrap_or_default()
-            }
-            (SoupItem::EmailThread(thread), SimpleSortMethod::UpdatedAt) => {
-                thread.thread.updated_at
-            }
-            (SoupItem::EmailThread(thread), SimpleSortMethod::CreatedAt) => {
-                thread.thread.created_at
-            }
-            (SoupItem::EmailThread(thread), SimpleSortMethod::ViewedUpdated) => {
-                thread.thread.viewed_at.unwrap_or(thread.thread.updated_at)
+            (SoupItem::EmailThread(thread), _) => {
+                // Always use sort_ts for emails — this is the pre-computed effective_ts
+                // from the email SQL query, which is also what the cursor offset logic
+                // uses: (effective_ts, id) < (cursor_ts, cursor_id).
+                thread.thread.sort_ts
             }
             (SoupItem::Channel(soup_channel), SimpleSortMethod::ViewedAt) => {
                 soup_channel.viewed_at.unwrap_or_default()
@@ -111,6 +112,8 @@ impl SoupItem {
             (SoupItem::Channel(soup_channel), SimpleSortMethod::ViewedUpdated) => soup_channel
                 .viewed_at
                 .unwrap_or(soup_channel.channel.channel.updated_at),
+            (SoupItem::Call(record), SimpleSortMethod::CreatedAt) => record.started_at,
+            (SoupItem::Call(record), _) => record.ended_at.unwrap_or(record.started_at),
         }
     }
 }
@@ -125,6 +128,7 @@ impl Identify for SoupItem {
             SoupItem::Project(soup_project) => soup_project.id,
             SoupItem::EmailThread(thread) => thread.thread.id,
             SoupItem::Channel(soup_channel) => soup_channel.channel.channel.id.0,
+            SoupItem::Call(record) => record.call_id,
         }
     }
 }
@@ -139,6 +143,33 @@ impl SortOn<SimpleSortMethod> for SoupItem {
                 sort_type: sort,
                 last_val,
             }
+        }
+    }
+}
+
+impl SoupItem {
+    /// Converts this item to an [`EntityReference`] for property lookups.
+    ///
+    /// Returns `None` for item types that don't support properties (e.g., channels).
+    pub fn to_entity_reference(&self) -> Option<EntityReference> {
+        match self {
+            SoupItem::Document(doc) => {
+                Some(EntityReference::new(doc.id.to_string(), doc.entity_type()))
+            }
+            SoupItem::Project(p) => Some(EntityReference::new(
+                p.id.to_string(),
+                PropertiesEntityType::Project,
+            )),
+            SoupItem::EmailThread(e) => Some(EntityReference::new(
+                e.thread.id.to_string(),
+                PropertiesEntityType::Thread,
+            )),
+            SoupItem::Chat(c) => Some(EntityReference::new(
+                c.id.to_string(),
+                PropertiesEntityType::Chat,
+            )),
+            SoupItem::Channel(_) => None,
+            SoupItem::Call(_) => None,
         }
     }
 }

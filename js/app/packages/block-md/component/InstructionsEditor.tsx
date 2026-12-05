@@ -47,6 +47,7 @@ import { isSourceDSS, isSourceSyncService } from '@core/util/source';
 import { bufToString } from '@core/util/string';
 import WarningIcon from '@icon/regular/warning.svg';
 import {
+  AwaitNode,
   CommentNode,
   createPeerIdValidator,
   InlineSearchNode,
@@ -200,7 +201,10 @@ export function InstructionsEditor() {
     const getBlockLoroManager = blockLoroManagerSignal.get;
     const peerId = () => getBlockLoroManager()?.getPeerIdStr();
     plugins.use(
-      peerIdPlugin({ peerId, nodes: [InlineSearchNode, CommentNode] })
+      peerIdPlugin({
+        peerId,
+        nodes: [InlineSearchNode, CommentNode, AwaitNode],
+      })
     );
   }
 
@@ -356,7 +360,7 @@ export function InstructionsEditor() {
       {/* SCUFFED: are these the right transparency values? */}
       <Show when={editorError()}>
         {(error) => (
-          <div class="pointer-events-none text-alert-ink p-2 bg-alert-bg w-full border-alert/30 border-1 mb-2 flex items-center gap-2">
+          <div class="pointer-events-none text-alert-ink p-2 bg-alert-bg w-full border-alert/30 border mb-2 flex items-center gap-2">
             <WarningIcon class="size-6 shrink-0" />
             {getErrorDescription(error())}
           </div>
@@ -416,7 +420,6 @@ export function InstructionsEditor() {
           menu={mentionsMenuOperations}
           useBlockBoundary={true}
           disableMentionTracking={true}
-          emails={() => []}
         />
 
         <Show when={DEBUG}>

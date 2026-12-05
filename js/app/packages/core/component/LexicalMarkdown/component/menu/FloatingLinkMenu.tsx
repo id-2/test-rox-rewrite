@@ -1,5 +1,3 @@
-import { DeprecatedIconButton } from '@core/component/DeprecatedIconButton';
-import { DeprecatedTextButton } from '@core/component/DeprecatedTextButton';
 import { UnfurlLink } from '@core/component/Link';
 import { ScopedPortal } from '@core/component/ScopedPortal';
 import { toast } from '@core/component/Toast/Toast';
@@ -15,6 +13,7 @@ import Pencil from '@icon/regular/pencil-simple.svg';
 import LinkText from '@icon/regular/text-t.svg';
 import { mergeRegister } from '@lexical/utils';
 import type { GetUnfurlResponse } from '@service-unfurl/generated/schemas/getUnfurlResponse';
+import { Button } from '@ui';
 import {
   COMMAND_PRIORITY_CRITICAL,
   COMMAND_PRIORITY_HIGH,
@@ -122,8 +121,6 @@ export function FloatingLinkMenu(props: { closePopup?: () => void }) {
 
     setTimeout(() => setPreviewHover(true));
   };
-
-  const [unfurlData] = useUnfurl(linkInfo()?.url);
 
   // Passed to link plugin in to be called when the a link is clicked.
   const onClickLink = (link?: ILinkInfo) => {
@@ -322,7 +319,7 @@ export function FloatingLinkMenu(props: { closePopup?: () => void }) {
   const unfurledDetails = createMemo(() => {
     const url = linkInfo()?.url;
     if (!url) return null;
-    const data = unfurlData();
+    const data = useUnfurl(url)[0]();
     if (!data || data.type !== 'success') {
       return {
         url,
@@ -354,7 +351,7 @@ export function FloatingLinkMenu(props: { closePopup?: () => void }) {
       <Show when={linkInfo()?.linkRef || linkInfo()?.selection}>
         <ScopedPortal scope="block">
           <div
-            class="p-2 fixed bg-menu top-0 left-0 text-sm z-modal-content ring ring-edge rounded-md shadow-lg min-w-80"
+            class="p-2 fixed bg-menu top-0 left-0 text-sm z-modal-content ring ring-edge-muted rounded-sm shadow-lg min-w-80"
             use:floatWithElement={floatWithElementProps()}
             use:floatWithSelection={floatWithSelectionProps()}
             use:clickOutside={() => {
@@ -377,7 +374,7 @@ export function FloatingLinkMenu(props: { closePopup?: () => void }) {
           {(link) => (
             <ScopedPortal>
               <div
-                class="p-2 absolute top-0 left-0 z-10 bg-menu w-80 shadow-lg ring-edge ring-1"
+                class="p-2 absolute top-0 left-0 z-10 bg-menu w-80 shadow-lg ring-edge-muted rounded-sm ring-1"
                 use:floatWithElement={{
                   element: () => link().linkRef,
                   useBlockBoundary: true,
@@ -410,7 +407,7 @@ export function FloatingLinkMenu(props: { closePopup?: () => void }) {
                 'bg-active': activeInput() === urlInputRef,
               }}
             >
-              <Link class="text-ink-extra-muted w-4 h-4" />
+              <Link class="text-ink-extra-muted size-4" />
               <input
                 ref={urlInputRef}
                 tabIndex={2}
@@ -431,47 +428,47 @@ export function FloatingLinkMenu(props: { closePopup?: () => void }) {
                   // setActiveInput();
                 }}
                 placeholder="https://example.com"
-                class="grow overflow-ellipsis ease-in-out placeholder-gray-400"
+                class="grow text-ellipsis ease-in-out placeholder-gray-400"
               />
             </div>
             <div class="relative flex items-center justify-end shrink">
               <div class="flex ease-in-out" classList={{ hidden: expanded() }}>
-                <Tooltip tooltip="Open in new tab">
-                  <DeprecatedIconButton
-                    onClick={openInNewTab}
-                    class="p-1 hover:bg-hover hover-transition-bg"
-                    theme="accent"
-                    icon={NewTab}
-                    size="sm"
-                  />
-                </Tooltip>
-                <Tooltip tooltip="Edit link">
-                  <DeprecatedIconButton
-                    onClick={handleEditClick}
-                    class="p-1 hover:bg-hover hover-transition-bg"
-                    theme="clear"
-                    icon={Pencil}
-                    size="sm"
-                  />
-                </Tooltip>
-                <Tooltip tooltip="Copy link">
-                  <DeprecatedIconButton
-                    onClick={copyLink}
-                    class="p-1 hover:bg-hover hover-transition-bg"
-                    theme="clear"
-                    icon={Copy}
-                    size="sm"
-                  />
-                </Tooltip>
-                <Tooltip tooltip="Remove link">
-                  <DeprecatedIconButton
-                    onClick={handleUnlink}
-                    class="p-1 hover:bg-hover hover-transition-bg"
-                    theme="clear"
-                    icon={Trash}
-                    size="sm"
-                  />
-                </Tooltip>
+                <Button
+                  onClick={openInNewTab}
+                  class="p-1 hover:bg-hover hover-transition-bg"
+                  variant="active"
+                  size="icon-sm"
+                  tooltip="Open in new tab"
+                >
+                  <NewTab />
+                </Button>
+                <Button
+                  onClick={handleEditClick}
+                  class="p-1 hover:bg-hover hover-transition-bg"
+                  variant="ghost"
+                  size="icon-sm"
+                  tooltip="Edit link"
+                >
+                  <Pencil />
+                </Button>
+                <Button
+                  onClick={copyLink}
+                  class="p-1 hover:bg-hover hover-transition-bg"
+                  variant="ghost"
+                  size="icon-sm"
+                  tooltip="Copy link"
+                >
+                  <Copy />
+                </Button>
+                <Button
+                  onClick={handleUnlink}
+                  class="p-1 hover:bg-hover hover-transition-bg"
+                  variant="ghost"
+                  size="icon-sm"
+                  tooltip="Remove link"
+                >
+                  <Trash />
+                </Button>
               </div>
             </div>
           </div>
@@ -488,7 +485,7 @@ export function FloatingLinkMenu(props: { closePopup?: () => void }) {
                 'bg-active': activeInput() === linkTextInputRef,
               }}
             >
-              <LinkText class="text-ink-extra-muted w-4 h-4" />
+              <LinkText class="text-ink-extra-muted size-4" />
               <input
                 tabIndex={3}
                 type="text"
@@ -509,7 +506,7 @@ export function FloatingLinkMenu(props: { closePopup?: () => void }) {
                   setActiveInput();
                 }}
                 placeholder="Link text"
-                class="grow overflow-ellipsis ease-in-out placeholder-gray-400"
+                class="grow text-ellipsis ease-in-out placeholder-gray-400"
               />
             </div>
           </div>
@@ -521,16 +518,16 @@ export function FloatingLinkMenu(props: { closePopup?: () => void }) {
             }}
           >
             <Tooltip tooltip="Apply link changes">
-              <DeprecatedTextButton
+              <Button
                 onClick={handleSubmit}
                 class="focus:ring-failure focus:ring-2 focus:ring-offset-2"
-                theme="base"
+                variant="base"
                 disabled={
                   !pendingLinkInfo()?.url && !pendingLinkInfo()?.linkText
                 }
-                text="Apply"
-                icon={Check}
-              />
+              >
+                <Check /> Apply
+              </Button>
             </Tooltip>
           </div>
         </MenuWrapper>

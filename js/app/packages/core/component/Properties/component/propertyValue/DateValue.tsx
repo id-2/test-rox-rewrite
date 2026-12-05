@@ -1,11 +1,12 @@
+import DeleteIcon from '@icon/bold/x-bold.svg';
+import { cn } from '@ui';
 import type { Component } from 'solid-js';
 import { createSignal, Show } from 'solid-js';
-import { usePropertiesContext } from '../../context/PropertiesContext';
 import { formatDate } from '../../utils';
 import {
   EmptyValue,
-  PropertyValueDeleteButton,
   type PropertyValueProps,
+  stubSaveHandler,
 } from './ValueComponents';
 
 /**
@@ -13,7 +14,7 @@ import {
  * Opens date picker modal on click
  */
 export const DateValue: Component<PropertyValueProps> = (props) => {
-  const { saveHandler } = usePropertiesContext();
+  const saveHandler = () => props.saveHandler ?? stubSaveHandler;
   const [isHovered, setIsHovered] = createSignal(false);
   const [isSaving, setIsSaving] = createSignal(false);
 
@@ -29,7 +30,7 @@ export const DateValue: Component<PropertyValueProps> = (props) => {
     setIsSaving(true);
 
     try {
-      await saveHandler.saveProperty(props.property, {
+      await saveHandler().saveProperty(props.property, {
         valueType: 'DATE',
         value: null,
       });
@@ -56,21 +57,26 @@ export const DateValue: Component<PropertyValueProps> = (props) => {
     >
       <button
         onClick={handleClick}
-        class="text-left px-2 py-0.5 border border-edge-muted bg-transparent inline-block max-w-full break-words shrink-0"
-        classList={{
-          'text-ink-muted cursor-default': true,
-        }}
+        class={cn(
+          'inline-flex items-center leading-none shrink-0 p-1.5 h-6.5 transition-colors border border-edge-muted',
+          {
+            'hover:border-edge-muted hover:bg-hover': props.canEdit,
+          }
+        )}
       >
         <Show when={displayValue} fallback={<EmptyValue />}>
           <span class="block truncate max-w-full">{displayValue}</span>
         </Show>
       </button>
       <Show when={!isReadOnly() && isHovered() && displayValue && !isSaving()}>
-        <div class="absolute right-1 inset-y-0 flex items-center">
-          <PropertyValueDeleteButton
+        <div class="absolute right-0 inset-y-0 flex items-center pr-1 pl-2 bg-linear-to-r from-transparent to-hover to-40%">
+          <button
             onClick={handleDelete}
             disabled={isSaving()}
-          />
+            class="size-4 p-0.5 flex items-center justify-center text-ink-muted hover:text-failure-ink"
+          >
+            <DeleteIcon class="size-3" />
+          </button>
         </div>
       </Show>
     </div>

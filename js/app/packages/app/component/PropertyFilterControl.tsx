@@ -4,6 +4,7 @@ import {
   toPropertyDefinitionDomain,
 } from '@core/component/Properties/utils';
 import { useListPropertiesQuery } from '@queries/properties/definitions';
+import { cn } from '@ui';
 import type { Accessor, Component } from 'solid-js';
 import { createEffect, createMemo, For, Show } from 'solid-js';
 import { createStore, reconcile } from 'solid-js/store';
@@ -181,7 +182,7 @@ export const PropertyFilterControl: Component<PropertyFilterControlProps> = (
                 onCancel={() => removeFilter(filter.id)}
               />
               <Show when={index() < filters.length - 1}>
-                <span class="text-[10px] text-ink-muted font-mono pl-3 pt-0.25 leading-none">
+                <span class="text-xxs text-ink-muted font-mono pl-3 pt-px leading-none">
                   AND
                 </span>
               </Show>
@@ -194,7 +195,10 @@ export const PropertyFilterControl: Component<PropertyFilterControlProps> = (
       <button
         type="button"
         onClick={addFilter}
-        class={`px-2 py-0.75 ${filters.length > 0 ? 'mt-2' : ''} text-xs text-ink border border-edge hover:bg-hover w-full`}
+        class={cn(
+          'px-2 py-0.75 text-xs text-ink border border-edge hover:bg-hover w-full',
+          filters.length > 0 && 'mt-2'
+        )}
       >
         + Add filter
       </button>

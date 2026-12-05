@@ -1,24 +1,24 @@
+import { useAnalytics } from '@app/component/analytics-context';
 import { useHasPaidAccess } from '@core/auth';
+import { toast } from '@core/component/Toast/Toast';
 import { type PaywallKey, PaywallMessages } from '@core/constant/PaywallState';
-import IconCheck from '@icon/regular/check-circle.svg';
+import { usePermissions } from '@core/context/user';
 import IconX from '@icon/regular/x.svg';
-import Dot from '@phosphor-icons/core/regular/dot.svg?component-solid';
-import { useUserInfo } from '@service-gql/client';
+import { invalidateUserInfo } from '@queries/auth/user-info';
 import { stripeServiceClient } from '@service-stripe/client';
-import { createSignal, For, onMount, Show } from 'solid-js';
+import { Button, cn } from '@ui';
+import { createMemo, createSignal, For, Show } from 'solid-js';
+import { match } from 'ts-pattern';
+import { type PaidPlanTier, PLAN_FEATURES, PLANS } from './plans';
+import SubscriptionTier from './SubscriptionTier';
 
-const guestFeatures = [
-  'Limited to 10 files and 10 AI messages',
-  'Can connect but not send emails',
-];
-
-const smartFeatures = [
-  'Unlimited files',
-  'Unlimited email',
-  'Unlimited AI',
-
-  // '300 AI messages per month'
-];
+// Paid-only plans for the billing paywall — Stripe has no product for the
+// 'free' tier, so it must be excluded here. Filtered once at module scope so
+// the component doesn't re-filter on every render.
+const PAID_PLANS = PLANS.filter(
+  (p): p is Extract<(typeof PLANS)[number], { tier: PaidPlanTier }> =>
+    p.tier !== 'free'
+);
 
 interface PaywallComponent {
   cb: () => Promise<void> | void;
@@ -30,25 +30,48 @@ interface PaywallComponent {
 }
 
 const PaywallComponent = (props: PaywallComponent) => {
-  const [userInfo] = useUserInfo();
-  const [hasTrialed, setHasTrialed] = createSignal(false);
-  const [selectedPlan, setSelectedPlan] = createSignal<'guest' | 'member'>(
-    'member'
-  );
+  const analytics = useAnalytics();
+  const permissions = usePermissions();
   const hasPaid = useHasPaidAccess();
 
-  onMount(() => {
-    if (userInfo()[1]?.hasTrialed) {
-      setHasTrialed(true);
-    }
+  // Tier a paying user is currently subscribed to, derived from RBAC permissions
+  // (sub_opus grants write:opus; sub_sonnet grants write:sonnet + write:haiku;
+  // sub_haiku grants write:haiku — so check highest-to-lowest).
+  const currentTier = createMemo((): PaidPlanTier | undefined => {
+    if (!hasPaid()) return undefined;
+    const perms = permissions();
+    if (perms.includes('write:opus')) return 'opus';
+    if (perms.includes('write:sonnet')) return 'sonnet';
+    if (perms.includes('write:haiku')) return 'haiku';
+    return undefined;
   });
 
-  const handleEarlyMember = async () => {
+  // `userSelectedTier` is only set when the user explicitly clicks a plan card. Until
+  // then the UI derives its selection from `currentTier` (falling back to 'sonnet' for
+  // non-paying users). This avoids mirroring derived state into a signal via `createEffect`
+  // and also sidesteps the briefly-wrong-card window before permissions resolve.
+  const [userSelectedTier, setUserSelectedTier] =
+    createSignal<PaidPlanTier | null>(null);
+  const selectedTier = createMemo<PaidPlanTier>(
+    () => userSelectedTier() ?? currentTier() ?? 'sonnet'
+  );
+
+  const [updating, setUpdating] = createSignal(false);
+
+  const handleCheckout = async (tier: PaidPlanTier) => {
     try {
       await props.cb();
-      const url = await stripeServiceClient.createCheckoutSession(
-        props.customType ? props.customType : (props.errorKey ?? undefined)
-      );
+      const url = await stripeServiceClient.createCheckoutSession({
+        type: props.customType
+          ? props.customType
+          : (props.errorKey ?? undefined),
+        tier,
+      });
+      analytics.track('subscription_start', {
+        type: tier,
+        customType: props.customType,
+        errorKey: props.errorKey,
+      });
       window.location.href = url;
     } catch (error) {
       console.error(error);
@@ -69,165 +92,164 @@ const PaywallComponent = (props: PaywallComponent) => {
       manageSubscription();
       return;
     }
-    if (selectedPlan() === 'guest') {
-      props.handleGuest?.();
-    } else {
-      handleEarlyMember();
+    handleCheckout(selectedTier());
+  };
+
+  const handleUpdateTier = async () => {
+    const next = selectedTier();
+    const prev = currentTier();
+    if (!prev || next === prev) return;
+    setUpdating(true);
+    try {
+      const result = await stripeServiceClient.updateSubscriptionTier(next);
+      if (!result.ok) {
+        // Messages mirror the backend's StripeOperationError `Display` impls, adapted
+        // to second-person for UI. `.exhaustive()` fails the build if the code union
+        // grows a new variant without a toast case.
+        const message = match(result.code)
+          .with('USER_IN_TEAM', () => 'Contact your team owner to update.')
+          .with(
+            'UPDATE_IN_PROGRESS',
+            () =>
+              'Another subscription update is already in progress. Please try again in a moment.'
+          )
+          .with(
+            'NO_SUBSCRIPTION',
+            () => "You don't have an active subscription to update."
+          )
+          .with(
+            'TIER_UNCHANGED',
+            () => 'Subscription is already on the requested tier.'
+          )
+          .with('UNKNOWN', () => 'Failed to update subscription.')
+          .exhaustive();
+        toast.failure(message);
+        return;
+      }
+      analytics.track('subscription_tier_updated', { from: prev, to: next });
+      // Refetches permissions so `currentTier` reflects the new tier and this button
+      // auto-hides (selectedTier === currentTier).
+      await invalidateUserInfo();
+      toast.success('Subscription updated!');
+    } finally {
+      setUpdating(false);
     }
   };
 
-  const handlePlanSelect = (plan: 'guest' | 'member') => {
-    setSelectedPlan(plan);
-  };
-
   return (
-    <div class="space-y-6 sm:space-y-8 w-full">
-      <div class="relative w-full text-center">
-        <Show when={!props.hideCloseButton}>
-          <button
-            onClick={props.cb}
-            class="fixed top-6 right-6 sm:top-3 sm:right-3 text-ink-extra-muted hover:text-ink transition-colors"
-          >
-            <IconX class="w-5 sm:w-6 h-5 sm:h-6" />
-          </button>
-        </Show>
-        <Show when={!hasPaid()}>
+    <div class="relative space-y-2 w-full">
+      <Show when={!props.hideCloseButton}>
+        <button
+          onClick={props.cb}
+          class="absolute -top-2 -right-2 sm:-top-3 sm:-right-3 text-ink-extra-muted hover:text-ink transition-colors z-10"
+        >
+          <IconX class="size-5 sm:size-6" />
+        </button>
+      </Show>
+      <Show when={!hasPaid()}>
+        <div class="relative w-full text-center">
           <div class="space-y-6 sm:space-y-8">
             <div class="text-center">
               <h2 class="mb-2 font-semibold text-ink text-xl sm:text-2xl">
-                <Show when={hasTrialed()}>Become an Early Member</Show>
-                <Show when={!hasTrialed()}>
-                  Want to try Early Member for free?
-                </Show>
+                Choose your plan
               </h2>
               <Show when={props.errorKey}>
                 <p class="mb-4 text-failure-ink text-sm sm:text-base">
                   {PaywallMessages[props.errorKey as PaywallKey]}
                 </p>
               </Show>
-              {/* <Show when={!props.errorKey}>
-              <p class="mx-auto max-w-md text-ink text-sm sm:text-base">
-                <Show when={!hasTrialed()}>
-                  If you can afford it, we recommend starting a trial of Early
-                  Member for faster and better quality answers.
-                </Show>
-                <Show when={hasTrialed()}>
-                  If you can afford it, we recommend upgrading to Early Member
-                  for faster and better quality answers.
-                </Show>
-              </p>
-            </Show> */}
             </div>
           </div>
-        </Show>
-      </div>
+        </div>
+      </Show>
 
-      {/* Plan Selection */}
-      <div class="mx-auto mt-6 w-full max-w-2xl">
-        <div class="gap-3 sm:gap-4 grid grid-cols-1 sm:grid-cols-2">
-          {/* Guest AI */}
-          <button
-            inert={hasPaid()}
-            onClick={() => handlePlanSelect('guest')}
-            class={`p-4 sm:p-5 border transition-all duration-200 relative text-left flex flex-col  ${
-              selectedPlan() === 'guest'
-                ? 'border-ink bg-edge/15'
-                : 'border-edge hover:border-edge'
-            }`}
-          >
-            <div class="flex flex-col gap-3">
-              <div class="flex justify-between items-start">
-                <div>
-                  <div class="font-semibold text-ink text-base sm:text-lg">
-                    Guest
-                  </div>
-                  <Show when={!hasPaid()}>
-                    <div class="text-ink text-sm">
-                      Free (no credit card required)
-                    </div>
-                  </Show>
-                </div>
-                {selectedPlan() === 'guest' && (
-                  <div class="bg-ink w-3 sm:w-4 h-3 sm:h-4"></div>
+      <div class="w-full @container">
+        <div class="gap-2 grid grid-cols-1 @[530px]:grid-cols-3">
+          <For each={PAID_PLANS}>
+            {(plan) => (
+              <button
+                onClick={() => setUserSelectedTier(plan.tier)}
+                class={cn(
+                  selectedTier() === plan.tier
+                    ? 'border-accent-ink bg-active'
+                    : 'border-edge hover:border-edge',
+                  'p-4 sm:p-5 border flex flex-col transition-all relative text-left rounded-sm'
                 )}
-              </div>
-              <ul class="space-y-2">
-                <For each={guestFeatures}>
-                  {(feature) => (
-                    <li class="flex items-center gap-2 text-ink text-sm">
-                      <IconCheck class="w-4 h-4 text-ink-muted shrink-0" />
-                      {feature}
-                    </li>
-                  )}
-                </For>
-              </ul>
-            </div>
-          </button>
-
-          {/* Early Member */}
-          <button
-            inert={hasPaid()}
-            onClick={() => handlePlanSelect('member')}
-            class={`p-4 sm:p-5 border flex flex-col transition-all relative text-left ${
-              selectedPlan() === 'member'
-                ? 'border-ink bg-active'
-                : 'border-edge hover:border-edge'
-            }`}
-          >
-            <div class="flex flex-col gap-3">
-              <div class="flex justify-between items-start">
-                <div classList={{ 'flex items-center gap-1': hasTrialed() }}>
-                  <div class="font-semibold text-ink text-base sm:text-lg">
-                    Early Member
-                  </div>
-                  <div class="flex gap-1 items-center text-ink text-sm">
-                    <Show when={!hasTrialed()}>
-                      7 days free, then $20/month
-                    </Show>
-                    <Show when={hasTrialed()}>
-                      <div class="flex items-center justify-center w-[1ch] relative">
-                        <Dot class="h-8 shrink-0" />
+              >
+                <div class="flex flex-col gap-3 w-full">
+                  <div class="flex justify-between items-start">
+                    <div>
+                      <div class="font-semibold text-ink text-base sm:text-lg">
+                        {plan.name}
                       </div>
-                      <span>$20/month</span>
-                    </Show>
+                    </div>
+                    <SubscriptionTier
+                      class="w-7 shrink-0"
+                      tier={
+                        selectedTier() === plan.tier ? plan.tier : undefined
+                      }
+                    />
+                  </div>
+                  <div class="flex items-baseline gap-0.5">
+                    <span class="text-3xl font-bold text-ink">
+                      ${plan.price}
+                    </span>
+                    <span class="text-base text-ink/40">/mo</span>
+                  </div>
+                  <div class="text-sm text-ink/60 flex flex-col gap-1">
+                    <For each={PLAN_FEATURES}>
+                      {(feature) => (
+                        <span>
+                          {feature.label}: {feature.values[plan.tier]}
+                        </span>
+                      )}
+                    </For>
                   </div>
                 </div>
-                {selectedPlan() === 'member' && (
-                  <div class="bg-ink w-3 sm:w-4 h-3 sm:h-4"></div>
-                )}
-              </div>
-              <ul class="space-y-2">
-                <For each={smartFeatures}>
-                  {(feature) => (
-                    <li class="flex items-center gap-2 text-ink text-sm">
-                      <IconCheck class="w-4 h-4 text-ink-muted shrink-0" />
-                      {feature}
-                    </li>
-                  )}
-                </For>
-              </ul>
-            </div>
-          </button>
+              </button>
+            )}
+          </For>
         </div>
       </div>
 
-      <div class="mx-auto mt-8 max-w-2xl text-center">
-        <button
-          onClick={handleContinue}
-          class={`w-full px-4 py-2 sm:px-6 sm:py-3 font-medium transition-none hover:transition text-sm sm:text-base border border-transparent ${
-            selectedPlan() === 'guest' || hasPaid()
-              ? 'bg-active text-ink border-edge hover:bg-hover hover:border-edge'
-              : 'bg-accent text-page hover:bg-accent-ink'
-          }`}
+      <div class="w-full">
+        <Show
+          when={hasPaid() && currentTier() && selectedTier() !== currentTier()}
+          fallback={
+            <Button
+              onClick={handleContinue}
+              variant="base"
+              size="lg"
+              depth={3}
+              class="w-full"
+            >
+              <Show when={!hasPaid()} fallback={'Manage Subscription'}>
+                Get {PLANS.find((p) => p.tier === selectedTier())?.name}
+              </Show>
+            </Button>
+          }
         >
-          <Show when={!hasPaid()} fallback={'Manage Subscription'}>
-            <Show when={selectedPlan() === 'guest'}>Continue with Guest</Show>
-            <Show when={selectedPlan() === 'member'}>
-              <Show when={!hasTrialed()}>Start 7 day trial</Show>
-              <Show when={hasTrialed()}>Become an Early Member</Show>
-            </Show>
-          </Show>
-        </button>
+          <Button
+            onClick={handleUpdateTier}
+            disabled={updating()}
+            variant="active"
+            size="lg"
+            depth={3}
+            class="w-full"
+          >
+            {updating() ? 'Updating…' : 'Update Subscription'}
+          </Button>
+        </Show>
+        <Show when={!hasPaid() && props.handleGuest}>
+          <Button
+            onClick={() => props.handleGuest?.()}
+            variant="base"
+            size="sm"
+            class="mt-3 text-ink/40 hover:text-ink/60"
+          >
+            Continue with free plan
+          </Button>
+        </Show>
       </div>
     </div>
   );

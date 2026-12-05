@@ -1,41 +1,43 @@
 use super::types::{PAGE_SIZE, SearchToolResponse};
-use crate::tool_context::{RequestContext, ToolServiceContext};
-use ai::tool::{AsyncTool, ToolCallError, ToolResult};
+use ai_toolset::{AsyncTool, RequestContext, ServiceContext, ToolCallError, ToolResult};
 use async_trait::async_trait;
+use item_filters::{EmailFilters, EntityFilters};
 use models_search::{
     MatchType,
-    unified::{UnifiedSearchIndex, UnifiedSearchRequest},
+    unified::{UnifiedSearchIndex, UnifiedSearchRequest, entity_filters_from_include},
 };
 use schemars::JsonSchema;
+use search_service_client::SearchServiceClient;
 use serde::Deserialize;
+use std::sync::Arc;
 
 #[derive(Debug, JsonSchema, Deserialize, Clone)]
 #[serde(rename_all = "camelCase")]
 #[schemars(
-    description = "Search for items by their content. For documents, this searches the document body text. For emails, this searches the email message body. For chats, this searches the message content. This tool finds items based on what's inside them, not their titles or names.",
+    description = "Search items by their content: document body text; email subject/body/sender/recipient/cc/bcc and the display names on those addresses; chat messages; call transcripts. For emails, whitespace-separated terms are ANDed and each term is matched independently across the text fields and the local-part of address fields, with the two groups OR'd. For all other types the whole query is matched as a single adjacent phrase prefix — so pass 1-3 targeted keywords drawn from words that would literally appear in the content, not the user's natural-language description; long phrases will not match. Wrap a term in double quotes (e.g. `\"deal review\"` or `\"alice@example.com\"`) to force exact-token matching instead of prefix. If the user's request combines a person with a topic, run separate searches rather than one combined query. Leave entityTypes empty by default; only filter when the user explicitly scopes to a type.",
     title = "ContentSearch"
 )]
 pub struct ContentSearch {
     #[schemars(
-        description = "The text content to search for. This searches within the body of documents, emails, and messages."
+        description = "The text to search. Pass 1-3 keywords drawn from words that would literally appear in the content, not the user's natural-language description. Whitespace-separated terms are ANDed. For non-email types the whole query is matched as a single adjacent phrase prefix, so long phrases will not match. For emails each term is matched across subject/body/sender/recipient. Wrap a term in double quotes to force exact-token (or full-email-address) matching."
     )]
     pub query: String,
 
     #[schemars(
-        description = "Which types of items to search. Leave empty to search all types. Examples: ['documents'], ['emails', 'documents'], ['channels']"
+        description = "Which types of items to search. Leave empty (the default) to search all types — this is almost always what you want. Only set this when the user's request clearly targets one or more specific types. Examples: ['documents'], ['emails', 'documents'], ['channels'], ['call_records']."
     )]
     #[serde(default)]
     pub entity_types: Vec<UnifiedSearchIndex>,
 }
 
 #[async_trait]
-impl AsyncTool<ToolServiceContext, RequestContext> for ContentSearch {
+impl AsyncTool<Arc<SearchServiceClient>> for ContentSearch {
     type Output = SearchToolResponse;
 
-    #[tracing::instrument(skip_all, fields(user_id=?request_context.user_id), err)]
+    #[tracing::instrument(skip_all, fields(user_id=?(*request_context.user_id).as_ref()), err)]
     async fn call(
         &self,
-        context: ToolServiceContext,
+        search_client: ServiceContext<Arc<SearchServiceClient>>,
         request_context: RequestContext,
     ) -> ToolResult<Self::Output> {
         tracing::info!(self=?self, "Content search params");
@@ -47,20 +49,28 @@ impl AsyncTool<ToolServiceContext, RequestContext> for ContentSearch {
             });
         }
 
+        let base_filters = EntityFilters {
+            email_filters: EmailFilters {
+                importance: Some(true),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
         let search_request = UnifiedSearchRequest {
-            query: Some(self.query.to_owned()),
-            terms: None,
+            query: self.query.to_owned(),
             match_type: MatchType::Partial,
-            filters: None,
+            filters: entity_filters_from_include(self.entity_types.clone(), base_filters),
             search_on: models_search::SearchOn::Content,
             collapse: Some(true),
-            include: self.entity_types.clone(),
-            disable_recency: false,
         };
 
-        let response = context
-            .search_service_client
-            .search_unified(&request_context.user_id, search_request, None, PAGE_SIZE)
+        let response = search_client
+            .search_unified(
+                (*request_context.user_id).as_ref(),
+                search_request,
+                None,
+                PAGE_SIZE,
+            )
             .await
             .map_err(|e| ToolCallError {
                 description: format!("failed to perform content search: {}", e),
@@ -76,8 +86,8 @@ impl AsyncTool<ToolServiceContext, RequestContext> for ContentSearch {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ai::generate_tool_input_schema;
-    use ai::tool::types::tool_object::validate_tool_schema;
+    use ai_toolset::generate_tool_input_schema;
+    use ai_toolset::tool_object::validate_tool_schema;
 
     #[test]
     fn test_content_search_schema_validation() {
@@ -92,7 +102,7 @@ mod tests {
             "Tool name should match the schemars title"
         );
         assert!(
-            description.contains("Search for items by their content"),
+            description.contains("Search items by their content"),
             "Description should contain expected text"
         );
     }

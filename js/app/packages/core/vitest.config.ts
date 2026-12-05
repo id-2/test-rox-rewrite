@@ -1,5 +1,6 @@
-import tsconfigPaths from 'vite-tsconfig-paths';
+import solidPlugin from 'vite-plugin-solid';
 import wasm from 'vite-plugin-wasm';
+import tsconfigPaths from 'vite-tsconfig-paths';
 import { defineConfig } from 'vitest/config';
 
 export default defineConfig({
@@ -7,6 +8,7 @@ export default defineConfig({
     tsconfigPaths({
       root: '../../',
     }),
+    solidPlugin(),
     wasm(),
   ],
   test: {

@@ -1,4 +1,5 @@
 import { debounce } from '@solid-primitives/scheduled';
+import { cn } from '@ui';
 import { createEffect, createSignal, onCleanup, Show } from 'solid-js';
 
 interface CustomScrollbarProps {
@@ -10,7 +11,14 @@ interface CustomScrollbarProps {
   labelClass?: string;
   enabled?: boolean;
   reverse?: boolean;
+  horizontal?: boolean;
 }
+
+const THUMB_SIZE = 200;
+const GUTTER_SIZE = 8;
+const THUMB_INSET = 3;
+const THUMB_THICKNESS = 2;
+const EDGE_INSET = 3;
 
 export function CustomScrollbar(props: CustomScrollbarProps) {
   return (
@@ -21,13 +29,13 @@ export function CustomScrollbar(props: CustomScrollbarProps) {
 }
 
 function InnerCustomScrollbar(props: CustomScrollbarProps) {
-  const [scrollTop, setScrollTop] = createSignal(0);
-  const [scrollHeight, setScrollHeight] = createSignal(0);
-  const [clientHeight, setClientHeight] = createSignal(0);
+  const horiz = () => props.horizontal ?? false;
+
+  const [scrollPos, setScrollPos] = createSignal(0);
+  const [scrollSize, setScrollSize] = createSignal(0);
+  const [clientSize, setClientSize] = createSignal(0);
   const [isDragging, setIsDragging] = createSignal(false);
-  const [scrollStartTop, setScrollStartTop] = createSignal(0);
-  const [scrollVelocity, setScrollVelocity] = createSignal(0);
-  const [isHovering, setIsHovering] = createSignal(false);
+  const [isScrolling, setIsScrolling] = createSignal(false);
 
   const [scrollLabelVisible, setScrollLabelVisible] = createSignal(
     props.labelVisibilityDebounceMs === Infinity
@@ -38,53 +46,43 @@ function InnerCustomScrollbar(props: CustomScrollbarProps) {
     props.labelVisibilityDebounceMs ?? 300
   );
 
-  let lastScrollTop = 0;
-  let lastScrollTime = Date.now();
-  let velocityTimeoutId: ReturnType<typeof setTimeout> | undefined;
+  const debouncedHideScrollbar = debounce(() => setIsScrolling(false), 500);
 
   const updateScrollMetrics = () => {
     const container = props.scrollContainer();
     if (!container) return;
-
-    const { scrollTop, scrollHeight, clientHeight } = container;
-
-    setScrollTop(scrollTop);
-    setScrollHeight(scrollHeight);
-    setClientHeight(clientHeight);
-  };
-
-  // Calculate scrollbar metrics
-  function thumbHeight() {
-    const containerHeight = clientHeight();
-    const contentHeight = scrollHeight();
-    if (contentHeight <= containerHeight) return 0;
-    return Math.max(20, (containerHeight / contentHeight) * containerHeight);
-  }
-  const thumbTop = () => {
-    const containerHeight = clientHeight();
-    const contentHeight = scrollHeight();
-
-    let maxScroll = contentHeight;
-
-    if (!props.reverse) {
-      maxScroll -= containerHeight;
+    if (horiz()) {
+      setScrollPos(container.scrollLeft);
+      setScrollSize(container.scrollWidth);
+      setClientSize(container.clientWidth);
+    } else {
+      setScrollPos(container.scrollTop);
+      setScrollSize(container.scrollHeight);
+      setClientSize(container.clientHeight);
     }
-
-    if (maxScroll <= 0) return 0;
-    const thumbH = thumbHeight();
-
-    // scrollTop is negative when reversed so adding to scrollHeight will
-    // set the scrollTop to be the total scrollable space - the current scroll position
-    const scrollOffset = props.reverse
-      ? scrollTop() + scrollHeight()
-      : scrollTop();
-
-    return (scrollOffset / maxScroll) * (containerHeight - thumbH);
   };
 
-  const isVisible = () => scrollHeight() > clientHeight();
+  const maxScroll = () => Math.max(0, scrollSize() - clientSize());
 
-  // Handle scroll events
+  const scrollOffset = () => {
+    const max = maxScroll();
+    if (max <= 0) return 0;
+    if (!props.reverse || horiz()) {
+      return Math.max(0, Math.min(max, scrollPos()));
+    }
+    return Math.max(0, Math.min(max, max + scrollPos()));
+  };
+
+  const thumbOffset = () => {
+    const cSize = clientSize();
+    const max = maxScroll();
+    if (max <= 0) return 0;
+    const maxTop = Math.max(0, cSize - THUMB_SIZE - THUMB_INSET * 2);
+    return THUMB_INSET + (scrollOffset() / max) * maxTop;
+  };
+
+  const isVisible = () => scrollSize() > clientSize();
+
   createEffect(() => {
     const container = props.scrollContainer();
     if (!container) return;
@@ -92,195 +90,136 @@ function InnerCustomScrollbar(props: CustomScrollbarProps) {
     updateScrollMetrics();
 
     const handleScroll = () => {
-      if (!isDragging()) {
-        updateScrollMetrics();
-      }
-
-      // Calculate scroll velocity
-      const now = Date.now();
-      const timeDelta = now - lastScrollTime;
-      const scrollDelta = Math.abs(container.scrollTop - lastScrollTop);
-      const velocity = timeDelta > 0 ? scrollDelta / timeDelta : 0;
-
-      lastScrollTop = container.scrollTop;
-      lastScrollTime = now;
-
-      setScrollVelocity(velocity);
-
+      if (!isDragging()) updateScrollMetrics();
+      setIsScrolling(true);
+      debouncedHideScrollbar();
       if (props.labelVisibilityDebounceMs !== Infinity) {
         setScrollLabelVisible(true);
         debouncedHideScrollLabel();
       }
-
-      // Gradually reduce velocity - slower fade out
-      if (velocityTimeoutId) clearTimeout(velocityTimeoutId);
-      velocityTimeoutId = setTimeout(() => {
-        setScrollVelocity((prev) => {
-          const newVel = prev * 0.85;
-          if (newVel < 0.05) return 0;
-          setTimeout(() => setScrollVelocity(0), 100);
-          return newVel;
-        });
-      }, 200);
-    };
-
-    const handleResize = () => {
-      updateScrollMetrics();
     };
 
     container.addEventListener('scroll', handleScroll, { passive: true });
-    const resizeObserver = new ResizeObserver(handleResize);
+    const resizeObserver = new ResizeObserver(updateScrollMetrics);
     resizeObserver.observe(container);
 
     onCleanup(() => {
       container.removeEventListener('scroll', handleScroll);
       resizeObserver.disconnect();
-      if (velocityTimeoutId) clearTimeout(velocityTimeoutId);
     });
   });
 
-  // Handle mouse drag
-  const handleMouseDown = (e: MouseEvent) => {
+  const scrollToPointer = (clientPos: number, gutterRect: DOMRect) => {
+    const container = props.scrollContainer();
+    if (!container) return;
+    const max = maxScroll();
+    if (max <= 0) return;
+    const cSize = clientSize();
+    const maxTop = Math.max(0, cSize - THUMB_SIZE - THUMB_INSET * 2);
+    if (maxTop <= 0) return;
+    const start = horiz() ? gutterRect.left : gutterRect.top;
+    const localPos = clientPos - start - THUMB_SIZE / 2;
+    const clamped = Math.max(0, Math.min(maxTop, localPos - THUMB_INSET));
+    let newPos = (clamped / maxTop) * max;
+    if (props.reverse && !horiz()) newPos = newPos - max;
+    if (horiz()) {
+      container.scrollLeft = newPos;
+    } else {
+      container.scrollTop = newPos;
+    }
+    setScrollPos(newPos);
+  };
+
+  const handlePointerDown = (e: PointerEvent) => {
+    if (e.button !== 0) return;
     e.preventDefault();
-    e.stopPropagation();
-
-    const container = props.scrollContainer();
-    if (!container) return;
-
+    const gutter = e.currentTarget as HTMLElement;
+    gutter.setPointerCapture(e.pointerId);
     setIsDragging(true);
-    setScrollStartTop(
-      props.reverse
-        ? container.scrollHeight + container.scrollTop
-        : container.scrollTop
-    );
-
-    let isDraggingLocal = true;
-    const handleMouseMove = (moveEvent: MouseEvent) => {
-      if (!isDraggingLocal) return;
-
-      const deltaY = moveEvent.clientY - e.clientY;
-      const trackH = clientHeight();
-      const contentHeight = scrollHeight();
-
-      let maxScroll = contentHeight;
-
-      if (!props.reverse) {
-        maxScroll -= trackH;
-      }
-
-      const thumbH = thumbHeight();
-
-      const scrollRatio = deltaY / (trackH - thumbH);
-      let newScrollTop = Math.max(
-        0,
-        Math.min(maxScroll, scrollStartTop() + scrollRatio * maxScroll)
-      );
-
-      if (props.reverse) {
-        newScrollTop = newScrollTop - contentHeight;
-      }
-
-      container.scrollTop = newScrollTop;
-      setScrollTop(newScrollTop);
-    };
-
-    const handleMouseUp = () => {
-      isDraggingLocal = false;
-      setIsDragging(false);
-      document.removeEventListener('mousemove', handleMouseMove);
-      document.removeEventListener('mouseup', handleMouseUp);
-    };
-
-    document.addEventListener('mousemove', handleMouseMove);
-    document.addEventListener('mouseup', handleMouseUp);
+    setIsScrolling(true);
+    const rect = gutter.getBoundingClientRect();
+    scrollToPointer(horiz() ? e.clientX : e.clientY, rect);
   };
 
-  // Handle track click
-  const handleTrackClick = (e: MouseEvent) => {
-    const container = props.scrollContainer();
-    if (!container) return;
+  const handlePointerMove = (e: PointerEvent) => {
+    const gutter = e.currentTarget as HTMLElement;
+    if (!gutter.hasPointerCapture(e.pointerId)) return;
+    setIsScrolling(true);
+    debouncedHideScrollbar();
+    const rect = gutter.getBoundingClientRect();
+    scrollToPointer(horiz() ? e.clientX : e.clientY, rect);
+  };
 
-    const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
-    const clickY = e.clientY - rect.top;
-    const trackH = clientHeight();
-    const contentHeight = scrollHeight();
-    let maxScroll = contentHeight;
-
-    if (!props.reverse) {
-      maxScroll -= trackH;
+  const handlePointerUp = (e: PointerEvent) => {
+    const gutter = e.currentTarget as HTMLElement;
+    if (gutter.hasPointerCapture(e.pointerId)) {
+      gutter.releasePointerCapture(e.pointerId);
     }
-
-    const scrollRatio = clickY / trackH;
-    let newScrollTop = Math.max(
-      0,
-      Math.min(maxScroll, scrollRatio * maxScroll)
-    );
-
-    if (props.reverse) {
-      newScrollTop = newScrollTop - contentHeight;
-    }
-
-    container.scrollTop = newScrollTop;
-    setScrollTop(newScrollTop);
-  };
-
-  const getThumbOpacity = () => {
-    if (isDragging()) return 1;
-    if (isHovering()) return 0.8;
-    const vel = scrollVelocity();
-    if (vel === 0) return 0;
-    // Normalize velocity (0-5px/ms is typical fast scroll)
-    const normalizedVel = Math.min(vel / 5, 1);
-    return normalizedVel;
-  };
-
-  const getThumbTransform = () => {
-    if (isDragging()) return 'scaleX(1.6)';
-    const vel = scrollVelocity();
-    if (vel === 0) return 'scaleX(1)';
-    // Scale more aggressively with velocity - up to 2x width at high speeds
-    const normalizedVel = Math.min(vel / 5, 1);
-    return `scaleX(${1 + normalizedVel * 1.0})`;
+    setIsDragging(false);
   };
 
   return (
     <Show when={isVisible()}>
       <div
-        class={`absolute right-0 top-0 bottom-0 w-[1px] pointer-events-auto overflow-visible bg-transparent ${props.class || ''}`}
-        onMouseEnter={() => setIsHovering(true)}
-        onMouseLeave={() => setIsHovering(false)}
+        class={cn(
+          'absolute pointer-events-auto',
+          horiz() ? 'bottom-0 inset-x-0' : 'right-0 inset-y-0',
+          props.class
+        )}
+        style={
+          horiz()
+            ? { height: `${GUTTER_SIZE}px`, 'touch-action': 'none' }
+            : { width: `${GUTTER_SIZE}px`, 'touch-action': 'none' }
+        }
+        onPointerDown={handlePointerDown}
+        onPointerMove={handlePointerMove}
+        onPointerUp={handlePointerUp}
+        onPointerCancel={handlePointerUp}
+        aria-hidden="true"
       >
-        {/* Track */}
-        <div
-          class="absolute inset-0 cursor-pointer bg-transparent"
-          onClick={handleTrackClick}
-        />
         {/* Thumb */}
         <div
-          class="absolute right-0 cursor-grab active:cursor-grabbing transition-all duration-200 ease-out"
-          style={{
-            top: `${thumbTop()}px`,
-            height: `${thumbHeight()}px`,
-            width: '1px',
-            'background-color': 'var(--color-accent)',
-            'transform-origin': 'right center',
-            opacity: getThumbOpacity(),
-            transform: getThumbTransform(),
-            'transition-property': 'opacity, transform',
-          }}
-          onMouseDown={handleMouseDown}
+          class="absolute"
+          style={
+            horiz()
+              ? {
+                  transform: `translateX(${thumbOffset()}px)`,
+                  width: `${THUMB_SIZE}px`,
+                  height: `${THUMB_THICKNESS}px`,
+                  bottom: `${EDGE_INSET}px`,
+                  left: '0',
+                  'background-color': 'var(--c4)',
+                  'border-radius': '1px',
+                  'pointer-events': 'none',
+                  opacity: isDragging() || isScrolling() ? 1 : 0,
+                  transition: 'opacity 150ms ease-in-out',
+                }
+              : {
+                  transform: `translateY(${thumbOffset()}px)`,
+                  height: `${THUMB_SIZE}px`,
+                  width: `${THUMB_THICKNESS}px`,
+                  right: `${EDGE_INSET}px`,
+                  top: '0',
+                  'background-color': 'var(--c4)',
+                  'border-radius': '1px',
+                  'pointer-events': 'none',
+                  opacity: isDragging() || isScrolling() ? 1 : 0,
+                  transition: 'opacity 150ms ease-in-out',
+                }
+          }
         />
         <Show when={props.getLabel}>
           <div
-            class={`absolute right-[calc(100%+8px)] -translate-y-1/2 whitespace-nowrap font-mono text-sm text-accent pointer-events-none select-none drop-shadow transition-opacity duration-200 ease-out ${props.labelClass || ''}`}
+            class={cn(
+              'absolute right-[calc(100%+8px)] -translate-y-1/2 whitespace-nowrap font-mono text-sm text-accent pointer-events-none select-none drop-shadow transition-opacity duration-200 ease-out',
+              props.labelClass
+            )}
             style={{
-              top: `${thumbTop() + thumbHeight() / 2}px`,
+              top: `${thumbOffset() + THUMB_SIZE / 2}px`,
               opacity: scrollLabelVisible() ? 1 : 0,
             }}
           >
-            {props.getLabel?.(
-              props.reverse ? scrollTop() + scrollHeight() : scrollTop()
-            )}
+            {props.getLabel?.(scrollOffset())}
           </div>
         </Show>
       </div>

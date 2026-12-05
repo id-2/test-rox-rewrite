@@ -1,14 +1,14 @@
 use axum::{
-    Extension, Json,
+    Json,
     extract::State,
     http::StatusCode,
     response::{IntoResponse, Response},
 };
+use decode_jwt::DecodedJwt;
 use model::response::ErrorResponse;
 use model_notifications::UserUnsubscribe;
 
 use crate::api::context::ApiContext;
-use model::user::UserContext;
 
 /// Gets the users unsubscribe items.
 #[utoipa::path(
@@ -21,14 +21,14 @@ use model::user::UserContext;
             (status = 500, body=ErrorResponse),
         )
     )]
-#[tracing::instrument(skip(ctx, user_context), fields(user_id=?user_context.user_id))]
+#[tracing::instrument(skip(ctx, decoded_jwt))]
 pub async fn handler(
     State(ctx): State<ApiContext>,
-    user_context: Extension<UserContext>,
+    decoded_jwt: DecodedJwt,
 ) -> Result<Response, Response> {
     let unsubscribe_items = notification_db_client::unsubscribe::get::get_user_unsubscribes(
         &ctx.db,
-        &user_context.user_id,
+        &decoded_jwt.user_context.user_id,
     )
     .await
     .map_err(|e| {
@@ -36,7 +36,7 @@ pub async fn handler(
         (
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(ErrorResponse {
-                message: "unable to unsubscribe item",
+                message: "unable to unsubscribe item".into(),
             }),
         )
             .into_response()

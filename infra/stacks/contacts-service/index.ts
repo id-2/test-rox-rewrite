@@ -1,7 +1,13 @@
 import * as aws from '@pulumi/aws';
 import * as pulumi from '@pulumi/pulumi';
-import { Database, Queue } from '../../packages/resources';
-import { config, getMacroApiToken, stack } from '../../packages/shared';
+import { Queue } from '../../packages/resources';
+import {
+  config,
+  getMacroApiToken,
+  getServiceUrl,
+  ServiceUrl,
+  stack,
+} from '../../packages/shared';
 import { get_coparse_api_vpc } from '../../packages/vpc';
 import { ContactsService } from './service';
 
@@ -20,31 +26,17 @@ export const contactsQueueName = contactsQueue.queue.name;
 
 export const coparse_api_vpc = get_coparse_api_vpc();
 
-const password = aws.secretsmanager
+const DATABASE_URL = aws.secretsmanager
   .getSecretVersionOutput({
-    secretId: config.require('db-password-secret-key'),
+    secretId: config.require(`macro_db_secret_key`),
   })
   .apply((secret) => secret.secretString);
 
-const contactsDb = new Database('contacts-db', {
-  publiclyAccessible: stack !== 'prod', // Lock down prod db only
-  tags,
-  vpc: coparse_api_vpc,
-  dbArgs: {
-    dbName: 'contacts',
-    instanceClass: stack === 'prod' ? 'db.t4g.large' : 'db.t4g.micro',
-    password,
-    allocatedStorage: 25,
-  },
-});
-
-export const contactsDatabaseEndpoint = contactsDb.endpoint;
-
-const DATABASE_URL = pulumi.all([contactsDatabaseEndpoint, password]).apply(
-  // eslint-disable-next-line @typescript-eslint/no-shadow
-  ([endpoint, password]) =>
-    `postgresql://macrouser:${password}@${endpoint}/contacts`
-);
+const MACRO_CACHE = aws.secretsmanager
+  .getSecretVersionOutput({
+    secretId: config.require(`macro_cache_secret_key`),
+  })
+  .apply((secret) => secret.secretString);
 
 const JWT_SECRET_KEY = config.require(`jwt_secret_key`);
 const jwtSecretKeyArn: pulumi.Output<string> = aws.secretsmanager
@@ -75,7 +67,7 @@ const secretKeyArns = [
 let containerEnvVars = [
   {
     name: 'RUST_LOG',
-    value: `contacts_service=${stack === 'prod' ? 'info' : 'debug'},contacts_db_client=${stack === 'prod' ? 'info' : 'debug'},tower_http=info`,
+    value: `warn,contacts_service=${stack === 'prod' ? 'info' : 'debug'},contacts=${stack === 'prod' ? 'info' : 'debug'},contacts_db_client=${stack === 'prod' ? 'info' : 'debug'},tower_http=info`,
   },
   {
     name: 'ENVIRONMENT',
@@ -88,6 +80,10 @@ let containerEnvVars = [
   {
     name: 'CONTACTS_QUEUE',
     value: pulumi.interpolate`${contactsQueueName}`,
+  },
+  {
+    name: 'REDIS_URI',
+    value: pulumi.interpolate`redis://${MACRO_CACHE}`,
   },
   {
     name: 'JWT_SECRET_KEY',
@@ -112,6 +108,19 @@ let containerEnvVars = [
   {
     name: 'MACRO_API_TOKEN_PUBLIC_KEY',
     value: pulumi.interpolate`${MACRO_API_TOKENS.macroApiTokenPublicKey}`,
+  },
+  {
+    name: ServiceUrl.CONNECTION_GATEWAY_URL,
+    value: getServiceUrl(ServiceUrl.CONNECTION_GATEWAY_URL),
+  },
+  // OpenTelemetry / Datadog tracing configuration
+  {
+    name: 'DD_SERVICE',
+    value: 'contacts-service',
+  },
+  {
+    name: 'DD_ENV',
+    value: stack,
   },
 ];
 

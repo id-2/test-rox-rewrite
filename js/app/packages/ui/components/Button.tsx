@@ -1,85 +1,102 @@
-import CaretDown from '@phosphor-icons/core/regular/caret-down.svg';
-import { cn } from '@ui/utils/classname';
-import { Tooltip } from 'core/component/Tooltip';
-import { type JSX, type ParentComponent, Show, splitProps } from 'solid-js';
+import { Button as KobalteButton, type ButtonRootProps } from '@kobalte/core/button';
+import { type ComponentProps, type JSX, Show, splitProps } from 'solid-js';
+import type { Placement } from '@floating-ui/dom';
+import CorvuTooltip from '@corvu/tooltip';
+import { cn } from '../utils/classname';
+import { Layer } from './Layer';
 
-type ButtonProps = JSX.ButtonHTMLAttributes<HTMLButtonElement> & {
-  variant?: 'primary' | 'secondary' | 'tertiary' | 'destructive';
+export type ButtonProps = ButtonRootProps<'button'> & ComponentProps<'button'> & {
+  depth?: 0 | 1 | 2 | 3 | 4 | 5;
+  tooltipPlacement?: Placement;
+  variant?: ButtonVariant;
+  children?: JSX.Element;
   tooltip?: JSX.Element;
-  showChevron?: boolean;
+  size?: ButtonSize;
+  class?: string;
+  noTouchResize?: boolean;
 };
 
-/**
- * ### The basic button component. When in doubt, use Button.
- *
- * @param props.variant - Primary, secondary, tertiary (aka the default), or destructive.
- * @param props.tooltip - Optional tooltip content to display when hovering over the button.
- * @param props.class - Use for custom styling. Tailwind will be merged automatically, be granular as you like.
- * @param props.showChevron - Show an indicator
- * @param props.children - Labels, icons, hotkey hints, etc. The body of the button.
- *
- * @example
- * <Button variant="primary" disabled>
- *   Save
- * </Button>
- *
- * @example
- * // Icon button wrapped in Tooltip with Hotkey
- * <Button
- *   variant="primary"
- *   class="aspect-square"
- *   tooltip={<LabelAndHotKey label="Save" shortcut='cmd+s' />}
- * >
- *   <EntityIcon targetType="pdf" theme='monochrome' size="md" />
- * </Button>
- *
- */
-export const Button: ParentComponent<ButtonProps> = (props) => {
-  const [local, buttonAttributes] = splitProps(props, [
-    'variant',
-    'class',
+type ButtonSize = 'sm' | 'icon-sm' | 'md' | 'icon-md' | 'lg' | 'icon-lg';
+
+type ButtonVariant = 'ghost' | 'base' | 'active' | 'danger';
+
+const variantStyles: Record<ButtonVariant, string> = {
+  danger: 'bg-transparent text-failure    border border-failure/50 not-disabled:hover:bg-failure/10 not-disabled:active:bg-failure/20                   disabled:opacity-30 ',
+  base:   'bg-transparent text-ink-muted  border border-edge-muted not-disabled:hover:bg-hover      not-disabled:hover:text-ink        active:bg-active disabled:opacity-30 ',
+  active: 'bg-accent-bg   text-accent     border border-accent-ink                                                                                      disabled:opacity-30 ',
+  ghost:  'bg-transparent text-ink-muted                           not-disabled:hover:bg-hover      not-disabled:hover:text-ink        active:bg-active disabled:opacity-30 ',
+};
+
+const sizeStyles: Record<ButtonSize, string> = {
+  'lg':      '          p-2.5  [&_svg]:size-5 gap-2   text-base',
+  'md':      '          p-2                   gap-1.5 text-sm  ', /* scuffed */
+  'sm':      'h-6       px-2   [&_svg]:size-4 gap-1   text-xs  ',
+  'icon-lg': 'size-11   p-2    [&_svg]:size-7                  ', /* unused */
+  'icon-md': 'size-9    p-1.5  [&_svg]:size-6                  ',
+  'icon-sm': 'size-6    p-1    [&_svg]:size-4                  ',
+};
+
+export const Button = (props: ButtonProps) => {
+  const [local, others] = splitProps(props, [
+    'tooltipPlacement',
     'children',
+    'variant',
     'tooltip',
-    'showChevron',
-    'type',
+    'class',
+    'depth',
+    'size',
   ]);
 
-  function MaybeWrapInTooltip(props: { children: JSX.Element }) {
-    if (!local.tooltip) return props.children;
-
-    return <Tooltip tooltip={local.tooltip}>{props.children}</Tooltip>;
-  }
+  const cls = () =>
+    cn(
+      'relative inline-flex items-center justify-center font-medium leading-none border border-transparent rounded-sm whitespace-nowrap',
+      { 'touch:min-h-9 touch:min-w-9 touch:[&_svg]:size-6': !(props.noTouchResize) },
+      'outline-none focus-visible:bg-active',
+      'data-disabled:cursor-not-allowed',
+      variantStyles[local.variant ?? 'ghost'],
+      sizeStyles[local.size ?? 'md'],
+      local.class
+    );
 
   return (
-    <MaybeWrapInTooltip>
-      <button
-        type={local.type ?? 'button'}
-        class={cn(
-          'relative flex items-center justify-center gap-[1ch] px-[1ch] py-[0.25lh] border border-transparent',
-          'font-mono font-medium uppercase leading-none',
-          'hover:bg-surface-4',
-          'focus:[--focus-border-inset:-4px]',
-          'active:border-accent active:bg-accent active:text-panel',
-          'disabled:opacity-50 disabled:cursor-not-allowed',
-          {
-            'bg-ink border-ink text-panel hover:bg-accent hover:opacity-80 active:opacity-100':
-              'primary' === local.variant,
-            'border-ink': 'secondary' === local.variant,
-            'border-failure text-failure active:bg-failure hover:bg-failure-bg':
-              'destructive' === local.variant,
-            'p-0 gap-0 items-stretch': local.showChevron,
-          },
-          // Anything added by the caller will granularly override
-          local.class
-        )}
-        {...buttonAttributes}
+    <Layer depth={local.depth ?? 0}>
+      <Show
+        fallback={
+          <KobalteButton class={cls()} {...others}>
+            {local.children}
+          </KobalteButton>
+        }
+        when={local.tooltip}
       >
-        {local.children}
-
-        <Show when={!!local.showChevron}>
-          <CaretDown class="flex w-3 hover:bg-panel" />
-        </Show>
-      </button>
-    </MaybeWrapInTooltip>
+        <CorvuTooltip
+          placement={local.tooltipPlacement ?? 'bottom'}
+          floatingOptions={{
+            size: { padding: 16, fitViewPort: true },
+            shift: { padding: 16 },
+            offset: 12,
+            flip: true,
+          }}
+          group="tooltip-single-group"
+          closeDelay={250}
+          openDelay={250}
+        >
+          <CorvuTooltip.Trigger as={KobalteButton} class={cls()} {...others}>
+            {local.children}
+          </CorvuTooltip.Trigger>
+          <CorvuTooltip.Portal>
+            <CorvuTooltip.Content
+              style={{ 'max-width': 'calc(100vw - 32px)' }}
+              class="z-tool-tip"
+            >
+              <Layer depth={3}>
+              <div class="border border-edge bg-panel flex items-center justify-center p-1.5 text-ink-muted text-xs wrap-break-word rounded-sm shadow-md shadow-[#000]/5">
+                {local.tooltip}
+              </div>
+              </Layer>
+            </CorvuTooltip.Content>
+          </CorvuTooltip.Portal>
+        </CorvuTooltip>
+      </Show>
+    </Layer>
   );
 };

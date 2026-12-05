@@ -48,6 +48,7 @@ static CHANNEL_SELECT: &str = r#"
         uc.name as "name",
         uc.channel_type as "channel_type",
         uc.org_id as "org_id",
+        uc.team_id as "team_id",
         uc.created_at as "created_at",
         uc.updated_at as "updated_at",
         uc.owner_id as "owner_id",
@@ -61,6 +62,49 @@ static CHANNEL_SELECT: &str = r#"
     ORDER BY (CASE $2 WHEN 'created_at' THEN uc.created_at ELSE uc.updated_at END) DESC, uc.updated_at DESC
     LIMIT $3
 "#;
+
+fn build_notification_exists_clause(
+    entity_id_sql: &str,
+    entity_type: &str,
+    predicate_sql: &str,
+) -> String {
+    format!(
+        r#"EXISTS (
+            SELECT 1
+            FROM notification n
+            JOIN user_notification un ON un.notification_id = n.id
+            WHERE un.user_id = $1
+              AND un.deleted_at IS NULL
+              AND n.event_item_type = '{entity_type}'
+              AND n.event_item_id = ({entity_id_sql})::text
+              AND {predicate_sql}
+        )"#
+    )
+}
+
+fn build_notification_done_clause(entity_id_sql: &str, entity_type: &str, done: bool) -> String {
+    build_notification_exists_clause(
+        entity_id_sql,
+        entity_type,
+        if done {
+            "un.done = true"
+        } else {
+            "un.done = false"
+        },
+    )
+}
+
+fn build_notification_seen_clause(entity_id_sql: &str, entity_type: &str, seen: bool) -> String {
+    build_notification_exists_clause(
+        entity_id_sql,
+        entity_type,
+        if seen {
+            "un.seen_at IS NOT NULL"
+        } else {
+            "un.seen_at IS NULL"
+        },
+    )
+}
 
 fn build_channel_filter(ast: Option<&Expr<ChannelLiteral>>) -> String {
     let Some(expr) = ast else {
@@ -92,11 +136,26 @@ fn build_channel_filter(ast: Option<&Expr<ChannelLiteral>>) -> String {
         filter_ast::ExprFrame::Literal(ChannelLiteral::OrganizationId(org_id)) => {
             format!("c.org_id = {org_id}")
         }
+        filter_ast::ExprFrame::Literal(ChannelLiteral::TeamId(team_id)) => {
+            format!("c.team_id = '{team_id}'")
+        }
+        filter_ast::ExprFrame::Literal(ChannelLiteral::ChannelType(ct)) => {
+            format!("c.channel_type = '{ct}'")
+        }
         // These filters don't apply at the channel level, they're for messages
         // So we return an empty string which will be filtered out
         filter_ast::ExprFrame::Literal(ChannelLiteral::ThreadId(_)) => String::new(),
         filter_ast::ExprFrame::Literal(ChannelLiteral::Mention(_)) => String::new(),
         filter_ast::ExprFrame::Literal(ChannelLiteral::Sender(_)) => String::new(),
+        filter_ast::ExprFrame::Literal(ChannelLiteral::Importance(true)) => String::new(),
+        // all channels are important, so if importance is false, exclude them
+        filter_ast::ExprFrame::Literal(ChannelLiteral::Importance(false)) => "1=0".to_string(),
+        filter_ast::ExprFrame::Literal(ChannelLiteral::NotificationDone(done)) => {
+            build_notification_done_clause("c.id", "channel", done)
+        }
+        filter_ast::ExprFrame::Literal(ChannelLiteral::NotificationSeen(seen)) => {
+            build_notification_seen_clause("c.id", "channel", seen)
+        }
     });
     if formatting.is_empty() {
         String::new()
@@ -122,6 +181,7 @@ struct ChannelRow {
     name: Option<String>,
     channel_type: super::ChannelType,
     org_id: Option<i64>,
+    team_id: Option<uuid::Uuid>,
     created_at: DateTime<Utc>,
     updated_at: DateTime<Utc>,
     owner_id: String,
@@ -137,6 +197,7 @@ impl ChannelRow {
             name: self.name,
             channel_type: super::ChannelType::mirror(self.channel_type),
             org_id: self.org_id.map(|id| OrganizationId(id as u32)),
+            team_id: self.team_id,
             created_at: self.created_at,
             updated_at: self.updated_at,
             owner_id: MacroUserIdStr::parse_from_str(&self.owner_id)
@@ -163,7 +224,7 @@ impl ChannelRow {
     }
 }
 
-#[tracing::instrument(skip(db), err)]
+#[tracing::instrument(skip(db), err(Debug))]
 pub async fn get_user_channels_dynamic(
     db: &PgPool,
     params: &GetChannelsParams,
@@ -188,6 +249,7 @@ pub async fn get_user_channels_dynamic(
                 name: row.try_get("name")?,
                 channel_type: row.try_get("channel_type")?,
                 org_id: row.try_get("org_id")?,
+                team_id: row.try_get("team_id")?,
                 created_at: row.try_get("created_at")?,
                 updated_at: row.try_get("updated_at")?,
                 owner_id: row.try_get("owner_id")?,

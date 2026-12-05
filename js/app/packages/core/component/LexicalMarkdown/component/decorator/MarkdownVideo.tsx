@@ -1,4 +1,3 @@
-import { DeprecatedIconButton } from '@core/component/DeprecatedIconButton';
 import { toast } from '@core/component/Toast/Toast';
 import { debouncedDependent } from '@core/util/debounce';
 import { isErr } from '@core/util/maybeResult';
@@ -9,6 +8,7 @@ import { Dialog } from '@kobalte/core/dialog';
 import { mergeRegister } from '@lexical/utils';
 import { $isVideoNode, type VideoDecoratorProps } from '@lexical-core';
 import { debounce } from '@solid-primitives/scheduled';
+import { Button, cn } from '@ui';
 import {
   $createNodeSelection,
   $getNodeByKey,
@@ -19,6 +19,7 @@ import {
 import {
   createEffect,
   createSignal,
+  on,
   onCleanup,
   onMount,
   Show,
@@ -231,14 +232,16 @@ export function MarkdownVideo(props: VideoDecoratorProps) {
   });
 
   const debouncedScale = debouncedDependent(scale, 60);
-  createEffect(() => {
-    editor()?.update(() => {
-      const node = $getNodeByKey(props.key);
-      if (node && $isVideoNode(node)) {
-        node.setScale(debouncedScale(), false);
-      }
-    });
-  });
+  createEffect(
+    on(debouncedScale, (value) => {
+      editor()?.update(() => {
+        const node = $getNodeByKey(props.key);
+        if (node && $isVideoNode(node)) {
+          node.setScale(value, false);
+        }
+      });
+    })
+  );
 
   const debouncedSetHover = debounce((state: boolean) => {
     setVideoHover(state);
@@ -248,11 +251,11 @@ export function MarkdownVideo(props: VideoDecoratorProps) {
     <Dialog open={viewerOpen()} onOpenChange={setViewerOpen}>
       <div
         ref={containerRef}
-        class="relative max-w-full my-4 grid place-items-center mx-auto"
-        classList={{
-          'bracket-offset-4 bracket': isSelectedAsNode(),
-          'media-error min-h-44': state() === 'error',
-        }}
+        class={cn(
+          'relative max-w-full my-4 grid place-items-center mx-auto',
+          isSelectedAsNode() && 'ring-3 ring-edge-muted',
+          state() === 'error' && 'media-error min-h-44'
+        )}
         style={{
           'max-height': `${videoDims() ? videoDims()[1] * scale() : 640}px`,
           'aspect-ratio':
@@ -294,11 +297,11 @@ export function MarkdownVideo(props: VideoDecoratorProps) {
         </Show>
         <video
           crossorigin="anonymous"
-          class="h-full object-contain"
-          draggable={false}
-          classList={{
-            invisible: state() === 'loading' || state() === 'error',
-          }}
+          class={cn(
+            'h-full object-contain',
+            (state() === 'loading' || state() === 'error') && 'invisible'
+          )}
+          draggable={true}
           ref={videoRef}
           src={videoUrl()}
           controls={state() === 'ok'}
@@ -308,14 +311,14 @@ export function MarkdownVideo(props: VideoDecoratorProps) {
         />
 
         <Show when={state() === 'error'}>
-          <div class="absolute top-0 left-0 w-full h-full flex flex-col justify-center items-center gap-2 text-ink-extra-muted min-h-44">
+          <div class="absolute top-0 left-0 size-full flex flex-col justify-center items-center gap-2 text-ink-extra-muted min-h-44">
             <VideoIcon class="size-5" />
             <div>{VideoErrors[videoError() ?? 'FALLBACK']}</div>
           </div>
         </Show>
 
         <Show when={state() === 'loading'}>
-          <div class="absolute top-0 left-0 w-full h-full flex flex-col justify-center items-center gap-2 text-ink-extra-muted">
+          <div class="absolute top-0 left-0 size-full flex flex-col justify-center items-center gap-2 text-ink-extra-muted bg-hover/50">
             <Spinner />
           </div>
         </Show>
@@ -333,7 +336,7 @@ export function MarkdownVideo(props: VideoDecoratorProps) {
             (state() === 'ok' || state() === 'error')
           }
         >
-          <div class="w-full h-full absolute top-0 left-0 pointer-events-none bg-edge/20" />
+          <div class="size-full absolute top-0 left-0 pointer-events-none bg-edge" />
           <MediaButtons
             delete={interactable() ? deleteVideo : undefined}
             enlarge={state() === 'ok' ? viewFull : undefined}
@@ -355,12 +358,14 @@ export function MarkdownVideo(props: VideoDecoratorProps) {
           <Dialog.Content class="relative max-w-[65%] max-h-[80vh] flex items-center justify-center">
             <div class="absolute bg-dialog top-2 right-2 flex flex-row z-10">
               <Dialog.CloseButton>
-                <DeprecatedIconButton icon={XIcon} theme="clear" />
+                <Button variant="ghost" size="icon-md">
+                  <XIcon />
+                </Button>
               </Dialog.CloseButton>
             </div>
             <video
               crossorigin="anonymous"
-              class="max-w-full max-h-[80vh] w-auto h-auto object-contain"
+              class="max-w-full max-h-[80vh] size-auto object-contain"
               controls
               src={videoUrl()}
             />

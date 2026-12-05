@@ -1,3 +1,4 @@
+use crate::convert::map_person_to_contact;
 use anyhow::{Context, anyhow};
 use futures::{StreamExt, stream};
 use gmail_client::GmailClient;
@@ -7,6 +8,8 @@ use models_email::service::pubsub::SFSUploaderMessage;
 use models_email::service::sync_token::SyncTokens;
 use sqlx::PgPool;
 use sqs_client::SQS;
+use sqs_client::search::SearchQueueMessage;
+use sqs_client::search::email::EmailThreadBatchMessage;
 use std::collections::HashSet;
 use std::time::Instant;
 
@@ -74,65 +77,45 @@ async fn fetch_new_contacts_from_google(
     let mut new_contacts_token = None;
     let mut new_other_contacts_token = None;
 
-    match gmail_client
-        .get_self_contact(gmail_access_token, link.id)
-        .await
-    {
-        Ok(response) => {
-            all_new_contacts.push(response);
-            tracing::info!(
-                link_id = %link.id,
-                "Fetched own contact"
-            );
+    match gmail_client.get_self_contact(gmail_access_token).await {
+        Ok(person_resource) => {
+            let contact = map_person_to_contact(link.id, person_resource);
+            all_new_contacts.push(contact);
         }
         Err(e) => {
             tracing::error!(error = ?e, link_id = %link.id, "Failed to get own contact");
         }
     };
 
-    let primary_start = Instant::now();
     match gmail_client
-        .get_contacts(gmail_access_token, link.id, contacts_sync_token.as_deref())
+        .get_contacts(gmail_access_token, contacts_sync_token.as_deref())
         .await
     {
-        Ok(response) => {
-            let length = response.contacts.len();
-            new_contacts_token = Some(response.next_sync_token);
-            all_new_contacts.extend(response.contacts);
-            tracing::info!(
-                duration = ?primary_start.elapsed(),
-                num_contacts = length,
-                link_id = %link.id,
-                "Fetched primary contacts"
-            );
+        Ok((person_resources, sync_token)) => {
+            new_contacts_token = Some(sync_token);
+            let contacts = person_resources
+                .into_iter()
+                .map(|p| map_person_to_contact(link.id, p));
+            all_new_contacts.extend(contacts);
         }
         Err(e) => {
-            tracing::error!(error = ?e, link_id = %link.id, "Failed to get primary contacts");
+            tracing::debug!(error = ?e, link_id = %link.id, "Failed to get primary contacts");
         }
     };
 
-    let other_start = Instant::now();
     match gmail_client
-        .get_other_contacts(
-            gmail_access_token,
-            link.id,
-            other_contacts_sync_token.as_deref(),
-        )
+        .get_other_contacts(gmail_access_token, other_contacts_sync_token.as_deref())
         .await
     {
-        Ok(response) => {
-            let length = response.contacts.len();
-            new_other_contacts_token = Some(response.next_sync_token);
-            all_new_contacts.extend(response.contacts);
-            tracing::info!(
-                duration = ?other_start.elapsed(),
-                num_contacts = length,
-                link_id = %link.id,
-                "Fetched other contacts"
-            );
+        Ok((person_resources, sync_token)) => {
+            new_other_contacts_token = Some(sync_token);
+            let contacts = person_resources
+                .into_iter()
+                .map(|p| map_person_to_contact(link.id, p));
+            all_new_contacts.extend(contacts);
         }
         Err(e) => {
-            tracing::error!(error = ?e, link_id = %link.id, "Failed to get other contacts");
+            tracing::debug!(error = ?e, link_id = %link.id, "Failed to get other contacts");
         }
     };
 
@@ -177,13 +160,14 @@ async fn process_and_store_contacts(
 
     let db_start = Instant::now();
     // Insert the processed contacts into the database without sfs_urls
-    email_db_client::contacts::upsert_sync::upsert_contacts(db, &contacts)
-        .await
-        .map_err(|e| {
-            let error_message = "Unable to upsert contacts into DB";
-            tracing::error!(error = ?e, link_id = %link.id, error_message);
-            anyhow!(error_message)
-        })?;
+    let (_rows_affected, changed_contact_ids) =
+        email_db_client::contacts::upsert_sync::upsert_contacts(db, &contacts)
+            .await
+            .map_err(|e| {
+                let error_message = "Unable to upsert contacts into DB";
+                tracing::error!(error = ?e, link_id = %link.id, error_message);
+                anyhow!(error_message)
+            })?;
 
     tracing::info!(
         duration = ?db_start.elapsed(),
@@ -192,19 +176,19 @@ async fn process_and_store_contacts(
         "Inserted contacts into DB"
     );
 
+    if !changed_contact_ids.is_empty() {
+        reindex_threads_for_changed_contacts(db, sqs_client, link, &changed_contact_ids).await;
+    }
+
     if cfg!(not(feature = "sfs_map")) {
         return Ok(());
     }
     // Async enqueue messages to sfs_uploader worker that populates the sfs_url for the contacts profile images
-    let sqs_start = Instant::now();
-    let link_id = link.id;
     let sqs_client = sqs_client.clone();
     let contacts_for_sqs = contacts.clone();
 
     tokio::spawn(async move {
         const MAX_CONCURRENT_ENQUEUES: usize = 50;
-        let mut successful_enqueues = 0;
-        let mut failed_enqueues = 0;
 
         let mut stream = stream::iter(contacts_for_sqs)
             // only enqueue contacts that have a photo_url
@@ -223,21 +207,62 @@ async fn process_and_store_contacts(
             })
             .buffer_unordered(MAX_CONCURRENT_ENQUEUES);
 
-        while let Some(result) = stream.next().await {
-            match result {
-                Ok(_) => successful_enqueues += 1,
-                Err(_) => failed_enqueues += 1,
-            }
-        }
-
-        tracing::info!(
-            duration = ?sqs_start.elapsed(),
-            successful_enqueues = successful_enqueues,
-            failed_enqueues = failed_enqueues,
-            link_id = %link_id,
-            "Completed SQS enqueuing"
-        );
+        while stream.next().await.is_some() {}
     });
 
     Ok(())
+}
+
+const REINDEX_BATCH_SIZE: usize = 50;
+
+#[tracing::instrument(skip(db, sqs_client, link, changed_contact_ids))]
+async fn reindex_threads_for_changed_contacts(
+    db: &PgPool,
+    sqs_client: &SQS,
+    link: &Link,
+    changed_contact_ids: &[uuid::Uuid],
+) {
+    let thread_ids = match email_db_client::threads::get::get_thread_ids_by_contact_ids(
+        db,
+        changed_contact_ids,
+    )
+    .await
+    {
+        Ok(ids) => ids,
+        Err(e) => {
+            tracing::error!(error=?e, link_id=%link.id, "Failed to get thread IDs for changed contacts");
+            return;
+        }
+    };
+
+    if thread_ids.is_empty() {
+        return;
+    }
+
+    let macro_user_id = link.macro_id.to_string();
+
+    tracing::info!(
+        num_threads = thread_ids.len(),
+        num_changed_contacts = changed_contact_ids.len(),
+        link_id = %link.id,
+        "Re-indexing threads for contacts with name changes"
+    );
+
+    let messages: Vec<SearchQueueMessage> = thread_ids
+        .chunks(REINDEX_BATCH_SIZE)
+        .map(|chunk| {
+            SearchQueueMessage::ExtractEmailThreadBatch(EmailThreadBatchMessage {
+                thread_ids: chunk.iter().map(|id| id.to_string()).collect(),
+                macro_user_id: macro_user_id.clone(),
+                index_override: None,
+            })
+        })
+        .collect();
+
+    if let Err(e) = sqs_client
+        .bulk_send_message_to_search_event_queue(messages)
+        .await
+    {
+        tracing::error!(error=?e, link_id=%link.id, "Failed to enqueue search re-index messages for contact name changes");
+    }
 }

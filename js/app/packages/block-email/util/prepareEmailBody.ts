@@ -10,7 +10,7 @@ import {
   type ClassedBlockNode,
   type DocumentMentionInfo,
 } from '@lexical-core';
-import type { MessageWithBodyReplyless } from '@service-email/generated/schemas';
+import type { ApiMessage } from '@service-email/generated/schemas';
 import {
   $createLineBreakNode,
   $createParagraphNode,
@@ -38,7 +38,7 @@ export function clearEmailBody(editor: LexicalEditor | undefined) {
 }
 
 export const TOGGLE_APPEND_EMAIL_THREAD_COMMAND = createCommand<{
-  replyingTo: MessageWithBodyReplyless | undefined;
+  replyingTo: ApiMessage | undefined;
   replyType?: ReplyType;
   visible: boolean;
 }>('TOGGLE_APPEND_EMAIL_THREAD_COMMAND');
@@ -48,20 +48,18 @@ type HeaderDescriptor =
   | { kind: 'reply'; text: string };
 
 function buildHeaderDescriptor(
-  replyingTo: MessageWithBodyReplyless,
+  replyingTo: ApiMessage,
   replyType: ReplyType | undefined
 ): HeaderDescriptor {
+  const replyingToDate = replyingTo.internal_date_ts ?? replyingTo.created_at;
+  const formattedDate = formatEmailDate(replyingToDate);
+
   if (replyType === 'forward') {
     const lines: string[] = [];
     lines.push('---------- Forwarded message ----------');
     const fromName = replyingTo.from?.name ?? replyingTo.from?.email ?? '';
     const fromEmail = replyingTo.from?.email ?? '';
     lines.push(`From: ${fromName} <${fromEmail}>`);
-    const epochSeconds =
-      new Date(
-        (replyingTo.internal_date_ts ?? replyingTo.created_at) as any
-      ).getTime() / 1000;
-    const formattedDate = formatEmailDate(epochSeconds);
     lines.push(`Date: ${formattedDate}`);
     lines.push(`Subject: ${replyingTo.subject ?? ''}`);
 
@@ -94,13 +92,9 @@ function buildHeaderDescriptor(
     return { kind: 'forward', lines };
   }
 
-  const epochSeconds =
-    new Date(
-      (replyingTo.internal_date_ts ?? replyingTo.created_at) as any
-    ).getTime() / 1000;
   const headerText =
     'On ' +
-    formatEmailDate(epochSeconds) +
+    formattedDate +
     ' ' +
     (replyingTo.from?.name ?? replyingTo.from?.email) +
     ' <' +
@@ -110,7 +104,7 @@ function buildHeaderDescriptor(
 }
 
 function $generateHeaderNodes(
-  replyingTo: MessageWithBodyReplyless,
+  replyingTo: ApiMessage,
   replyType: ReplyType | undefined
 ): LexicalNode[] {
   const descriptor = buildHeaderDescriptor(replyingTo, replyType);
@@ -139,7 +133,7 @@ const REPLYING_TO_ID_ATTRIBUTE = 'data-replying-to-id';
 
 const $appendPreviousEmail = (
   editor: LexicalEditor,
-  replyingTo: MessageWithBodyReplyless | undefined,
+  replyingTo: ApiMessage | undefined,
   replyType: ReplyType | undefined
 ) => {
   if (!replyingTo) return true;
@@ -298,7 +292,7 @@ export async function appendItemsAsMacroMentions(
 }
 
 function getAppendedReplyElement(
-  replyingTo: MessageWithBodyReplyless,
+  replyingTo: ApiMessage,
   replyType: ReplyType | undefined
 ) {
   const wrapper = document.createElement('div');
@@ -394,12 +388,86 @@ function convertMentionsToLinks(root: ParentNode) {
   return mentions;
 }
 
+function applyMediaScale(container: Element) {
+  const mediaElements = container.querySelectorAll<HTMLElement>(
+    'img[data-scale], video[data-scale]'
+  );
+  mediaElements.forEach((el) => {
+    const scale = parseFloat(el.getAttribute('data-scale') || '1');
+    if (scale === 1) return;
+    const width = parseInt(el.getAttribute('width') || '0', 10);
+    const height = parseInt(el.getAttribute('height') || '0', 10);
+    if (width > 0)
+      el.setAttribute('width', Math.round(width * scale).toString());
+    if (height > 0)
+      el.setAttribute('height', Math.round(height * scale).toString());
+  });
+}
+
+function flattenConsecutiveParagraphs(container: Element) {
+  const paragraphs = container.querySelectorAll('p');
+  const groups = [];
+  let currentGroup: Element[] = [];
+
+  for (let i = 0; i < paragraphs.length; i++) {
+    if (i === 0) {
+      currentGroup.push(paragraphs[i]);
+      continue;
+    }
+
+    // Check if this paragraph immediately follows the previous one
+    const prev = paragraphs[i - 1];
+    if (prev.nextElementSibling === paragraphs[i]) {
+      currentGroup.push(paragraphs[i]);
+    } else {
+      // Start a new group
+      groups.push(currentGroup);
+      currentGroup = [paragraphs[i]];
+    }
+  }
+
+  // Don't forget the last group
+  if (currentGroup.length > 0) {
+    groups.push(currentGroup);
+  }
+
+  // Combine each group and replace in the DOM
+  for (let i = 0; i < groups.length; i++) {
+    const group = groups[i];
+    const div = document.createElement('div');
+
+    for (let j = 0; j < group.length; j++) {
+      const p = group[j];
+
+      const isEmpty =
+        !p.textContent?.trim() &&
+        !p.querySelector('img, video, iframe, canvas');
+
+      if (p.childNodes.length) {
+        div.append(...p.childNodes);
+      }
+
+      if (j < group.length - 1 && !isEmpty) {
+        div.appendChild(document.createElement('br'));
+      }
+    }
+
+    // Replace the first paragraph with the combined div
+    group[0]?.parentNode?.replaceChild(div, group[0]);
+
+    // Remove the rest of the paragraphs in this group
+    for (let j = 1; j < group.length; j++) {
+      group[j].remove();
+    }
+  }
+}
+
 export function prepareEmailBody(
   editor: LexicalEditor | undefined,
   // if this argument is provided, we append the message being replied to the html email body
   appendReply?: {
     replyType: ReplyType | undefined;
-    replyingTo: MessageWithBodyReplyless;
+    replyingTo: ApiMessage;
   }
 ): {
   bodyHtml: string;
@@ -412,6 +480,11 @@ export function prepareEmailBody(
   });
 
   const parsed = new DOMParser().parseFromString(generatedHtml, 'text/html');
+
+  flattenConsecutiveParagraphs(parsed.body);
+
+  // Apply image scale to width/height attributes so the recipient sees the resized dimensions
+  applyMediaScale(parsed.body);
 
   // Convert Macro document mentions to HTML links in the parsed DOM
   const mentions = convertMentionsToLinks(parsed.body);
@@ -432,6 +505,30 @@ export function prepareEmailBody(
   const bodyText = parsed.body.firstChild?.textContent ?? '';
 
   return { bodyHtml, bodyText, mentions };
+}
+
+/**
+ * Returns true if the draft has meaningful user content worth saving.
+ * Auto-filled reply/forward subjects alone don't count.
+ */
+export function hasDraftContent(
+  bodyText: string,
+  subject: string | undefined,
+  attachmentCount: number,
+  recipientCount?: number
+): boolean {
+  const hasBody = bodyText.trim() !== '';
+  const hasAttachments = attachmentCount > 0;
+  const hasRecipients = (recipientCount ?? 0) > 0;
+  const trimmedSubject = subject?.trim() ?? '';
+  const hasSubject = trimmedSubject.length > 0;
+  const subjectIsAutoFilled = /^(Re|Fwd?):/i.test(trimmedSubject);
+  return (
+    hasBody ||
+    hasAttachments ||
+    hasRecipients ||
+    (hasSubject && !subjectIsAutoFilled)
+  );
 }
 
 export function prepareMacroBody(bodyMacro: string): string {

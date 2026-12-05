@@ -14,10 +14,6 @@ name = "generate_keys"
 path = "src/bin/generate_keys.rs"
 
 [[bin]]
-name = "backfill_null_macro_user_id"
-path = "src/bin/backfill_null_macro_user_id.rs"
-
-[[bin]]
 name = "authentication_service_openapi"
 path = "src/openapi.rs"
 
@@ -27,6 +23,7 @@ local = []
 rate_limit = []
 
 [dependencies]
+analytics_client = { path = "../analytics_client" }
 anyhow = { workspace = true }
 async-stripe = { workspace = true, default-features = false, features = [
   "billing",
@@ -34,29 +31,35 @@ async-stripe = { workspace = true, default-features = false, features = [
   "runtime-tokio-hyper",
 ] }
 async-stripe-webhook = { version = "1.0.0-alpha.4", default-features = false }
-auth_service_rpc = { path = "../rpc-interface/auth_service", features = [
-  "server",
-] }
-aws-config = { workspace = true }
 aws-sdk-secretsmanager = { workspace = true }
 aws-sdk-sesv2 = { workspace = true }
 aws-sdk-sqs = { workspace = true }
 axum = { workspace = true, features = ["macros"] }
 base64 = { workspace = true }
 chrono = { workspace = true }
-comms_service_client = { path = "../comms_service_client" }
+comms_db_client = { path = "../comms_db_client" }
 cookie = { workspace = true }
 document_storage_service_client = { path = "../document_storage_service_client" }
 doppleganger = { workspace = true }
 email_validator = { path = "../email_validator" }
+fusionauth = { path = "../fusionauth" }
 futures = { workspace = true }
+github = { path = "../github", default-features = false, features = [
+  "axum",
+  "inbound",
+  "link",
+  "outbound",
+] }
 http-body-util = { workspace = true }
 jsonwebtoken = { workspace = true }
+last_online_tracker = { path = "../last_online_tracker" }
 macro_auth = { path = "../macro_auth" }
+macro_aws_config = { path = "../macro_aws_config" }
 macro_cache_client = { path = "../macro_cache_client", default-features = false, features = [
   "auth",
   "auth_rate_limit",
   "login_code_rate_limit",
+  "mobile_welcome_email_rate_limit",
   "verify_email_rate_limit",
 ] }
 macro_cors = { path = "../macro_cors" }
@@ -65,17 +68,20 @@ macro_db_client = { path = "../macro_db_client", default-features = false, featu
   "team",
 ] }
 macro_entrypoint = { path = "../macro_entrypoint" }
-macro_env = { path = "../macro_env", features = ["frontend_url"] }
+mobile_welcome_email_db_client = { path = "../mobile_welcome_email_db_client" }
+macro_env = { path = "../macro_env" }
 macro_env_var = { path = "../macro_env_var" }
 macro_middleware = { path = "../macro_middleware", default-features = false, features = [
   "auth",
   "tracking",
   "user_permissions",
 ] }
-macro_notify = { path = "../macro_notify" }
+macro_tower_layers = { path = "../macro_tower_layers" }
+macro_service_urls = { path = "../macro_service_urls" }
 macro_user_id = { path = "../macro_user_id" }
 macro_uuid = { path = "../macro_uuid" }
 maud = { version = "0.27.0" }
+miniserde = "0.1.45"
 mockall = { workspace = true }
 model = { path = "../model" }
 model-entity = { path = "../model-entity" }
@@ -84,9 +90,12 @@ model_user = { path = "../model_user", features = ["axum"] }
 models_team = { path = "../models_team" }
 native_app_service = { path = "../native_app_service" }
 non_empty = { path = "../non_empty" }
-notification_service_client = { path = "../notification_service_client" }
+notification = { path = "../notification" }
 openssl = { workspace = true }
 rand = { workspace = true }
+rate_limit = { path = "../rate_limit" }
+redis = { workspace = true }
+referral = { path = "../referral" }
 remote_env_var = { path = "../remote_env_var" }
 reqwest = { workspace = true }
 roles_and_permissions = { path = "../roles_and_permissions" }
@@ -94,20 +103,21 @@ rsa = "0.9.10"
 secretsmanager_client = { path = "../secretsmanager_client" }
 serde = { workspace = true }
 serde_json = { workspace = true }
-serde_urlencoded = "0.7.1"
 serde_utils = { path = "../serde_utils", features = ["urlencode"] }
 ses_client = { path = "../ses_client" }
 sha1 = "0.10.6"
 sqlx = { workspace = true }
 sqs_client = { path = "../sqs_client", default-features = false, features = [
   "search",
+  "email",
 ] }
+strum = { workspace = true }
 teams = { path = "../teams" }
 thiserror = { workspace = true }
 time = { workspace = true }
 tokio = { workspace = true }
 tower = { workspace = true }
-tower-cookies = { version = "0.10.0" }
+tower-cookies = { version = "0.11.0" }
 tower-http = { workspace = true }
 tracing = { workspace = true }
 url = { workspace = true }
@@ -122,4 +132,4 @@ uuid = { workspace = true }
 cool_asserts = "2"
 
 [package.metadata.cargo-machete]
-ignored = ["async-stripe", "comms_service"]
+ignored = ["async-stripe"]

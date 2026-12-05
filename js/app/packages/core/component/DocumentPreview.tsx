@@ -1,6 +1,5 @@
-// URL params constants
 import { URL_PARAMS as URL_PARAMS_CANVAS } from '@block-canvas/constants';
-import { URL_PARAMS as URL_PARAMS_CHANNEL } from '@block-channel/constants';
+import { URL_PARAMS as CHANNEL_PARAMS } from '@block-channel/constants';
 import { useOpenChatForAttachment } from '@block-chat/client';
 import { URL_PARAMS as URL_PARAMS_MD } from '@block-md/constants';
 import { URL_PARAMS as URL_PARAMS_PDF } from '@block-pdf/signal/location';
@@ -10,19 +9,20 @@ import {
   useMaybeBlockId,
   useMaybeBlockName,
 } from '@core/block';
+import { EntityIcon } from '@core/component/EntityIcon';
+import { isBlockNameWithLocation } from '@core/component/LexicalMarkdown/component/core/BlockLink';
+import { StaticMarkdown } from '@core/component/LexicalMarkdown/component/core/StaticMarkdown';
+import { channelTheme } from '@core/component/LexicalMarkdown/theme';
+import { PropertyValue } from '@core/component/Properties/component/propertyValue/PropertyValue';
+import { SYSTEM_PROPERTY_IDS } from '@core/component/Properties/constants';
+import { useEntityProperties } from '@core/component/Properties/hooks';
 import { toast } from '@core/component/Toast/Toast';
-import {
-  isAccessiblePreviewItem,
-  type PreviewChannelAccess,
-  type PreviewDocumentAccess,
-  type PreviewItem,
-  type PreviewItemAccess,
-  type PreviewItemNoAccess,
-  type PreviewProjectAccess,
-} from '@core/signal/preview';
+import { UserIcon as UserIconComponent } from '@core/component/UserIcon';
+import { itemToBlockName, resolveBlockAlias } from '@core/constant/allBlocks';
+import { tryMacroId, useDisplayName } from '@core/user';
+import { copyBranchNameToClipboard } from '@core/util/branchName';
 import { matches } from '@core/util/match';
-
-// Icon imports
+import { isErr } from '@core/util/maybeResult';
 import CollapseInlinePreview from '@icon/regular/arrows-in-line-horizontal.svg';
 import OpenIcon from '@icon/regular/arrows-out.svg';
 import ExpandInlinePreview from '@icon/regular/arrows-out-line-horizontal.svg';
@@ -31,70 +31,43 @@ import ThreadIcon from '@icon/regular/chats-circle.svg';
 import Clipboard from '@icon/regular/clipboard.svg';
 import ClockIcon from '@icon/regular/clock.svg';
 import ColumnsPlusRight from '@icon/regular/columns-plus-right.svg';
+import GitBranchIcon from '@icon/regular/git-branch.svg';
 import HighlightIcon from '@icon/regular/highlighter-circle.svg';
 import MapPinIcon from '@icon/regular/map-pin-simple.svg';
 import SparkleIcon from '@icon/regular/sparkle.svg';
 import LoadingSpinner from '@icon/regular/spinner.svg';
 import TrashSimple from '@icon/regular/trash-simple.svg';
-import UserIcon from '@icon/regular/user.svg';
-
-// Components
+import MacroEmbed from '@macro-icons/macro-embed.svg';
+import {
+  isAccessiblePreviewItem,
+  isChannelPreviewItem,
+  isPreviewItemNoAccess,
+} from '@queries/preview';
+import { useBinaryDocumentQuery } from '@queries/storage/binary-document';
+import { blockNameToItemType } from '@service-storage/client';
+import { fetchBinary } from '@service-storage/util/fetchBinary';
 import { createCallback } from '@solid-primitives/rootless';
 import { useNavigate } from '@solidjs/router';
+import { cn, Surface } from '@ui';
 import { globalSplitManager } from 'app/signal/splitLayout';
-import type { Component, ComponentProps, JSX } from 'solid-js';
-import { type Accessor, Match, Show, Switch } from 'solid-js';
-import { Dynamic, Portal } from 'solid-js/web';
+import type { Component, JSX } from 'solid-js';
+import {
+  createEffect,
+  createMemo,
+  createSignal,
+  For,
+  Match,
+  onCleanup,
+  Show,
+  Suspense,
+  Switch,
+} from 'solid-js';
+import { Dynamic } from 'solid-js/web';
 import { formatDate } from '../util/date';
 import NotFound from './AccessErrorViews/NotFound';
 import Unauthorized from './AccessErrorViews/Unauthorized';
-import { EntityIcon } from './EntityIcon';
-import { floatWithElement } from './LexicalMarkdown/directive/floatWithElement';
+import { useItemPreviewData } from './ItemPreview';
 import { Tooltip } from './Tooltip';
-
-false && floatWithElement;
-
-const CustomEmbedIcon: Component<ComponentProps<'svg'>> = (props) => (
-  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" {...props}>
-    {/* Background (invisible) */}
-    <rect width="256" height="256" fill="none" />
-    {/* Top line */}
-    <line
-      x1="40"
-      y1="60"
-      x2="216"
-      y2="60"
-      fill="none"
-      stroke="currentColor"
-      stroke-linecap="round"
-      stroke-linejoin="round"
-      stroke-width="16"
-    />
-    {/* Box */}
-    <rect
-      x="72"
-      y="96"
-      width="112"
-      height="48"
-      rx="8"
-      fill="none"
-      stroke="currentColor"
-      stroke-width="16"
-    />
-    {/* Bottom line */}
-    <line
-      x1="40"
-      y1="176"
-      x2="216"
-      y2="176"
-      fill="none"
-      stroke="currentColor"
-      stroke-linecap="round"
-      stroke-linejoin="round"
-      stroke-width="16"
-    />
-  </svg>
-);
 
 /**
  * Container for displaying mentions with optional collapsing
@@ -208,8 +181,8 @@ export const mentionsAccessories = (
   }
   // Channel block handling
   else if (blockName === 'channel') {
-    const threadId = params[URL_PARAMS_CHANNEL.thread];
-    const messageId = params[URL_PARAMS_CHANNEL.message];
+    const threadId = params[CHANNEL_PARAMS.thread];
+    const messageId = params[CHANNEL_PARAMS.message];
     if (threadId) {
       return {
         icon: 'thread',
@@ -221,11 +194,16 @@ export const mentionsAccessories = (
     return;
   }
   // Md block handling
-  else if (blockName === 'md') {
+  else if (resolveBlockAlias(blockName) === 'md') {
     const id = params[URL_PARAMS_MD.nodeId];
     const loc = params[URL_PARAMS_MD.location];
     if (id?.trim() || loc?.trim()) {
       return { icon: 'highlight', note: 'Snippet' };
+    }
+
+    const comment = params[URL_PARAMS_MD.commentId];
+    if (comment?.trim()) {
+      return { icon: 'message', note: 'Comment' };
     }
   }
 };
@@ -249,10 +227,13 @@ function PopupIconButton(props: {
   return (
     <Tooltip tooltip={props.tooltip}>
       <button
-        onClick={props.onClick}
+        onClick={(e) => {
+          e.stopPropagation();
+          props.onClick();
+        }}
         class="rounded-md py-1 hover:bg-hover transition flex items-center gap-1.5"
       >
-        <div class="w-fit flex justify-right items-center mx-0.5 my-0.5 text-xs font-normal text-current/90">
+        <div class="w-fit flex justify-right items-center m-0.5 text-xs font-normal text-current/90">
           <PopupIcon icon={props.icon} />
         </div>
       </button>
@@ -260,25 +241,48 @@ function PopupIconButton(props: {
   );
 }
 
-function _PopupTextButton(props: {
-  tooltip: string;
-  onClick: () => void;
-  icon?: Component<JSX.SvgSVGAttributes<SVGSVGElement>>;
-  text: string;
+/**
+ * Metadata info component with icon and text
+ */
+function MetadataInfo(props: {
+  icon: Component<JSX.SvgSVGAttributes<SVGSVGElement>>;
+  children: JSX.Element;
+  align?: 'left' | 'right';
 }) {
   return (
-    <div class="w-fit h-full">
-      <Tooltip tooltip={props.tooltip}>
-        <button
-          onClick={props.onClick}
-          class="rounded-md py-1 hover:bg-hover transition flex items-center gap-1.5"
-        >
-          <div class="w-fit flex justify-right items-center pl-0.5 mx-1.5 my-0.5 text-xs font-normal text-current/90">
-            {props.text}
-            {props.icon && <PopupIcon icon={props.icon} />}
-          </div>
-        </button>
-      </Tooltip>
+    <div
+      class={cn(
+        props.align === 'right' ? 'justify-right' : 'justify-left',
+        'mt-2',
+        props.align === 'left' && 'w-fit max-w-[66%]',
+        'text-ink-muted',
+        props.align === 'left' && 'truncate  '
+      )}
+    >
+      <span class="relative text-[0.8em] text-ink-muted max-w-full flex items-center">
+        <Dynamic component={props.icon} class="relative size-3 mx-1" />
+        {props.children}
+      </span>
+    </div>
+  );
+}
+
+/**
+ * User info with icon and display name
+ */
+function UserInfo(props: { userId: string }) {
+  const [displayName] = useDisplayName(tryMacroId(props.userId));
+  return (
+    <div class="justify-left mt-2 w-fit max-w-[66%] text-ink-muted truncate flex items-center gap-1.5">
+      <UserIconComponent
+        id={props.userId}
+        size="sm"
+        suppressClick
+        showTooltip={false}
+      />
+      <span class="relative text-[0.8em] text-ink-muted max-w-full">
+        {displayName()}
+      </span>
     </div>
   );
 }
@@ -286,9 +290,128 @@ function _PopupTextButton(props: {
 /**
  * Popup preview component for document references
  */
+function ImageCoverStrip(props: {
+  documentId: string;
+  fileType?: string;
+  class?: string;
+}) {
+  const query = useBinaryDocumentQuery(() => props.documentId);
+
+  // Captured once at mount: true means the spinner was shown and we should fade in.
+  // Reading .isLoading (not .data) avoids triggering Suspense here.
+  const shouldFadeIn = query.isLoading;
+
+  // SVGs served from presigned URLs may not carry the correct Content-Type header
+  // (especially for older uploads), which causes <img> to show a broken image.
+  // Fetching as a blob and creating an object URL with an explicit MIME type
+  // bypasses this, matching the approach used by the full image viewer.
+  const [svgObjectUrl, setSvgObjectUrl] = createSignal<string | undefined>();
+  createEffect(() => {
+    const presignedUrl = query.data;
+    if (!presignedUrl || props.fileType !== 'svg') return;
+
+    const controller = new AbortController();
+    let objectUrl: string | undefined;
+    fetchBinary(presignedUrl, 'blob', { signal: controller.signal }).then(
+      (result) => {
+        if (controller.signal.aborted || isErr(result)) return;
+        const [, blob] = result;
+        objectUrl = URL.createObjectURL(
+          new Blob([blob], { type: 'image/svg+xml' })
+        );
+        setSvgObjectUrl(objectUrl);
+      }
+    );
+
+    onCleanup(() => {
+      controller.abort();
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+      setSvgObjectUrl(undefined);
+    });
+  });
+
+  const displayUrl = () =>
+    props.fileType === 'svg' ? svgObjectUrl() : query.data;
+
+  return (
+    <div
+      class={cn(
+        'w-full overflow-hidden relative bg-edge-muted',
+        props.class ?? 'h-32'
+      )}
+    >
+      <Suspense
+        fallback={
+          <div class="absolute inset-0 flex items-center justify-center">
+            <LoadingSpinner class="size-5 animate-spin text-ink-muted" />
+          </div>
+        }
+      >
+        <Show when={displayUrl()}>
+          {(url) => (
+            <img
+              src={url()}
+              class={cn(
+                'absolute inset-0 size-full object-cover',
+                shouldFadeIn && 'opacity-0 transition-opacity duration-300'
+              )}
+              onLoad={
+                shouldFadeIn
+                  ? (e) => {
+                      const img = e.target as HTMLImageElement;
+                      requestAnimationFrame(() => {
+                        img.style.opacity = '1';
+                      });
+                    }
+                  : undefined
+              }
+              alt=""
+            />
+          )}
+        </Show>
+      </Suspense>
+    </div>
+  );
+}
+
+const TASK_PREVIEW_PROPERTIES = [
+  SYSTEM_PROPERTY_IDS.STATUS,
+  SYSTEM_PROPERTY_IDS.PRIORITY,
+  SYSTEM_PROPERTY_IDS.ASSIGNEES,
+];
+
+export function TaskPropertiesPreview(props: { taskId: string }) {
+  const { properties, isLoading } = useEntityProperties(
+    props.taskId,
+    'TASK',
+    false
+  );
+
+  const previewProperties = createMemo(() =>
+    TASK_PREVIEW_PROPERTIES.flatMap((id) => {
+      const p = properties().find((p) => p.propertyDefinitionId === id);
+      return p ? [p] : [];
+    })
+  );
+
+  return (
+    <Show when={!isLoading() && previewProperties().length > 0}>
+      <div class="px-2 pb-2 flex flex-row flex-wrap gap-1 text-xs justify-start">
+        <For each={previewProperties()}>
+          {(property) => (
+            <Show when={property.value !== null}>
+              <div class="w-fit max-w-full">
+                <PropertyValue property={property} />
+              </div>
+            </Show>
+          )}
+        </For>
+      </div>
+    </Show>
+  );
+}
+
 export function PopupPreview(props: {
-  item: Accessor<PreviewItem>;
-  floatRef: HTMLElement;
   mouseEnter: () => void;
   mouseLeave: () => void;
   delete?: () => void;
@@ -299,6 +422,7 @@ export function PopupPreview(props: {
   };
   documentInfo: {
     id: string;
+    name?: string;
     type: BlockName | BlockAlias;
     params: Record<string, string>;
     isOpenable?: boolean;
@@ -308,12 +432,42 @@ export function PopupPreview(props: {
     isPreviewable: boolean;
     handlePreviewToggle: () => void;
   };
+  snapshotInfo?: {
+    date: string;
+    characterCount?: number;
+  };
+  useFallbackData?: boolean;
 }) {
   // Hooks
   const navigate = useNavigate();
 
   const blockName = useMaybeBlockName();
   const blockId = useMaybeBlockId();
+
+  const itemPreviewEntity = () => {
+    const type = blockNameToItemType(props.documentInfo.type);
+    let messageId: string | undefined;
+    if (
+      type === 'channel' &&
+      CHANNEL_PARAMS.message in props.documentInfo.params
+    ) {
+      messageId = props.documentInfo.params[CHANNEL_PARAMS.message];
+    }
+    return { id: props.documentInfo.id, type, messageId };
+  };
+
+  const { item, ItemEntityIcon } = useItemPreviewData(itemPreviewEntity);
+
+  // Resolve the caller-provided type against the item's actual subType so
+  // that e.g. a markdown doc with `subType: { type: 'task' }` routes to the
+  // 'task' block alias instead of raw 'md'. Mirrors BlockLink/EntityMention.
+  const targetBlockType = createMemo<BlockName | BlockAlias>(() => {
+    const i = item();
+    if (isAccessiblePreviewItem(i)) {
+      return itemToBlockName(i);
+    }
+    return props.documentInfo.type;
+  });
 
   // Derived state
   const canOpenInChat = createCallback(() => {
@@ -336,18 +490,30 @@ export function PopupPreview(props: {
     props.collapseInfo?.handleCollapse();
   };
 
-  const openDocument = createCallback(() => {
-    let link = `/${props.documentInfo.type}/${props.documentInfo.id}`;
-    if (props.documentInfo.params) {
-      const queryParams = new URLSearchParams(
-        props.documentInfo.params
-      ).toString();
-      link += `?${queryParams}`;
+  const openDocument = createCallback(async () => {
+    const type = targetBlockType();
+    const splitManager = globalSplitManager();
+    if (!splitManager) {
+      console.warn('No split manager found');
+      let link = `/${type}/${props.documentInfo.id}`;
+      if (props.documentInfo.params) {
+        const queryParams = new URLSearchParams(
+          props.documentInfo.params
+        ).toString();
+        link += `?${queryParams}`;
+      }
+      navigate(link);
+      return;
     }
-    navigate(`${link}`);
+
+    splitManager.replaceAllSplits({
+      type,
+      id: props.documentInfo.id,
+      params: props.documentInfo.params,
+    });
   });
 
-  // Handle opening document in chat
+  // H opening document in chat
   const openChatForAttachment = useOpenChatForAttachment();
   const handleOpenInChat = () => {
     openChatForAttachment({
@@ -363,7 +529,7 @@ export function PopupPreview(props: {
       if (hostname === 'localhost') {
         hostname = 'dev.macro.com';
       }
-      let link = `https://${hostname}/app/${props.documentInfo.type}/${props.documentInfo.id}`;
+      let link = `https://${hostname}/app/${targetBlockType()}/${props.documentInfo.id}`;
 
       if (
         props.documentInfo.params &&
@@ -381,18 +547,50 @@ export function PopupPreview(props: {
     }
   };
 
-  const openInNewSplit = createCallback(() => {
+  const handleCopyBranchName = () => {
+    copyBranchNameToClipboard(props.documentInfo.id);
+  };
+
+  const isSplitAlreadyOpen = () => {
     const splitManager = globalSplitManager();
-    if (splitManager) {
+    if (!splitManager) return false;
+    return !!splitManager.getSplitByContent(
+      targetBlockType(),
+      props.documentInfo.id
+    );
+  };
+
+  const openInNewSplit = createCallback(async () => {
+    const splitManager = globalSplitManager();
+    if (!splitManager) return;
+
+    const type = targetBlockType();
+    const existing = splitManager.getSplitByContent(
+      type,
+      props.documentInfo.id
+    );
+    if (existing) {
+      existing.activate();
+    } else {
       splitManager.createNewSplit({
         content: {
-          type: props.documentInfo.type,
+          type,
           id: props.documentInfo.id,
           params: props.documentInfo.params,
         },
         referredFrom: null,
       });
     }
+
+    if (!isBlockNameWithLocation(type)) return;
+
+    const orchestrator = splitManager.getOrchestrator();
+    const handle = await orchestrator.getBlockHandle(
+      props.documentInfo.id,
+      resolveBlockAlias(type)
+    );
+
+    await handle?.goToLocationFromParams(props.documentInfo.params);
   });
 
   /**
@@ -412,7 +610,7 @@ export function PopupPreview(props: {
                 : 'Convert to Card View'
             }
             onClick={props.previewInfo.handlePreviewToggle}
-            icon={CustomEmbedIcon}
+            icon={MacroEmbed}
           />
         </Show>
       );
@@ -462,6 +660,16 @@ export function PopupPreview(props: {
       />
     );
 
+    if (props.documentInfo.type === 'task') {
+      buttons.push(
+        <PopupIconButton
+          tooltip="Copy Branch Name"
+          onClick={handleCopyBranchName}
+          icon={GitBranchIcon}
+        />
+      );
+    }
+
     if (props.documentInfo.isOpenable) {
       buttons.push(
         <PopupIconButton
@@ -471,13 +679,15 @@ export function PopupPreview(props: {
         />
       );
 
-      buttons.push(
-        <PopupIconButton
-          tooltip="Open in New Split"
-          onClick={openInNewSplit}
-          icon={ColumnsPlusRight}
-        />
-      );
+      if (!isSplitAlreadyOpen()) {
+        buttons.push(
+          <PopupIconButton
+            tooltip="Open in New Split"
+            onClick={openInNewSplit}
+            icon={ColumnsPlusRight}
+          />
+        );
+      }
     }
 
     if (props.delete) {
@@ -500,145 +710,198 @@ export function PopupPreview(props: {
     ));
   };
 
-  /**
-   * Renders the metadata info for the document
-   */
-  const renderDocumentMetadata = (
-    accessibleItem: NonNullable<
-      | PreviewItemAccess
-      | PreviewDocumentAccess
-      | PreviewProjectAccess
-      | PreviewChannelAccess
-    >
-  ) => {
-    const accessories = mentionsAccessories(
-      props.documentInfo.type,
-      props.documentInfo.params
-    );
-    return (
-      <>
-        <div class="text-sm font-semibold">
-          {accessibleItem.name}
-          {accessories && (
-            <div class="relative text-[0.8em] text-current/60 rounded-md mt-1.5">
-              {`${accessories.note} `}
-              {getMentionsIcon(accessories.icon)}
-            </div>
-          )}
-        </div>
-        <div class="flex justify-between items-center w-full text-sm font-medium">
-          <Show when={props.item().owner}>
-            {(name) => (
-              <div class="justify-left mt-2 w-fit max-w-[66%] text-ink-muted overflow-hidden whitespace-nowrap text-ellipsis">
-                <span class="relative text-[0.8em] text-ink-muted max-w-full">
-                  <UserIcon class="relative top-[-0.125em] size-4 inline-flex items-center mr-1" />
-                  {name().replace('macro|', '')}
-                </span>
-              </div>
-            )}
-          </Show>
-          <Show when={props.item().updatedAt}>
-            {(time) => (
-              <div class="justify-right mt-2">
-                <span class="relative text-[0.8em] text-ink-muted">
-                  <ClockIcon class="relative top-[-0.125em] size-4 inline-flex items-center mr-1" />
-                  {formatDate(time())}
-                </span>
-              </div>
-            )}
-          </Show>
-        </div>
-      </>
-    );
-  };
-
   return (
-    <Portal>
-      <div
-        class="absolute select-none overflow-hidden z-toast-region w-80 bg-dialog ring-1 ring-edge text-ink rounded-lg"
-        use:floatWithElement={{ element: () => props.floatRef }}
-        onMouseEnter={props.mouseEnter}
-        onMouseLeave={props.mouseLeave}
-      >
-        <div class="p-3">
-          <Switch>
-            {/* Loading state */}
-            <Match when={props.item().loading}>
+    <div
+      class="select-none overflow-hidden w-80 text-ink"
+      onMouseEnter={props.mouseEnter}
+      onMouseLeave={props.mouseLeave}
+    >
+      <Surface active depth={3}>
+        <Switch>
+          {/* Loading state */}
+          <Match when={item().loading}>
+            <div class="p-3 flex items-center justify-center">
               <Loading />
-            </Match>
+            </div>
+          </Match>
 
-            {/* Accessible preview */}
-            <Match when={matches(props.item(), isAccessiblePreviewItem)}>
-              {(accessibleItem) => {
-                const { type, fileType, subType } = accessibleItem();
-                return (
-                  <div class="w-full h-full flex-col">
-                    {/* Header with icon and actions */}
-                    <div class="flex w-full mb-2">
-                      <div class="w-full size-10">
-                        <Show
-                          when={type === 'channel'}
-                          fallback={
-                            <EntityIcon
-                              targetType={
-                                type === 'document'
-                                  ? (subType?.type ?? fileType)
-                                  : type
-                              }
-                              size="md"
-                            />
-                          }
-                        >
-                          <EntityIcon
-                            size="md"
-                            targetType={
-                              accessibleItem().channelType === 'direct_message'
-                                ? 'directMessage'
-                                : accessibleItem().channelType ===
-                                    'organization'
-                                  ? 'company'
-                                  : 'channel'
-                            }
-                          />
+          {/* Accessible preview */}
+          <Match when={matches(item(), isAccessiblePreviewItem)}>
+            {(accessibleItem) => {
+              const accessories = () =>
+                mentionsAccessories(
+                  props.documentInfo.type,
+                  props.documentInfo.params
+                );
+              const messageContext = () => {
+                const item = accessibleItem();
+                return isChannelPreviewItem(item)
+                  ? item.messageContext
+                  : undefined;
+              };
+
+              return (
+                <div class="w-full flex flex-col">
+                  {/* Header: icon + filename + action buttons */}
+                  <div class="flex items-center justify-between gap-2 p-2">
+                    <div class="flex items-center gap-2 min-w-0">
+                      <ItemEntityIcon size="sm" />
+                      <div class="text-sm font-semibold select-text min-w-0">
+                        <Show when={accessories()}>
+                          {(acc) => (
+                            <div class="text-[0.8em] text-ink-muted mt-1 select-none">
+                              {`${acc().note} `}
+                              {getMentionsIcon(acc().icon)}
+                            </div>
+                          )}
                         </Show>
                       </div>
-                      <div class="flex w-fit h-full justify-right">
-                        {renderActionButtons()}
-                      </div>
                     </div>
-
-                    {/* Document metadata */}
-                    {renderDocumentMetadata(accessibleItem())}
+                    <div class="flex shrink-0">{renderActionButtons()}</div>
                   </div>
-                );
-              }}
-            </Match>
 
-            {/* No access error */}
-            <Match
-              when={
-                (props.item() as PreviewItemNoAccess).access === 'no_access'
-              }
-            >
-              <div class="text-sm p-4">
-                <Unauthorized />
-              </div>
-            </Match>
+                  <div class="line-clamp-2 wrap-break-word px-2 mb-2">
+                    {props.documentInfo.name || accessibleItem().name}
+                  </div>
 
-            {/* Does not exist error */}
-            <Match
-              when={
-                (props.item() as PreviewItemNoAccess).access ===
-                'does_not_exist'
-              }
-            >
-              <div class="text-sm p-4">
-                <NotFound />
-              </div>
-            </Match>
-          </Switch>
-        </div>
-      </div>
-    </Portal>
+                  {/* Task properties: status, priority, assignees */}
+                  <Show when={props.documentInfo.type === 'task'}>
+                    <Suspense
+                      fallback={<div class="w-full bg-active h-4 m-2" />}
+                    >
+                      <TaskPropertiesPreview taskId={props.documentInfo.id} />
+                    </Suspense>
+                  </Show>
+
+                  {/* Visual preview for images */}
+                  <Show when={props.documentInfo.type === 'image'}>
+                    <ImageCoverStrip
+                      documentId={accessibleItem().id}
+                      fileType={accessibleItem().fileType}
+                      class="shrink-0 h-32"
+                    />
+                  </Show>
+
+                  {/* Footer: message context + owner/timestamp */}
+                  <Show
+                    when={
+                      messageContext() ||
+                      accessibleItem().owner ||
+                      accessibleItem().updatedAt ||
+                      props.snapshotInfo
+                    }
+                  >
+                    <div class="p-2 border-t border-edge-muted">
+                      <Show when={messageContext()}>
+                        {(context) => (
+                          <div class="mb-2 text-sm text-ink-muted border-l-2 border-edge pl-3 py-1">
+                            <div class="line-clamp-3 wrap-break-word">
+                              <StaticMarkdown
+                                markdown={context().content}
+                                theme={channelTheme}
+                                target="internal"
+                              />
+                            </div>
+                          </div>
+                        )}
+                      </Show>
+
+                      <div class="flex justify-between items-center text-sm font-medium">
+                        <Show
+                          when={messageContext()}
+                          fallback={
+                            <Show when={accessibleItem().owner}>
+                              {(owner) => <UserInfo userId={owner()} />}
+                            </Show>
+                          }
+                        >
+                          {(context) => (
+                            <UserInfo userId={context().sender_id} />
+                          )}
+                        </Show>
+
+                        <Show
+                          when={messageContext()}
+                          fallback={
+                            <Show when={accessibleItem().updatedAt}>
+                              {(time) => (
+                                <MetadataInfo icon={ClockIcon} align="right">
+                                  <span class="text-xxs font-mono uppercase">
+                                    {formatDate(time())}
+                                  </span>
+                                </MetadataInfo>
+                              )}
+                            </Show>
+                          }
+                        >
+                          {(context) => (
+                            <MetadataInfo icon={ClockIcon} align="right">
+                              {formatDate(context().created_at)}
+                            </MetadataInfo>
+                          )}
+                        </Show>
+                      </div>
+
+                      <Show when={props.snapshotInfo}>
+                        {(snapshot) => (
+                          <div class="mt-2 pt-2 border-t border-edge">
+                            <div class="flex items-center gap-1.5 text-ink-muted">
+                              <ClockIcon class="size-3" />
+                              <span class="text-xxs font-medium font-mono uppercase">
+                                Snapshot from{' '}
+                                {formatDate(new Date(snapshot().date), {
+                                  showTime: true,
+                                })}
+                              </span>
+                            </div>
+                          </div>
+                        )}
+                      </Show>
+                    </div>
+                  </Show>
+                </div>
+              );
+            }}
+          </Match>
+
+          {/* No access / does not exist errors */}
+          <Match when={matches(item(), isPreviewItemNoAccess)}>
+            {(noAccessItem) => (
+              <Show
+                when={
+                  noAccessItem().access === 'does_not_exist' &&
+                  props.useFallbackData &&
+                  props.documentInfo.name
+                }
+                fallback={
+                  <div class="text-sm p-4">
+                    {noAccessItem().access === 'no_access' ? (
+                      <Unauthorized />
+                    ) : (
+                      <NotFound />
+                    )}
+                  </div>
+                }
+              >
+                <div class="w-full flex flex-col">
+                  <div class="flex items-center justify-between gap-2 px-3 pt-3 pb-2">
+                    <div class="flex items-center gap-2 min-w-0">
+                      <EntityIcon
+                        targetType={props.documentInfo.type}
+                        size="sm"
+                      />
+                    </div>
+                    <div class="flex shrink-0">{renderActionButtons()}</div>
+                  </div>
+                  <div class="line-clamp-2 wrap-break-word px-2 mb-2">
+                    {props.documentInfo.name}
+                  </div>
+                </div>
+              </Show>
+            )}
+          </Match>
+        </Switch>
+      </Surface>
+    </div>
   );
 }

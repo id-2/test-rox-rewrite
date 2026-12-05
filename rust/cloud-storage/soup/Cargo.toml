@@ -5,6 +5,19 @@ publish = false
 version = "0.1.0"
 
 [features]
+ai_tools = [
+  "comms/outbound",
+  "dep:ai",
+  "dep:async-trait",
+  "dep:schemars",
+  "email/outbound",
+  "frecency/outbound",
+  "frecency/postgres",
+  "models_soup/schema",
+  "outbound",
+  "ports",
+]
+all = ["ai_tools", "axum", "inbound", "outbound", "ports"]
 axum = [
   "dep:axum",
   "dep:axum-extra",
@@ -17,16 +30,20 @@ axum = [
   "models_soup/schema",
 ]
 inbound = ["email/inbound", "ports"]
-outbound = ["ports"]
+outbound = ["dep:readonly_pool", "dep:sqlx", "ports"]
 ports = ["dep:tokio", "frecency/ports"]
 
 
 [dependencies]
+ai = { path = "../ai", optional = true }
 anyhow = { workspace = true }
+async-trait = { workspace = true, optional = true }
 axum = { workspace = true, optional = true }
 axum-extra = { workspace = true, optional = true }
+call = { path = "../call", default-features = false, features = ["ports"] }
 chrono = { workspace = true }
-comms = { path = "../comms" }
+comms = { path = "../comms", default-features = false }
+cowlike = { path = "../cowlike" }
 document_sub_type = { path = "../document_sub_type" }
 doppleganger = { workspace = true, features = ["chrono", "uuid"] }
 either = { workspace = true }
@@ -39,20 +56,27 @@ model-entity = { path = "../model-entity" }
 model-error-response = { path = "../model-error-response", optional = true }
 model_user = { path = "../model_user", optional = true, features = ["axum"] }
 models_pagination = { path = "../models_pagination" }
+models_properties = { path = "../models_properties" }
 models_soup = { path = "../models_soup" }
 non_empty = { path = "../non_empty" }
+properties_db_client = { path = "../properties_db_client/" }
+readonly_pool = { path = "../readonly_pool", optional = true }
 recursion = { workspace = true }
+rootcause = { workspace = true }
+schemars = { workspace = true, optional = true }
 serde = { workspace = true }
-sqlx = { workspace = true }
+sqlx = { workspace = true, optional = true }
+system_properties = { path = "../system_properties" }
 thiserror = { workspace = true }
 tokio = { workspace = true, features = ["macros"], optional = true }
 tracing = { workspace = true }
 utoipa = { workspace = true, optional = true }
 uuid = { workspace = true }
-system_properties = { path = "../system_properties" }
 
 [dev-dependencies]
+ai = { path = "../ai" }
 cool_asserts = "2"
+entity_access = { path = "../entity_access" }
 filter_ast = { path = "../filter_ast" }
 frecency = { path = "../frecency", features = ["mock", "outbound"] }
 futures = { workspace = true }
@@ -61,7 +85,11 @@ item_filters = { path = "../item_filters", features = ["mock"] }
 macro_db_migrator = { path = "../macro_db_migrator" }
 mockall = { workspace = true }
 ordered-float = { workspace = true }
-rootcause = "0.11"
+rootcause = { workspace = true }
 serde_json = { workspace = true }
 tokio = { workspace = true }
 tower = { workspace = true }
+
+[[example]]
+name = "ai_tools_cli"
+required-features = ["all"]

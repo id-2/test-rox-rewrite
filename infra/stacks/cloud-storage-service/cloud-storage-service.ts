@@ -31,14 +31,14 @@ type CreateCloudStorageServiceServiceArgs = {
   platform: { family: string; architecture: 'amd64' | 'arm64' };
   documentStorageBucketArn: pulumi.Output<string> | string;
   docxUploadBucketArn: pulumi.Output<string> | string;
-  deleteDocumentQueueArn: pulumi.Output<string> | string;
   serviceContainerPort: number;
   isPrivate?: boolean;
   containerEnvVars?: { name: string; value: pulumi.Output<string> | string }[];
   healthCheckPath: string;
   secretKeyArns: (pulumi.Output<string> | string)[];
-  notificationQueueArn: pulumi.Output<string> | string;
-  searchEventQueueArn: pulumi.Output<string> | string;
+  queueArns: (pulumi.Output<string> | string)[];
+  callRecordingCrudPolicyArn: pulumi.Output<string> | string;
+  snsPlatformArns: (pulumi.Output<string> | string)[];
   tags: { [key: string]: string };
 };
 
@@ -68,10 +68,10 @@ export class CloudStorageService extends pulumi.ComponentResource {
       isPrivate,
       containerEnvVars,
       cloudStorageClusterName,
-      deleteDocumentQueueArn,
       secretKeyArns,
-      notificationQueueArn,
-      searchEventQueueArn,
+      queueArns,
+      callRecordingCrudPolicyArn,
+      snsPlatformArns,
       tags,
     }: CreateCloudStorageServiceServiceArgs,
     opts?: pulumi.ComponentResourceOptions
@@ -146,12 +146,33 @@ export class CloudStorageService extends pulumi.ComponentResource {
           Version: '2012-10-17',
           Statement: [
             {
-              Action: ['sqs:SendMessage'],
-              Resource: [
-                pulumi.interpolate`${notificationQueueArn}`,
-                pulumi.interpolate`${searchEventQueueArn}`,
-                pulumi.interpolate`${deleteDocumentQueueArn}`,
+              Action: ['sqs:*'],
+              Resource: queueArns,
+              Effect: 'Allow',
+            },
+          ],
+        },
+        tags: this.tags,
+      },
+      { parent: this }
+    );
+
+    const snsPolicy = new aws.iam.Policy(
+      `${BASE_NAME}-sns-policy`,
+      {
+        name: `${BASE_NAME}-sns-policy-${stack}`,
+        policy: {
+          Version: '2012-10-17',
+          Statement: [
+            {
+              Action: [
+                'sns:CreatePlatformEndpoint',
+                'sns:DeleteEndpoint',
+                'sns:GetEndpointAttributes',
+                'sns:SetEndpointAttributes',
+                'sns:Publish',
               ],
+              Resource: snsPlatformArns,
               Effect: 'Allow',
             },
           ],
@@ -178,7 +199,7 @@ export class CloudStorageService extends pulumi.ComponentResource {
             },
           ],
         },
-        tags: this.tags,
+        tags: { ...this.tags, 'call-recording-access': 'true' },
       },
       { parent: this }
     );
@@ -215,6 +236,23 @@ export class CloudStorageService extends pulumi.ComponentResource {
         policyArn: queuePolicy.arn,
       },
       { parent: this, dependsOn: [queuePolicy, this.role] }
+    );
+
+    new aws.iam.RolePolicyAttachment(
+      `${BASE_NAME}-role-call-recording-att-${stack}`,
+      {
+        role: this.role,
+        policyArn: pulumi.interpolate`${callRecordingCrudPolicyArn}`,
+      }
+    );
+
+    new aws.iam.RolePolicyAttachment(
+      `${BASE_NAME}-role-sns-att-${stack}`,
+      {
+        role: this.role,
+        policyArn: snsPolicy.arn,
+      },
+      { parent: this, dependsOn: [snsPolicy, this.role] }
     );
 
     // ecr image
@@ -279,7 +317,7 @@ export class CloudStorageService extends pulumi.ComponentResource {
               name: BASE_NAME,
               image: image.image.imageUri,
               stopTimeout: 10, // 10 seconds to force kill the task
-              cpu: stack === 'prod' ? 1024 : 512,
+              cpu: stack === 'prod' ? 2048 : 512,
               memory: stack === 'prod' ? 4096 : 2048,
               environment: containerEnvVars,
               logConfiguration: {
@@ -288,7 +326,7 @@ export class CloudStorageService extends pulumi.ComponentResource {
                   Name: 'datadog',
                   Host: 'http-intake.logs.us5.datadoghq.com',
                   apikey: DATADOG_API_KEY,
-                  dd_service: `cloud-storage-service-${stack}`,
+                  dd_service: `cloud-storage-service`,
                   dd_source: 'fargate',
                   dd_tags: `project:cloudstorage, env:${stack}`,
                   provider: 'ecs',
@@ -455,7 +493,7 @@ export class CloudStorageService extends pulumi.ComponentResource {
     const serviceScalableTarget = new aws.appautoscaling.Target(
       `${BASE_NAME}-service-scalable-target-${stack}`,
       {
-        maxCapacity: stack === 'prod' ? 15 : 3,
+        maxCapacity: stack === 'prod' ? 7 : 3,
         minCapacity: stack === 'prod' ? 3 : 1,
         resourceId: pulumi.interpolate`service/${this.cloudStorageClusterName}/${this.service.service.name}`,
         scalableDimension: 'ecs:service:DesiredCount',

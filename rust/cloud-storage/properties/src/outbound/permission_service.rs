@@ -1,31 +1,48 @@
 //! Permission service implementation for properties.
 
+use std::sync::Arc;
+
+use entity_access::domain::models::AccessError;
+use entity_access::domain::ports::EntityAccessService;
 use macro_user_id::user_id::MacroUserIdStr;
+use model_entity::EntityType as ModelEntityType;
 use models_permissions::share_permission::access_level::AccessLevel;
 use models_properties::EntityType;
 use sqlx::{Pool, Postgres};
 use uuid::Uuid;
 
 use crate::domain::ports::PermissionService;
-use comms_service_client::CommsServiceClient;
 use email_db_client::threads::get::get_macro_id_from_thread_id;
 
-/// Permission service implementation using database and comms service client.
-pub struct PermissionServiceImpl {
+/// Permission service implementation using database.
+pub struct PermissionServiceImpl<Svc> {
     db: Pool<Postgres>,
-    comms_service_client: CommsServiceClient,
+    entity_access_service: Arc<Svc>,
 }
 
-impl PermissionServiceImpl {
-    pub fn new(db: Pool<Postgres>, comms_service_client: CommsServiceClient) -> Self {
+impl<Svc: EntityAccessService> PermissionServiceImpl<Svc> {
+    pub fn new(db: Pool<Postgres>, entity_access_service: Arc<Svc>) -> Self {
         Self {
             db,
-            comms_service_client,
+            entity_access_service,
         }
     }
 }
 
-impl PermissionService for PermissionServiceImpl {
+/// Map `models_properties::EntityType` to `model_entity::EntityType`.
+fn map_entity_type(entity_type: EntityType) -> Option<ModelEntityType> {
+    match entity_type {
+        EntityType::Document => Some(ModelEntityType::Document),
+        EntityType::Chat => Some(ModelEntityType::Chat),
+        EntityType::Project => Some(ModelEntityType::Project),
+        EntityType::Thread => Some(ModelEntityType::EmailThread),
+        EntityType::Channel => Some(ModelEntityType::Channel),
+        EntityType::Task => Some(ModelEntityType::Document), // tasks use document permissions
+        EntityType::Company | EntityType::User => None,
+    }
+}
+
+impl<Svc: EntityAccessService> PermissionService for PermissionServiceImpl<Svc> {
     type Err = anyhow::Error;
 
     #[tracing::instrument(skip(self), fields(user_id = %user_id, entity_id = %entity_id, entity_type = ?entity_type), err)]
@@ -35,35 +52,27 @@ impl PermissionService for PermissionServiceImpl {
         entity_id: &str,
         entity_type: EntityType,
     ) -> Result<(), Self::Err> {
-        let item_type = match entity_type {
-            EntityType::Document => "document",
-            EntityType::Chat => "chat",
-            EntityType::Project => "project",
-            EntityType::Thread => "thread",
-            EntityType::Channel => "channel",
-            EntityType::Task => "document",
-            EntityType::Company | EntityType::User => {
+        let model_entity_type = match map_entity_type(entity_type) {
+            Some(t) => t,
+            None => {
                 tracing::warn!("property operations not supported for this entity type");
                 anyhow::bail!("Unsupported entity type");
             }
         };
 
-        let access_level =
-            macro_middleware::cloud_storage::ensure_access::get_users_access_level_v2(
-                &self.db,
-                &self.comms_service_client,
-                user_id,
-                entity_id,
-                item_type,
-            )
+        let parsed_user_id = MacroUserIdStr::parse_from_str(user_id);
+        let user_id_ref = parsed_user_id.as_ref().ok().map(std::ops::Deref::deref);
+
+        let access_level = self
+            .entity_access_service
+            .get_access_level(user_id_ref, entity_id, model_entity_type)
             .await
-            .map_err(|(status_code, message)| {
+            .map_err(|e: AccessError| {
                 tracing::error!(
-                    status_code = ?status_code,
-                    message = %message,
+                    error = %e,
                     "failed to get user access level"
                 );
-                anyhow::anyhow!("Failed to get user access level: {}", message)
+                anyhow::anyhow!("Failed to get user access level: {}", e)
             })?;
 
         // Fallback for threads: check ownership via link_id if no permission records exist.
@@ -94,20 +103,36 @@ impl PermissionService for PermissionServiceImpl {
             return Ok(());
         }
 
-        // Tasks are stored as "document" type in the permission system
-        let item_type = "document";
-
         // Grant edit permissions to all users
-        macro_db_client::item_access::insert::upsert_user_item_access_bulk(
+        entity_access_db_utils::upsert_user_entity_access_bulk(
             &self.db,
             user_ids,
-            task_id,
-            item_type,
+            &macro_uuid::string_to_uuid(task_id).unwrap(),
+            model_entity::EntityType::Document,
             AccessLevel::Edit,
-            None, // No channel association for direct task assignee permissions
         )
         .await?;
 
         Ok(())
+    }
+
+    #[tracing::instrument(skip(self), err)]
+    async fn get_owner_and_deleted(
+        &self,
+        entity_id: &str,
+        entity_type: EntityType,
+    ) -> Result<(String, bool), Self::Err> {
+        let item_type = match entity_type {
+            // The following entity types are either deleted immediately or simply unsupported
+            EntityType::Channel | EntityType::Company | EntityType::User | EntityType::Thread => {
+                anyhow::bail!("unsupported entity type")
+            }
+            EntityType::Chat => "chat",
+            EntityType::Document | EntityType::Task => "document",
+            EntityType::Project => "project",
+        };
+
+        macro_db_client::item_access::get::get_owner_and_deleted(&self.db, entity_id, item_type)
+            .await
     }
 }

@@ -1,17 +1,13 @@
+import { virtualKeyboardVisible } from '@core/mobile/virtualKeyboard';
 import { isErr } from '@core/util/maybeResult';
 import ArrowLeft from '@icon/regular/arrow-left.svg';
 import ArrowRight from '@icon/regular/arrow-right.svg';
 import { authServiceClient } from '@service-auth/client';
 import { action, useAction, useSubmission } from '@solidjs/router';
-import {
-  createEffect,
-  createSignal,
-  onCleanup,
-  type Setter,
-  Show,
-} from 'solid-js';
+import { cn } from '@ui';
+import { createEffect, createSignal, onCleanup, Show } from 'solid-js';
 import { sendEmailCode, useResetEmailCode } from './EmailForm';
-import { ErrorMsg, Input, identifyUser, Stage } from './Shared';
+import { ErrorMsg, Input, Stage } from './Shared';
 
 const verifyCode = action(async (formData: FormData) => {
   const code = formData.get('one-time-code');
@@ -32,19 +28,12 @@ const verifyCode = action(async (formData: FormData) => {
     throw new Error('Unable to perform verification.');
   }
 
-  await identifyUser();
-
-  const url = new URL(window.location.href);
-  const searchParams = new URLSearchParams(url.search);
-  const referral = searchParams.get('referral');
-  if (referral) window.location.href = `/app?referral=${referral}`;
-
   return true;
 }, 'verify-code');
 
 const RESEND_TIMER = 45;
 
-export function VerifyForm(props: { setStage: Setter<Stage> }) {
+export function VerifyForm(props: { setStage: (next: Stage) => void }) {
   const [resendError, setResendError] = createSignal<string>();
   const [showResendCode, setShowResendCode] = createSignal(false);
   const [resendTimer, setResendTimer] = createSignal(RESEND_TIMER);
@@ -94,7 +83,14 @@ export function VerifyForm(props: { setStage: Setter<Stage> }) {
   };
 
   createEffect(() => {
-    if (submission.result) props.setStage(Stage.Done);
+    if (submission.result) {
+      props.setStage(Stage.Done);
+
+      const url = new URL(window.location.href);
+      const searchParams = new URLSearchParams(url.search);
+      const referral = searchParams.get('referral');
+      if (referral) window.location.href = `/app?referral=${referral}`;
+    }
   });
 
   const resetEmailCode = useResetEmailCode(props.setStage);
@@ -103,15 +99,23 @@ export function VerifyForm(props: { setStage: Setter<Stage> }) {
   return (
     <div>
       <form ref={formEl} action={verifyCode} method="post" class="mt-1">
-        <div class="grid items-center justify-center pt-5 pr-10 pb-5 pl-10 border border-dashed border-ink border-t-0">
-          <label for="one-time-code" class="block text-sm font-medium text-ink">
+        <div
+          class={cn(
+            'flex items-center justify-center py-4 px-6 border-b border-edge-muted',
+            virtualKeyboardVisible() && 'border-t border-edge-muted'
+          )}
+        >
+          <label
+            for="one-time-code"
+            class="block text-sm text-ink-muted text-center"
+          >
             A 6-digit code has been sent to
             <br />
-            <span class="underline">{email()}</span>
+            <span class="underline text-ink">{email()}</span>
           </label>
         </div>
 
-        <div class="border border-dashed border-ink border-t-0 py-5 px-10 flex flex-none justify-between items-center">
+        <div class="border-b border-edge-muted py-4 px-6 flex flex-none justify-between items-center">
           <Input
             id="one-time-code"
             type="text"
@@ -126,9 +130,14 @@ export function VerifyForm(props: { setStage: Setter<Stage> }) {
             }}
           />
           <button
-            class={`inline-block font-medium text-accent-ink hover:text-accent-ink/80 cursor-default transition 
-              ${showResendCode() ? 'opacity-100 cursor-pointer' : 'opacity-50 pointer-events-none cursor-not-allowed'} 
-              ${emailSubmission.pending || submission.pending ? 'opacity-50 cursor-not-allowed' : ''}`}
+            class={cn(
+              'inline-block font-medium text-accent-ink hover:text-accent-ink/80 transition',
+              showResendCode()
+                ? 'opacity-100'
+                : 'opacity-50 pointer-events-none',
+              (emailSubmission.pending || submission.pending) &&
+                'opacity-50 pointer-events-none'
+            )}
             disabled={
               emailSubmission.pending || submission.pending || !showResendCode()
             }
@@ -141,23 +150,23 @@ export function VerifyForm(props: { setStage: Setter<Stage> }) {
           </button>
         </div>
 
-        <div class="border border-dashed border-ink border-t-0 py-5 px-10 flex flex-none justify-between items-center">
+        <div class="border-b border-edge-muted py-4 px-6 flex flex-none justify-between items-center">
           <button
-            class="hover:text-accent hover:transition-none cursor-pointer transition-colors duration-300 grid grid-cols-[min-content_min-content] items-center w-min"
+            class="hover:text-accent hover:transition-none transition-colors duration-300 grid grid-cols-[min-content_min-content] gap-1.5 items-center w-min"
             onClick={resetEmailCode}
             type="button"
           >
-            <ArrowLeft class="w-5 h-5" />
+            <ArrowLeft class="size-5" />
             <span>Back</span>
           </button>
 
           <button
-            class="hover:text-accent hover:transition-none cursor-pointer transition-colors duration-300 grid grid-cols-[min-content_min-content] items-center w-min"
+            class="hover:text-accent hover:transition-none transition-colors duration-300 grid grid-cols-[min-content_min-content] gap-1.5 items-center w-min"
             type="submit"
             disabled={submission.pending}
           >
             <span>Continue</span>
-            <ArrowRight class="w-5 h-5" />
+            <ArrowRight class="size-5" />
           </button>
         </div>
 

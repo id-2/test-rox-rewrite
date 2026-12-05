@@ -13,6 +13,8 @@ export const TOKENS = {
       '7': 'soup.tabs.7',
       '8': 'soup.tabs.8',
       '9': 'soup.tabs.9',
+      next: 'soup.tabs.next',
+      prev: 'soup.tabs.prev',
     },
   },
 
@@ -46,6 +48,14 @@ export const TOKENS = {
       rename: 'entity.action.rename',
       moveToFolder: 'entity.action.moveToFolder',
       copy: 'entity.action.copy',
+      copyLink: 'entity.action.copyLink',
+      share: 'entity.action.share',
+      copyBranchName: 'entity.action.copyBranchName',
+      copyEntityId: 'entity.action.copyEntityId',
+      properties: 'entity.action.properties',
+      priority: 'entity.action.priority',
+      status: 'entity.action.status',
+      assignee: 'entity.action.assignee',
     },
   },
 
@@ -58,20 +68,16 @@ export const TOKENS = {
   // global
   global: {
     createCommand: 'global.createCommand',
-    quickCreateCommand: 'global.quickCreateCommand',
-    quickCreate: {
-      note: 'global.quickCreate.note',
-      email: 'global.quickCreate.email',
-      message: 'global.quickCreate.message',
-      menuFormat: 'global.quickCreate.menuFormat',
-    },
     commandMenu: 'global.commandMenu',
     toggleBigChat: 'global.toggleBigChat',
+    toggleSidebar: 'global.toggleSidebar',
     instructions: 'global.instructions',
     searchMenu: 'global.searchMenu',
     toggleSettings: 'global.toggleSettings',
     createNewSplit: 'global.createNewSplit',
-    toggleVisor: 'global.toggleVisor',
+    inviteTeam: 'global.inviteTeam',
+    undo: 'global.undo',
+    redo: 'global.redo',
   },
 
   // email
@@ -87,6 +93,9 @@ export const TOKENS = {
     previousMessage: 'email.previousMessage',
     nextMessage: 'email.nextMessage',
     cancelReply: 'email.cancelReply',
+    blockSender: 'email.blockSender',
+    markSenderSignal: 'email.markSenderSignal',
+    markSenderNoise: 'email.markSenderNoise',
     compose: {
       edit: {
         recipients: 'email.compose.edit.recipients',
@@ -109,7 +118,6 @@ export const TOKENS = {
       inbox: 'split.go.inbox',
       docs: 'split.go.docs',
       toggleRightPanel: 'split.go.toggleRightPanel',
-      macroJump: 'split.go.macroJump',
       back: 'split.go.back',
       forward: 'split.go.forward',
     },
@@ -171,6 +179,33 @@ export const TOKENS = {
     },
   },
 
+  // markdown editor
+  md: {
+    bold: 'md.bold',
+    italic: 'md.italic',
+    underline: 'md.underline',
+    strikethrough: 'md.strikethrough',
+    highlight: 'md.highlight',
+    inlineCode: 'md.inlineCode',
+    superscript: 'md.superscript',
+    subscript: 'md.subscript',
+    heading1: 'md.heading1',
+    heading2: 'md.heading2',
+    heading3: 'md.heading3',
+    paragraph: 'md.paragraph',
+    quote: 'md.quote',
+    codeBlock: 'md.codeBlock',
+    bulletList: 'md.bulletList',
+    numberedList: 'md.numberedList',
+    checklist: 'md.checklist',
+    link: 'md.link',
+    image: 'md.image',
+    video: 'md.video',
+    math: 'md.math',
+    table: 'md.table',
+    divider: 'md.divider',
+  },
+
   // create menu
   create: {
     note: 'create.note',
@@ -203,6 +238,7 @@ export const TOKENS = {
     moveUp: 'channel.moveUp',
     moveDown: 'channel.moveDown',
     editMessage: 'channel.editMessage',
+    deleteMessage: 'channel.deleteMessage',
     replyToMessage: 'channel.replyToMessage',
     expandThread: 'channel.expandThread',
     collapseThread: 'channel.collapseThread',
@@ -210,6 +246,15 @@ export const TOKENS = {
     focusNextMessage: 'channel.focusNextMessage',
     focusInput: 'channel.focusInput',
     sendMessage: 'channel.sendMessage',
+    clearSelection: 'channel.clearSelection',
+    cancelReply: 'channel.cancelReply',
+    threadPreviousReply: 'channel.threadPreviousReply',
+    threadNextReply: 'channel.threadNextReply',
+    threadExit: 'channel.threadExit',
+    threadCollapse: 'channel.threadCollapse',
+    threadReply: 'channel.threadReply',
+    threadEditReply: 'channel.threadEditReply',
+    threadDeleteReply: 'channel.threadDeleteReply',
   },
 
   // drawer
@@ -226,6 +271,8 @@ export const TOKENS = {
       toggle: 'chat-spotlight-toggle',
       close: 'chat-spotlight-close',
     },
+    new: 'chat-new',
+    stop: 'chat-stop',
   },
 } as const;
 

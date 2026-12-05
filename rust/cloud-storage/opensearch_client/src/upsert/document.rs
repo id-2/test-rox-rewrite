@@ -1,5 +1,6 @@
 use models_opensearch::SearchIndex;
 
+use super::BulkUpsertResult;
 use crate::{Result, date_format::EpochSeconds, error::OpensearchClientError};
 
 /// The arguments for upserting a document into the opensearch index
@@ -29,63 +30,22 @@ pub struct UpsertDocumentArgs {
     pub content: String,
     /// The updated at time of the document
     pub updated_at_seconds: EpochSeconds,
-}
-
-#[derive(Debug, Default)]
-pub struct BulkUpsertResult {
-    pub successful: usize,
-    pub failed: usize,
-    pub version_conflicts: usize,
-    pub errors: Vec<String>,
-}
-
-fn parse_bulk_response(response: &serde_json::Value) -> BulkUpsertResult {
-    let mut result = BulkUpsertResult::default();
-
-    if let Some(items) = response["items"].as_array() {
-        for item in items {
-            if let Some(index_result) = item["index"].as_object()
-                && let Some(status) = index_result["status"].as_u64()
-            {
-                match status {
-                    200..=299 => result.successful += 1,
-                    409 => {
-                        result.version_conflicts += 1;
-                        result.failed += 1;
-                        if let Some(error) = index_result["error"].as_object()
-                            && let Some(reason) = error["reason"].as_str()
-                        {
-                            result.errors.push(reason.to_string());
-                        }
-                    }
-                    _ => {
-                        result.failed += 1;
-                        if let Some(error) = index_result["error"].as_object()
-                            && let Some(reason) = error["reason"].as_str()
-                        {
-                            result.errors.push(reason.to_string());
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    result
+    /// The sub type of the document (e.g. task)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sub_type: Option<String>,
 }
 
 /// Process a single chunk of documents
 async fn bulk_upsert_single_chunk(
     client: &opensearch::OpenSearch,
     documents: &[UpsertDocumentArgs],
+    index_override: Option<&str>,
 ) -> Result<BulkUpsertResult> {
-    // Build bulk request body
     let mut bulk_body = Vec::new();
 
     for doc in documents {
         let id = format!("{}:{}", doc.document_id, doc.node_id);
 
-        // Index action (upsert)
         let action = serde_json::json!({
             "index": {
                 "_id": id
@@ -101,53 +61,9 @@ async fn bulk_upsert_single_chunk(
         })?);
     }
 
-    let response = client
-        .bulk(opensearch::BulkParts::Index(
-            SearchIndex::Documents.as_ref(),
-        ))
-        .body(bulk_body)
-        .refresh(opensearch::params::Refresh::WaitFor) // Ensure consistency
-        .send()
-        .await
-        .map_err(|err| OpensearchClientError::Unknown {
-            details: err.to_string(),
-            method: Some("bulk_upsert_single_chunk".to_string()),
-        })?;
-
-    let status_code = response.status_code();
-    if !status_code.is_success() {
-        let body =
-            response
-                .text()
-                .await
-                .map_err(|err| OpensearchClientError::DeserializationFailed {
-                    details: err.to_string(),
-                    method: Some("bulk_upsert_single_chunk".to_string()),
-                })?;
-
-        tracing::error!(
-            status_code = ?status_code,
-            body = ?body,
-            "bulk upsert chunk failed"
-        );
-
-        return Err(OpensearchClientError::Unknown {
-            details: body,
-            method: Some("bulk_upsert_single_chunk".to_string()),
-        });
-    }
-
-    // Parse response to check for individual errors
-    let response_body: serde_json::Value =
-        response
-            .json()
-            .await
-            .map_err(|err| OpensearchClientError::DeserializationFailed {
-                details: err.to_string(),
-                method: Some("bulk_upsert_single_chunk".to_string()),
-            })?;
-
-    let result = parse_bulk_response(&response_body);
+    let index = index_override.unwrap_or(SearchIndex::Documents.as_ref());
+    let result =
+        super::bulk_upsert_to_index(client, index, bulk_body, "bulk_upsert_single_chunk").await?;
 
     tracing::trace!(
         chunk_total = documents.len(),
@@ -165,6 +81,7 @@ async fn bulk_upsert_single_chunk(
 pub(crate) async fn bulk_upsert_documents(
     client: &opensearch::OpenSearch,
     documents: &[UpsertDocumentArgs],
+    index_override: Option<&str>,
 ) -> Result<BulkUpsertResult> {
     if documents.is_empty() {
         return Ok(BulkUpsertResult::default());
@@ -190,7 +107,7 @@ pub(crate) async fn bulk_upsert_documents(
             "processing chunk"
         );
 
-        match bulk_upsert_single_chunk(client, chunk).await {
+        match bulk_upsert_single_chunk(client, chunk, index_override).await {
             Ok(chunk_result) => {
                 overall_result.successful += chunk_result.successful;
                 overall_result.failed += chunk_result.failed;
@@ -227,13 +144,12 @@ pub(crate) async fn bulk_upsert_documents(
 pub(crate) async fn upsert_document(
     client: &opensearch::OpenSearch,
     args: &UpsertDocumentArgs,
+    index_override: Option<&str>,
 ) -> Result<()> {
     let id = format!("{}:{}", args.document_id, args.node_id);
+    let index = index_override.unwrap_or(SearchIndex::Documents.as_ref());
     let response = client
-        .index(opensearch::IndexParts::IndexId(
-            SearchIndex::Documents.as_ref(),
-            &id,
-        ))
+        .index(opensearch::IndexParts::IndexId(index, &id))
         .body(args)
         .send()
         .await
@@ -280,7 +196,7 @@ pub(crate) async fn update_document_metadata(
     let query = json!({
         "query": {
             "term": {
-                "document_id": document_id
+                "entity_id": document_id
             }
         },
         "script": {

@@ -6,11 +6,17 @@ pub mod auth;
 #[cfg(feature = "auth_rate_limit")]
 pub mod passwordless_rate_limit;
 
+#[cfg(feature = "auth_rate_limit")]
+pub mod create_user_rate_limit;
+
 #[cfg(feature = "notification_rate_limit")]
 pub mod notification_rate_limit;
 
 #[cfg(feature = "login_code_rate_limit")]
 mod login_code_rate_limit;
+
+#[cfg(feature = "mobile_welcome_email_rate_limit")]
+pub mod mobile_welcome_email_rate_limit;
 
 #[cfg(feature = "verify_email_rate_limit")]
 pub mod verify_email_rate_limit;

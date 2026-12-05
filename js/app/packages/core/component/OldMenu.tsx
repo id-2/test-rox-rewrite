@@ -4,8 +4,8 @@
  * This file is only for legacy support of a few non-standard menus that have not yet been migrated.
  */
 
+import { isMobile } from '@core/mobile/isMobile';
 import { isTouchDevice } from '@core/mobile/isTouchDevice';
-import { isMobileWidth } from '@core/mobile/mobileWidth';
 import {
   autoUpdate,
   computePosition,
@@ -15,6 +15,7 @@ import {
   shift,
 } from '@floating-ui/dom';
 import CaretRight from '@phosphor-icons/core/regular/caret-right.svg?component-solid';
+import { cn } from '@ui';
 import {
   type Component,
   createEffect,
@@ -96,7 +97,7 @@ export function OldMenuItem(props: OldMenuItemProps) {
   return (
     <OldBaseItem spacerTop={props.spacerTop} spacerBottom={props.spacerBottom}>
       <div
-        class={`group  ${isTouchDevice() ? '' : 'relative'}`}
+        class={cn('group', !isTouchDevice() && 'relative')}
         on:touchstart={props.onTouchStart}
         on:touchend={props.onTouchEnd}
         onmouseenter={() => setShowSubmenu(true)}
@@ -125,13 +126,15 @@ export function OldMenuItem(props: OldMenuItemProps) {
         ref={setMenuItemRef}
       >
         <div
-          class={`flex flex-row w-full ${isMobileWidth() && isTouchDevice() ? 'py-2 px-1' : 'p-1'} justify-between items-center rounded ${
+          class={cn(
+            'flex flex-row w-full justify-between items-center rounded',
+            isMobile() ? 'py-2 px-1' : 'p-1',
             props.disabled
               ? 'opacity-50 cursor-not-allowed text-ink'
-              : (selected())
+              : selected()
                 ? 'bg-accent/10'
                 : 'hover:bg-hover hover-transition-bg text-ink'
-          }`}
+          )}
           onmousedown={(e) => {
             if (!props.disabled && props.onClick) {
               props.onClick(e);
@@ -139,17 +142,26 @@ export function OldMenuItem(props: OldMenuItemProps) {
           }}
         >
           <div
-            class={`flex flex-row w-full gap-1.5 justify-start items-center ${props.textSize === 'base' ? 'text-base' : isMobileWidth() && isTouchDevice() ? 'text-base' : 'text-sm'} font-medium ${
-              props.secondaryActionHandler ? `max-w-[calc(100%-18px)]` : ''
-            }`}
+            class={cn(
+              'flex flex-row w-full gap-1.5 justify-start items-center font-medium',
+              props.textSize === 'base'
+                ? 'text-base'
+                : isMobile()
+                  ? 'text-base'
+                  : 'text-sm',
+              props.secondaryActionHandler && 'max-w-[calc(100%-18px)]'
+            )}
           >
             {props.icon && (
               <div
-                class={`flex ${isMobileWidth() && isTouchDevice() ? 'w-5 h-5' : 'w-4 h-4'} justify-center items-center shrink-0 ${
-                  selected() ? 'text-accent-ink' : ''
-                } ${props.iconClass ?? ''}`}
+                class={cn(
+                  'flex justify-center items-center shrink-0',
+                  isMobile() ? 'size-5' : 'size-4',
+                  selected() && 'text-accent-ink',
+                  props.iconClass
+                )}
               >
-                <props.icon class="w-full h-full" />
+                <props.icon class="size-full" />
               </div>
             )}
             <div class="w-full truncate">{props.text}</div>
@@ -165,19 +177,19 @@ export function OldMenuItem(props: OldMenuItemProps) {
           >
             {(SecondaryIcon) => (
               <button
-                class="hidden group-hover:flex flex-none justify-center items-center hover:bg-hover rounded w-5 h-5 text-ink-muted hover:text-ink transition-colors hover:transition-none"
+                class="hidden group-hover:flex flex-none justify-center items-center hover:bg-hover rounded size-5 text-ink-muted hover:text-ink transition-colors hover:transition-none"
                 onmousedown={props.secondaryActionHandler}
                 data-testid="secondary-action-button"
               >
-                <div class="flex justify-center items-center w-4 h-4">
+                <div class="flex justify-center items-center size-4">
                   <SecondaryIcon />
                 </div>
               </button>
             )}
           </Show>
           <Show when={props.submenu || props.chevron}>
-            <div class="flex justify-center items-center w-3.5 h-3.5">
-              <CaretRight class="w-full h-full" />
+            <div class="flex justify-center items-center size-3.5">
+              <CaretRight class="size-full" />
             </div>
           </Show>
         </div>
@@ -229,7 +241,13 @@ interface OldMenuProps {
 export function OldMenu(props: ParentProps<OldMenuProps>) {
   return (
     <div
-      class={`flex flex-col ${props.width ? (oldMenuWidths[props.width] ?? props.width) : ''} ${isTouchDevice() ? 'relative' : ''} ${props.hide ? 'hidden' : ''} py-1 justify-start items-start bg-menu shadow-lg rounded-md ring-1 ring-edge cursor-default select-none ${props.class}`}
+      class={cn(
+        'flex flex-col py-1 justify-start items-start bg-menu shadow-lg rounded-md ring-1 ring-edge cursor-default select-none',
+        props.width && (oldMenuWidths[props.width] ?? props.width),
+        isTouchDevice() && 'relative',
+        props.hide && 'hidden',
+        props.class
+      )}
     >
       {props.children}
     </div>

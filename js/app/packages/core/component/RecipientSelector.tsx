@@ -1,6 +1,10 @@
-import { CustomEntityIcon } from '@core/component/EntityIcon';
+import { CustomScrollbar } from '@core/component/CustomScrollbar';
+import { EntityIcon } from '@core/component/EntityIcon';
 import { toast } from '@core/component/Toast/Toast';
+import { Tooltip } from '@core/component/Tooltip';
 import { UserIcon } from '@core/component/UserIcon';
+import { UserTooltip } from '@core/component/UserTooltip';
+import { useEmail, useUserId } from '@core/context/user';
 import {
   type CombinedRecipientItem,
   type CombinedRecipientKind,
@@ -9,12 +13,11 @@ import {
   recipientEntityMapper,
   type WithCustomUserInput,
 } from '@core/user';
+import { useAugmentUserWithDmActivity } from '@core/user/dmActivity';
+import { createFreshSearch, FreshSearchPresets } from '@core/util/freshSort';
 import { matches } from '@core/util/match';
 import { clamp } from '@core/util/math';
 import { truncateString } from '@core/util/string';
-import BuildingIcon from '@icon/duotone/building-office-duotone.svg';
-import GlobeIcon from '@icon/duotone/globe-duotone.svg';
-import ThreeUsersIcon from '@icon/duotone/users-three-duotone.svg';
 import CheckIcon from '@icon/regular/check.svg';
 import HashIcon from '@icon/regular/hash.svg';
 import XIcon from '@icon/regular/x.svg';
@@ -24,9 +27,8 @@ import {
   type ComboboxTriggerMode,
   useComboboxContext,
 } from '@kobalte/core/combobox';
-import type { Channel } from '@service-comms/generated/models/channel';
-import { useEmail, useUserId } from '@service-gql/client';
 import { debounce } from '@solid-primitives/scheduled';
+import { cn } from '@ui';
 import * as EmailValidator from 'email-validator';
 import {
   type Accessor,
@@ -37,9 +39,36 @@ import {
   type JSX,
   Match,
   onMount,
+  Show,
   Switch,
 } from 'solid-js';
 import { type VirtualizerHandle, VList } from 'virtua/solid';
+
+function RecipientChip(props: {
+  icon?: JSX.Element;
+  label: string;
+  onRemove: () => void;
+  draggable?: boolean;
+  onDragStart?: (e: DragEvent) => void;
+  onDragEnd?: (e: DragEvent) => void;
+}) {
+  return (
+    <div
+      class="flex flex-row shrink-0 py-1 pl-2 gap-1 pr-0.5 overflow-hidden items-center bg-hover"
+      classList={{ 'cursor-grab active:cursor-grabbing': props.draggable }}
+      draggable={props.draggable}
+      onDragStart={props.onDragStart}
+      onDragEnd={props.onDragEnd}
+    >
+      <Show when={props.icon}>{props.icon}</Show>
+      <p class="text-sm whitespace-nowrap">{truncateString(props.label, 20)}</p>
+      <XIcon
+        class="size-5 hover:bg-hover hover-transition-bg p-1"
+        onClick={props.onRemove}
+      />
+    </div>
+  );
+}
 
 function getRecipientOptionEmail(
   option: CombinedRecipientItem
@@ -114,21 +143,6 @@ function getRecipientOptionTextValue(option: CombinedRecipientItem) {
 type RecipientComboboxItemProps = CollectionNode<CombinedRecipientItem>;
 
 function RecipientComboboxItem(props: RecipientComboboxItemProps): JSX.Element {
-  function channelTypeIcon(channel: Channel) {
-    switch (channel.channel_type) {
-      case 'direct_message':
-        return UserIcon;
-      case 'private':
-        return ThreeUsersIcon;
-      case 'organization':
-        return BuildingIcon;
-      case 'public':
-        return GlobeIcon;
-      default:
-        return HashIcon;
-    }
-  }
-
   const handleMouseEnter = () => {
     const items = document.querySelectorAll('[data-highlighted]');
     items.forEach((item) => {
@@ -148,8 +162,10 @@ function RecipientComboboxItem(props: RecipientComboboxItemProps): JSX.Element {
   return (
     <Combobox.Item
       item={props}
-      class={`flex flex-row px-2 py-1 mb-1 justify-between items-center data-highlighted:bg-hover hover-transition-bg
-        ${props.disabled ? ' hover:bg-hover hover-transition-bg' : ''}`}
+      class={cn(
+        'flex flex-row px-2 py-1 mb-1 justify-between items-center data-highlighted:bg-hover hover-transition-bg',
+        props.disabled && 'hover:bg-hover hover-transition-bg'
+      )}
       onMouseEnter={props.disabled ? handleMouseEnter : undefined}
       onMouseLeave={props.disabled ? handleMouseLeave : undefined}
     >
@@ -174,8 +190,13 @@ function RecipientComboboxItem(props: RecipientComboboxItemProps): JSX.Element {
 
             return (
               <Combobox.ItemLabel class="flex flex-row w-full items-center gap-1.5 text-ink-muted select-none text-sm">
-                <UserIcon id={iconId ?? ''} size="sm" isDeleted={false} />
-                <p class={`truncate my-auto ${props.disabled ? 'italic' : ''}`}>
+                <UserIcon id={iconId ?? ''} size="md" isDeleted={false} />
+                <p
+                  class={cn(
+                    'ph-no-capture truncate my-auto',
+                    props.disabled && 'italic'
+                  )}
+                >
                   {contactInfo}
                 </p>
               </Combobox.ItemLabel>
@@ -187,12 +208,13 @@ function RecipientComboboxItem(props: RecipientComboboxItemProps): JSX.Element {
             return (
               <Combobox.ItemLabel class="flex flex-row w-full gap-1.5 text-ink-muted select-none text-sm">
                 <div class="flex flex-col items-center justify-center p-1">
-                  <CustomEntityIcon
-                    icon={channelTypeIcon(item().data)}
-                    size="xs"
+                  <EntityIcon
+                    targetType={item().data.channel_type || 'channel'}
                   />
                 </div>
-                <p class={'truncate my-auto'}>{item().data.name}</p>
+                <p class={'ph-no-capture truncate my-auto'}>
+                  {item().data.name}
+                </p>
               </Combobox.ItemLabel>
             );
           }}
@@ -200,7 +222,7 @@ function RecipientComboboxItem(props: RecipientComboboxItemProps): JSX.Element {
       </Switch>
 
       <Combobox.ItemIndicator>
-        <CheckIcon class="w-4 h-4" />
+        <CheckIcon class="size-4" />
       </Combobox.ItemIndicator>
     </Combobox.Item>
   );
@@ -218,9 +240,12 @@ type RecipientSelectorProps<K extends CombinedRecipientKind> = {
   triggerMode?: ComboboxTriggerMode;
   hideBorder?: boolean;
   noPadding?: boolean;
-  noBrackets?: boolean;
   includeSelf?: boolean;
   disabled?: boolean;
+  onChipDragStart?: (option: WithCustomUserInput<K>, e: DragEvent) => void;
+  onChipDragEnd?: (e: DragEvent) => void;
+  horizontalScroll?: boolean;
+  class?: string;
 };
 
 export function RecipientSelector<K extends CombinedRecipientKind>(
@@ -323,10 +348,31 @@ export function RecipientSelector<K extends CombinedRecipientKind>(
       (props.triedToSubmit?.() ?? false) && props.selectedOptions.length === 0
   );
 
-  const options = createMemo(() => {
-    const emailSet = new Set<string>();
+  const currentUserEmail = useEmail();
+  const currentUserDomain = createMemo(() => {
+    const email = currentUserEmail();
+    return email ? email.split('@')[1] : undefined;
+  });
 
-    const optionsList: CombinedRecipientItem<K>[] = [];
+  // Create search function for recipients - only used for initial sorting with no query
+  const recipientSearch = createFreshSearch<CombinedRecipientItem>({
+    config: FreshSearchPresets.baseUserSearch<CombinedRecipientItem>(
+      currentUserDomain,
+      getRecipientOptionEmail
+    ),
+    getName: getRecipientOptionTextValue,
+    isChannelItem: (item) => item.kind === 'channel',
+    getTimestamp: (item) => ({
+      lastInteraction:
+        item.kind === 'user' ? item.data.lastInteraction : undefined,
+    }),
+  });
+
+  const augmentUserWithDmActivity = useAugmentUserWithDmActivity();
+  const recipients = createMemo(() => {
+    const options: CombinedRecipientItem[] = [];
+    const emails = new Set<string>();
+
     for (const option of props.options()) {
       const item = option as CombinedRecipientItem;
       const email = getRecipientOptionEmail(item);
@@ -341,18 +387,36 @@ export function RecipientSelector<K extends CombinedRecipientKind>(
       }
 
       if (email) {
-        emailSet.add(email.toLowerCase());
+        emails.add(email.toLowerCase());
       }
-      optionsList.push(option);
+
+      if (item.kind === 'user') {
+        item.data = augmentUserWithDmActivity(item.data);
+      }
+
+      options.push(item);
     }
 
+    const sorted = recipientSearch(options, '').map((item) => {
+      return item.item;
+    });
+
+    return {
+      raw: options,
+      emails,
+      sorted,
+    };
+  });
+
+  const options = createMemo(() => {
+    const { emails, sorted } = recipients();
     const currentUserInput = inputValue();
 
     // Check if currentUserInput matches any existing email
     const hasExactEmailMatch =
-      currentUserInput && emailSet.has(currentUserInput.toLowerCase());
+      currentUserInput && emails.has(currentUserInput.toLowerCase());
 
-    const allOptions = [...optionsList, ...customUsers()];
+    const allOptions = [...sorted, ...customUsers()];
 
     // Only add custom input if it doesn't match an existing email
     if (
@@ -370,7 +434,7 @@ export function RecipientSelector<K extends CombinedRecipientKind>(
       allOptions.push(customEntity);
     }
 
-    return allOptions;
+    return allOptions as CombinedRecipientItem<K>[];
   });
 
   const [scrollToItem, setScrollToItem] = createSignal<(key: string) => void>(
@@ -416,140 +480,192 @@ export function RecipientSelector<K extends CombinedRecipientKind>(
           ? (props.placeholder ?? placeholderText())
           : undefined
       }
-      class="w-full text-sm offset-2"
-      classList={{
-        'border border-edge': !props.hideBorder,
-        'py-2': !props.noPadding,
-        'focus-within:bracket-offset-2': !props.noBrackets,
-      }}
+      class={cn(
+        'ph-no-capture w-full text-sm offset-2 bg-input focus-within:bg-active',
+        !props.hideBorder && 'border border-edge',
+        !props.noPadding && 'py-2',
+        props.class
+      )}
     >
       <Combobox.Control<CombinedRecipientItem>>
         {(state) => {
           const context = useComboboxContext();
+          const [chipsScrollRef, setChipsScrollRef] =
+            createSignal<HTMLElement>();
           return (
-            <div class="flex flex-wrap gap-1.5 max-h-[150px] overflow-y-auto text-ink">
-              <For each={state.selectedOptions()}>
-                {(option) => {
-                  return (
-                    <Switch>
-                      <Match
-                        when={matches(
-                          option,
-                          (o) => o.kind === 'user' || o.kind === 'contact'
-                        )}
-                      >
-                        {(userOrContactOption) => {
-                          const opt = userOrContactOption();
-                          const name = getRecipientOptionName(opt);
-                          const email = getRecipientOptionEmail(opt);
+            <div class="relative">
+              <div
+                ref={props.horizontalScroll ? setChipsScrollRef : undefined}
+                class={cn(
+                  'flex gap-1.5 text-ink scrollbar-hidden',
+                  props.horizontalScroll
+                    ? 'flex-nowrap overflow-x-auto sm:flex-wrap sm:overflow-x-hidden sm:max-h-37.5 sm:overflow-y-auto pb-0.5 sm:pb-0'
+                    : 'flex-wrap max-h-37.5 overflow-y-auto'
+                )}
+              >
+                <For each={state.selectedOptions()}>
+                  {(option) => {
+                    return (
+                      <Switch>
+                        <Match
+                          when={matches(
+                            option,
+                            (o) => o.kind === 'user' || o.kind === 'contact'
+                          )}
+                        >
+                          {(userOrContactOption) => {
+                            const opt = userOrContactOption();
+                            const name = getRecipientOptionName(opt);
+                            const email = getRecipientOptionEmail(opt);
 
-                          const displayText =
-                            name && name !== email
-                              ? `${name} | ${email}`
-                              : email;
+                            const displayText = () => name || email;
 
-                          return (
-                            <div class="flex flex-row ml-2 py-1 pl-2 gap-1 pr-0.5 overflow-hidden items-center bg-hover">
-                              <UserIcon
-                                id={opt.id}
-                                size="xs"
-                                isDeleted={false}
-                              />
-                              <p class={'text-sm'}>
-                                {truncateString(displayText ?? '', 20)}
-                              </p>
-                              <XIcon
-                                class="w-5 h-5 cursor-pointer hover:bg-hover hover-transition-bg p-1 "
-                                onClick={() => state.remove(option)}
-                              />
-                            </div>
-                          );
-                        }}
-                      </Match>
-                      <Match
-                        when={matches(option, (o) => o.kind === 'channel')}
-                      >
-                        {(channelOption) => {
-                          return (
-                            <div class="flex flex-row ml-2 py-1 pl-2 gap-1 pr-0.5 overflow-hidden items-center bg-hover">
-                              <HashIcon class="w-4 h-4" />
-                              <p class={'text-sm'}>
-                                {truncateString(
-                                  channelOption().data.name ??
-                                    channelOption().id,
-                                  20
+                            return (
+                              <Tooltip
+                                placement="bottom"
+                                unstyled
+                                tooltip={(close) => (
+                                  <UserTooltip
+                                    displayName={name || ''}
+                                    email={email}
+                                    id={opt.id}
+                                    isDeleted={false}
+                                    onClose={close}
+                                  />
                                 )}
-                              </p>
-                              <XIcon
-                                class="w-5 h-5 cursor-pointer hover:bg-hover hover-transition-bg p-1 "
-                                onClick={() => state.remove(option)}
+                              >
+                                <RecipientChip
+                                  icon={
+                                    <UserIcon
+                                      id={opt.id}
+                                      size="sm"
+                                      isDeleted={false}
+                                      showTooltip={false}
+                                    />
+                                  }
+                                  label={displayText() ?? ''}
+                                  onRemove={() => state.remove(option)}
+                                  draggable={!!props.onChipDragStart}
+                                  onDragStart={(e) =>
+                                    props.onChipDragStart?.(
+                                      option as WithCustomUserInput<K>,
+                                      e
+                                    )
+                                  }
+                                  onDragEnd={props.onChipDragEnd}
+                                />
+                              </Tooltip>
+                            );
+                          }}
+                        </Match>
+                        <Match
+                          when={matches(option, (o) => o.kind === 'channel')}
+                        >
+                          {(channelOption) => {
+                            return (
+                              <RecipientChip
+                                icon={<HashIcon class="size-4" />}
+                                label={
+                                  channelOption().data.name ??
+                                  channelOption().id
+                                }
+                                onRemove={() => state.remove(option)}
                               />
-                            </div>
-                          );
-                        }}
-                      </Match>
-                      <Match when={matches(option, (o) => o.kind === 'custom')}>
-                        {(customOption) => {
-                          const email = customOption().data.email;
-                          return (
-                            <div class="flex flex-row ml-2 py-1 pl-2 gap-1 pr-0.5 overflow-hidden items-center bg-hover">
-                              <UserIcon
-                                id={email}
-                                size="xs"
-                                isDeleted={false}
-                              />
-                              <p class={'text-sm'}>
-                                {truncateString(email, 20)}
-                              </p>
-                              <XIcon
-                                class="w-5 h-5 cursor-pointer hover:bg-hover hover-transition-bg p-1 "
-                                onClick={() => state.remove(option)}
-                              />
-                            </div>
-                          );
-                        }}
-                      </Match>
-                    </Switch>
-                  );
-                }}
-              </For>
-              <Combobox.Input
-                disabled={disabled()}
-                ref={(el) => {
-                  setInputRef(el);
-                  props.inputRef?.(el);
-                }}
-                class="flex-1 min-h-7 p-1 min-w-[200px] outline-none placeholder:text-ink-placeholder"
-                classList={{ 'ml-1': selectedLen() === 0 }}
-                onKeyDown={(e) => {
-                  if (
-                    (e.key === 'a' && e.ctrlKey) ||
-                    (e.key === 'a' && e.metaKey)
-                  ) {
-                    setDisabled(true);
-                    queueMicrotask(() => setDisabled(false));
-                  }
-                  if (e.key === 'Escape') {
-                    if (inputValue().length === 0) {
-                      inputRef()?.blur();
-                    }
-                  }
-                }}
-                // use a non-delegated event here so that we can process it before Kobalte
-                on:keydown={(e: KeyboardEvent) => {
-                  if (e.key === 'Tab' && context.isOpen()) {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    inputRef()?.dispatchEvent(
-                      // We need to send `bubbles: true` because otherwise Kobalte ignores the event
-                      new KeyboardEvent('keydown', {
-                        bubbles: true,
-                        key: 'Enter',
-                      })
+                            );
+                          }}
+                        </Match>
+                        <Match
+                          when={matches(option, (o) => o.kind === 'custom')}
+                        >
+                          {(customOption) => {
+                            const email = customOption().data.email;
+
+                            return (
+                              <Tooltip
+                                placement="bottom"
+                                unstyled
+                                tooltip={(close) => (
+                                  <UserTooltip
+                                    displayName={email}
+                                    email={email}
+                                    isDeleted={false}
+                                    onClose={close}
+                                  />
+                                )}
+                              >
+                                <RecipientChip
+                                  icon={
+                                    <UserIcon
+                                      id={email}
+                                      size="sm"
+                                      isDeleted={false}
+                                      showTooltip={false}
+                                    />
+                                  }
+                                  label={email}
+                                  onRemove={() => state.remove(option)}
+                                  draggable={!!props.onChipDragStart}
+                                  onDragStart={(e) =>
+                                    props.onChipDragStart?.(
+                                      option as WithCustomUserInput<K>,
+                                      e
+                                    )
+                                  }
+                                  onDragEnd={props.onChipDragEnd}
+                                />
+                              </Tooltip>
+                            );
+                          }}
+                        </Match>
+                      </Switch>
                     );
-                  }
-                }}
-              />
+                  }}
+                </For>
+                <Combobox.Input
+                  disabled={disabled()}
+                  ref={(el) => {
+                    setInputRef(el);
+                    props.inputRef?.(el);
+                  }}
+                  class="flex-1 min-h-7 p-1 min-w-50 outline-none placeholder:text-ink-placeholder"
+                  classList={{ 'ml-1': selectedLen() === 0 }}
+                  onKeyDown={(e) => {
+                    if (
+                      (e.key === 'a' && e.ctrlKey) ||
+                      (e.key === 'a' && e.metaKey)
+                    ) {
+                      setDisabled(true);
+                      queueMicrotask(() => setDisabled(false));
+                    }
+                    if (e.key === 'Escape') {
+                      if (inputValue().length === 0) {
+                        inputRef()?.blur();
+                      }
+                    }
+                  }}
+                  // use a non-delegated event here so that we can process it before Kobalte
+                  on:keydown={(e: KeyboardEvent) => {
+                    if (e.key === 'Tab' && context.isOpen()) {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      inputRef()?.dispatchEvent(
+                        // We need to send `bubbles: true` because otherwise Kobalte ignores the event
+                        new KeyboardEvent('keydown', {
+                          bubbles: true,
+                          key: 'Enter',
+                        })
+                      );
+                    }
+                  }}
+                />
+              </div>
+              <Show when={props.horizontalScroll}>
+                <CustomScrollbar
+                  scrollContainer={chipsScrollRef}
+                  horizontal
+                  class="sm:hidden"
+                />
+              </Show>
             </div>
           );
         }}

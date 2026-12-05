@@ -1,4 +1,5 @@
 import { getTailwindColor } from '@block-canvas/util/style';
+import { cn } from '@ui';
 import { Show } from 'solid-js';
 
 type ColorOption = {
@@ -27,9 +28,12 @@ export function Swatch(props: {
 
   return (
     <div
-      class={`size-6 flex justify-center items-center rounded-full hover:bg-hover hover-transition-bg hover:ring-2 ${props.isSelected ? selectedStyling : 'hover:ring-edge'} hover:scale-115 transition-transform`}
+      class={cn(
+        'size-6 flex justify-center items-center rounded-full hover:bg-hover hover-transition-bg hover:ring-2 hover:scale-115 transition-transform',
+        props.isSelected ? selectedStyling : 'hover:ring-edge'
+      )}
       classList={{
-        'z-1': props.isSelected,
+        'z-user-highlight': props.isSelected,
       }}
       onClick={(e) => {
         e.stopPropagation();
@@ -37,7 +41,7 @@ export function Swatch(props: {
       }}
     >
       <div
-        class={`rounded-full size-5 border-2`}
+        class="rounded-full size-5 border-2"
         classList={{
           'border-2! border-edge relative': props.option.fill === 'transparent',
         }}
@@ -48,7 +52,7 @@ export function Swatch(props: {
       >
         <Show when={isTransparent()}>
           <div class="absolute inset-0 flex items-center justify-center">
-            <div class="w-full h-0.25 bg-failure transform rotate-45" />
+            <div class="w-full h-px bg-failure transform rotate-45" />
           </div>
         </Show>
       </div>

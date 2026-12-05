@@ -21,6 +21,7 @@ import {
   loroSyncState,
 } from '@core/component/LexicalMarkdown/utils';
 import { ScopedPortal } from '@core/component/ScopedPortal';
+import { useUserId } from '@core/context/user';
 import {
   blockLoroManagerSignal,
   blockSourceSignal,
@@ -40,11 +41,11 @@ import {
   $updateAllNodeIds,
   COLLABORATION_TAG,
   CustomCodeNode,
+  LOCAL_STATUS_TAG,
   type NodeIdMappings,
   SKIP_DOM_SELECTION_TAG,
   SKIP_SCROLL_INTO_VIEW_TAG,
 } from '@lexical-core';
-import { useUserId } from '@service-gql/client';
 import type { NodeKey, UpdateListenerPayload } from 'lexical';
 import {
   $addUpdateTag,
@@ -360,9 +361,13 @@ export function MarkdownCollabProvider(props: MarkdownCollabProviderProps) {
     }
     // State updates tagged with 'FROM_LORO' are from the syncToLexical function
     // and should not be synced to the loroManager. This would cause an infinite loop.
+    // LOCAL_STATUS_TAG updates carry only per-peer ownership state, which is
+    // resolved independently on each client — producers of this tag must not
+    // mutate node content in the same update, or those changes will be dropped here.
     if (
       tags.has(FROM_LORO_TAG) ||
       tags.has(COLLABORATION_TAG) ||
+      tags.has(LOCAL_STATUS_TAG) ||
       tags.has(CODE_HIGHLIGHT_IDS_TAG)
     ) {
       return false;
@@ -488,7 +493,7 @@ export function MarkdownCollabProvider(props: MarkdownCollabProviderProps) {
         highlightLayer={props.highlighLayerRef}
       />
       <ScopedPortal scope="block">
-        <div class="absolute bottom-4 right-4 w-fit h-fit">
+        <div class="absolute bottom-4 right-4 size-fit">
           <CollabStatus />
         </div>
       </ScopedPortal>

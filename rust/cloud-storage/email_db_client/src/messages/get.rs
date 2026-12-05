@@ -1,11 +1,14 @@
 use std::collections::HashMap;
 
-use crate::contacts;
 use crate::labels::get;
 use crate::parse::db_to_service;
-use anyhow::Context;
+use crate::parse::db_to_service::map_attachmentless_db_message_to_service;
+use crate::{attachments, contacts, labels, messages};
+
+use futures::future::try_join_all;
 use models_email::email::db;
 use models_email::email::service::message::Message;
+use models_email::service;
 use models_email::service::address::ContactInfo;
 use models_email::service::message::{MessageSenderInfo, MessageToSend};
 use sqlx::PgPool;
@@ -38,8 +41,7 @@ pub async fn get_message_sender_and_pretty_sender(
         link_id
     )
     .fetch_all(pool)
-    .await
-    .context("Failed to fetch message senders")?;
+    .await?;
 
     let mut result = HashMap::new();
     for row in rows {
@@ -114,7 +116,7 @@ pub async fn message_exists_by_provider_id(
 }
 
 /// Fetches the thread's messages without attachments and body attributes.
-#[tracing::instrument(skip(conn), level = "info")]
+#[tracing::instrument(skip(conn), err)]
 pub async fn fetch_messages_metadata(
     conn: &mut sqlx::PgConnection,
     thread_db_id: Uuid,
@@ -157,13 +159,7 @@ pub async fn fetch_messages_metadata(
         thread_db_id
     )
     .fetch_all(&mut *conn)
-    .await
-    .with_context(|| {
-        format!(
-            "Failed to fetch message previews for thread {}",
-            thread_db_id
-        )
-    })?;
+    .await?;
 
     if db_messages.is_empty() {
         return Ok(Vec::new());
@@ -171,17 +167,12 @@ pub async fn fetch_messages_metadata(
 
     let message_ids: Vec<Uuid> = db_messages.iter().map(|m| m.id).collect();
 
-    let senders_map = contacts::get::get_senders_contacts_map(&mut *conn, &message_ids)
-        .await
-        .context("Failed to fetch senders in bulk")?;
+    let senders_map = contacts::get::get_senders_contacts_map(&mut *conn, &message_ids).await?;
 
-    let recipients_map = contacts::get::fetch_db_recipients_in_bulk(&mut *conn, &message_ids)
-        .await
-        .context("Failed to fetch recipients in bulk")?;
+    let recipients_map =
+        contacts::get::fetch_db_recipients_in_bulk(&mut *conn, &message_ids).await?;
 
-    let labels_map = get::fetch_message_labels_in_bulk(&mut *conn, &message_ids)
-        .await
-        .context("Failed to fetch message labels in bulk")?;
+    let labels_map = get::fetch_message_labels_in_bulk(&mut *conn, &message_ids).await?;
 
     let mut processed_messages = Vec::with_capacity(db_messages.len());
     for message in db_messages {
@@ -200,7 +191,7 @@ pub async fn fetch_messages_metadata(
 }
 
 /// Fetches the thread's messages with labels.
-#[tracing::instrument(skip(conn), level = "info")]
+#[tracing::instrument(skip(conn), err)]
 pub async fn fetch_messages_with_labels(
     conn: &PgPool,
     thread_db_id: Uuid,
@@ -245,13 +236,7 @@ pub async fn fetch_messages_with_labels(
         link_id
     )
     .fetch_all(conn)
-    .await
-    .with_context(|| {
-        format!(
-            "Failed to fetch message previews for thread {}",
-            thread_db_id
-        )
-    })?;
+    .await?;
 
     if db_messages.is_empty() {
         return Ok(Vec::new());
@@ -259,9 +244,7 @@ pub async fn fetch_messages_with_labels(
 
     let message_ids: Vec<Uuid> = db_messages.iter().map(|m| m.id).collect();
 
-    let labels_map = get::fetch_message_labels_in_bulk(conn, &message_ids)
-        .await
-        .context("Failed to fetch message labels in bulk")?;
+    let labels_map = get::fetch_message_labels_in_bulk(conn, &message_ids).await?;
 
     let mut processed_messages = Vec::with_capacity(db_messages.len());
     for message in db_messages {
@@ -280,6 +263,7 @@ pub async fn fetch_messages_with_labels(
 }
 
 // gets the headers we need for threading messages correctly
+#[tracing::instrument(skip(pool), err)]
 pub async fn get_message_threading_headers(
     pool: &PgPool,
     message_id: Uuid,
@@ -299,13 +283,7 @@ pub async fn get_message_threading_headers(
         link_id
     )
         .fetch_optional(pool)
-        .await
-        .with_context(|| {
-            format!(
-                "Failed to fetch threading headers for message {} with link_id {}",
-                message_id, link_id
-            )
-        })?;
+        .await?;
 
     match row_option {
         Some(row) => Ok((row.message_id, row.references)),
@@ -314,7 +292,7 @@ pub async fn get_message_threading_headers(
 }
 
 /// Retrieves the ID of a message based on link_id and global_id, if exists
-#[tracing::instrument(skip(executor), level = "debug")]
+#[tracing::instrument(skip(executor), err)]
 pub async fn get_message_id_by_global_id<'e, E>(
     executor: E,
     link_id: Uuid,
@@ -333,19 +311,13 @@ where
         global_id
     )
     .fetch_optional(executor)
-    .await
-    .with_context(|| {
-        format!(
-            "Failed to fetch message ID for link_id {} and global_id {}",
-            link_id, global_id
-        )
-    })?;
+    .await?;
 
     Ok(message_id)
 }
 
 /// fetch draft message and sender contact info from database for sending
-#[tracing::instrument(skip(pool), level = "info")]
+#[tracing::instrument(skip(pool), err)]
 pub async fn get_message_to_send(
     pool: &PgPool,
     message_id: Uuid,
@@ -388,13 +360,7 @@ pub async fn get_message_to_send(
         link_id
     )
     .fetch_one(pool)
-    .await
-    .with_context(|| {
-        format!(
-            "Failed to fetch paginated messages for message DB ID {}",
-            message_id
-        )
-    })?;
+    .await?;
 
     // fetch data from each table concurrently
     let (sender_res, recipients_res) = tokio::try_join!(
@@ -441,4 +407,93 @@ pub async fn draft_exists_with_id(
     .await?;
 
     Ok(exists)
+}
+
+/// Converts a list of db messages to service messages by fetching ALL associated data
+/// in bulk (one query per data type for all messages), then mapping results back.
+pub async fn convert_db_messages_to_service_concurrent(
+    pool: &PgPool,
+    db_messages: Vec<db::message::Message>,
+) -> anyhow::Result<Vec<service::message::Message>> {
+    if db_messages.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    // Collect all message IDs
+    let message_ids: Vec<Uuid> = db_messages.iter().map(|m| m.id).collect();
+
+    // Collect message IDs that have attachments
+    let message_ids_with_attachments: Vec<Uuid> = db_messages
+        .iter()
+        .filter(|m| m.has_attachments)
+        .map(|m| m.id)
+        .collect();
+
+    // Query for drafts and sent messages we haven't gotten a provider id from gmail for. We return
+    // draft attachments for non-drafts without provider ids so we can show the attachments on the
+    // just-sent message, before the undo delay expires and before we get the provider id from gmail.
+    let draft_message_ids: Vec<Uuid> = db_messages
+        .iter()
+        .filter(|m| m.provider_id.is_none())
+        .map(|m| m.id)
+        .collect();
+
+    // Fetch all data concurrently using bulk functions
+    let (
+        senders_map,
+        recipients_map,
+        scheduled_map,
+        labels_map,
+        attachments_map,
+        draft_attachments_map,
+        forwarded_attachments_map,
+    ) = tokio::try_join!(
+        contacts::get::fetch_senders_by_message_ids(pool, &message_ids),
+        contacts::get::fetch_db_recipients_in_bulk(pool, &message_ids),
+        messages::scheduled::get::fetch_scheduled_messages_in_bulk(pool, &message_ids),
+        labels::get::fetch_message_labels_in_bulk(pool, &message_ids),
+        attachments::provider::fetch_db_attachments_in_bulk(pool, &message_ids_with_attachments),
+        attachments::draft::fetch_db_draft_attachments_in_bulk(pool, &draft_message_ids),
+        attachments::forwarded::fetch_forwarded_attachments_in_bulk(pool, &draft_message_ids),
+    )?;
+
+    // Build service messages concurrently by looking up data from the hashmaps
+    let message_processing_futures = db_messages.into_iter().map(|db_message| {
+        let message_id = db_message.id;
+
+        // Look up data from maps (cloning to move into async block)
+        let sender = senders_map.get(&message_id).cloned();
+        let recipients = recipients_map.get(&message_id).cloned().unwrap_or_default();
+        let scheduled = scheduled_map.get(&message_id).cloned();
+        let labels = labels_map.get(&message_id).cloned().unwrap_or_default();
+        let attachments = attachments_map
+            .get(&message_id)
+            .cloned()
+            .unwrap_or_default();
+        let draft_attachments = draft_attachments_map
+            .get(&message_id)
+            .cloned()
+            .unwrap_or_default();
+        let forwarded_attachments = forwarded_attachments_map
+            .get(&message_id)
+            .cloned()
+            .unwrap_or_default();
+
+        async move {
+            // Build the service message without attachments first
+            let service_message = map_attachmentless_db_message_to_service(
+                db_message, sender, recipients, scheduled, labels,
+            );
+
+            // Add attachments
+            db_to_service::map_db_message_attachments_to_service(
+                service_message,
+                attachments,
+                draft_attachments,
+                forwarded_attachments,
+            )
+        }
+    });
+
+    try_join_all(message_processing_futures).await
 }

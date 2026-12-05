@@ -1,4 +1,5 @@
 #include "bindings/bindings.h"
+#import <UIKit/UIKit.h>
 
 int main(int argc, char * argv[]) {
 	ffi::start_app();

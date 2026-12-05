@@ -1,10 +1,22 @@
+import { LIST_VIEW_ID } from '@app/constants/list-views';
 import { globalSplitManager } from '@app/signal/splitLayout';
 import type { BlockAlias, BlockName } from '@core/block';
 import { isBlockAlias, resolveBlockAlias } from '@core/constant/allBlocks';
-import type { ViewId } from '@core/types/view';
 import { createCallback } from '@solid-primitives/rootless';
-import { type Accessor, createMemo, useContext } from 'solid-js';
-import { SplitLayoutContext, SplitPanelContext } from './context';
+import {
+  type Accessor,
+  createMemo,
+  createSignal,
+  onCleanup,
+  type Setter,
+  type Signal,
+  useContext,
+} from 'solid-js';
+import {
+  type CollapsibleItemInput,
+  SplitLayoutContext,
+  SplitPanelContext,
+} from './context';
 import type {
   SplitContent,
   SplitContentType,
@@ -39,7 +51,7 @@ export function decodePairs(segments: string[]): SplitContent[] {
       }
     }
   }
-  return pairs.length ? pairs : [{ type: 'component', id: 'unified-list' }];
+  return pairs.length ? pairs : [{ type: 'component', id: LIST_VIEW_ID.inbox }];
 }
 
 export function encodePairs(splits: ReadonlyArray<SplitContent>): string[] {
@@ -131,37 +143,6 @@ export function focusAdjacentSplit(direction: 'left' | 'right') {
 }
 
 /**
- * Check if there's a unified-list split with a particular view open. Note: not necessarily the active split.
- */
-export function isViewOpen(manager: SplitManager | undefined, viewId: ViewId) {
-  if (!manager) return false;
-  const split = manager.getSplitByContent('component', 'unified-list');
-  return split?.meta()?.viewId === viewId;
-}
-
-/**
- * Reactive accessor indicating whether there's a unified-list split with a particular view open. Note: not necessarily the active split.
- */
-export function createIsViewOpenMemo(
-  manager: SplitManager | undefined,
-  viewId: ViewId
-) {
-  return createMemo(() => isViewOpen(manager, viewId));
-}
-
-/**
- * Reactive accessor for the currently active split (via the global split manager).
- */
-export function createActiveSplitMemo(manager?: SplitManager) {
-  return createMemo<SplitHandle | undefined>(() => {
-    const resolvedManager = manager ?? globalSplitManager();
-    if (!resolvedManager) return;
-    const activeSplitId = resolvedManager.activeSplitId();
-    return activeSplitId ? resolvedManager.getSplit(activeSplitId) : undefined;
-  });
-}
-
-/**
  * Reactive boolean accessor indicating whether the active split is currently
  * showing a specific component content id.
  */
@@ -174,4 +155,27 @@ export function createIsActiveSplitContentMemo(
     const content = activeSplit()?.content();
     return content?.type === contentType && content.id === id;
   });
+}
+
+export function useRegisterCollapsibleHeaderItem(
+  input: CollapsibleItemInput
+): Signal<boolean> {
+  const [collapsed, setCollapsedInner] = createSignal(false);
+  const setCollapsed: Setter<boolean> = (
+    next?: boolean | ((prev: boolean) => boolean)
+  ) => {
+    const value =
+      typeof next === 'function' ? next(collapsed()) : (next ?? false);
+    setCollapsedInner(value as boolean);
+    input.onCollapsedChange?.(value as boolean);
+    return value as boolean;
+  };
+  const ctx = useSplitPanelOrThrow();
+  const cleanup = ctx.headerCollapser.register({
+    ...input,
+    collapsed,
+    setCollapsed,
+  });
+  onCleanup(cleanup);
+  return [collapsed, setCollapsed];
 }

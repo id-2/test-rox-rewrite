@@ -1,12 +1,14 @@
 import { useEmailContext } from '@block-email/component/EmailContext';
 import { isScrollingToMessage } from '@block-email/signal/scrollState';
 import { StaticMarkdownContext } from '@core/component/LexicalMarkdown/component/core/StaticMarkdown';
-import { createMemo, createSelector, For, Show } from 'solid-js';
+import { isMobile } from '@core/mobile/isMobile';
+import { createMemo, createSelector, Index, Show } from 'solid-js';
 import { MessageContainer } from './MessageContainer';
 
 interface MessageListProps {
   initialLoadComplete: boolean;
-  title: string;
+  onScrollPositionChange?: (scrollFromTop: number) => void;
+  title?: string;
 }
 
 export function MessageList(props: MessageListProps) {
@@ -23,22 +25,22 @@ export function MessageList(props: MessageListProps) {
 
   return (
     <div
-      class="pt-3 w-full flex flex-col-reverse items-center overflow-y-scroll overflow-x-hidden suppress-css-brackets"
+      class="pt-2 pb-6 w-full flex flex-col-reverse items-center overflow-y-scroll overflow-x-hidden hide-scrollbar text-sm"
       ref={context.registerMessagesList}
       onscroll={(e) => {
-        // Don't load more if we're programmatically scrolling to a message
-        if (getIsScrollingToMessage() || !props.initialLoadComplete) return;
-
-        const threshold = 300;
-
-        // Since the list is reversed, the scrollTop is negative. So we get the scroll position
-        // from the bottom up using the scrollHeight and clientHeight
-        const currentScrollPosition =
+        // Since the list is reversed, calculate scroll from visual top
+        const scrollFromTop =
           e.currentTarget.scrollHeight +
           e.currentTarget.scrollTop -
           e.currentTarget.clientHeight;
 
-        const isNearBeginning = currentScrollPosition <= threshold;
+        props.onScrollPositionChange?.(scrollFromTop);
+
+        // Don't load more if we're programmatically scrolling to a message
+        if (getIsScrollingToMessage() || !props.initialLoadComplete) return;
+
+        const threshold = 300;
+        const isNearBeginning = scrollFromTop <= threshold;
 
         if (
           isNearBeginning &&
@@ -50,13 +52,16 @@ export function MessageList(props: MessageListProps) {
       }}
     >
       <StaticMarkdownContext>
-        <For each={context.messages.list().toReversed()}>
+        {/* We use Index because the index of the messages should always be stable and
+          only the value changes. This also helps prevent nested inputs from rerendering
+        */}
+        <Index each={context.messages.list().toReversed()}>
           {(message, index) => {
             // We need the index as if the list was not reversed
             const normalizedIndex = createMemo(() => {
               const listLength = context.messages.list().length;
 
-              const normalized = listLength - 1 - index();
+              const normalized = listLength - 1 - index;
 
               // The element at the 0th index isn't actually the first message
               // if there is more data to load so we return -1 so that `isFirstMessage`
@@ -69,25 +74,47 @@ export function MessageList(props: MessageListProps) {
               return normalized;
             });
 
+            const isLastMessage = createMemo(() => {
+              return (
+                normalizedIndex() === (context.messages.list().length ?? 0) - 1
+              );
+            });
+
+            const isNewMessage = createMemo(() => {
+              return (
+                message().labels.find(
+                  (l) => l.provider_label_id === 'UNREAD'
+                ) !== undefined
+              );
+            });
+
+            const isExpanded = createMemo(() => {
+              const messageID = message().db_id;
+
+              if (!messageID) return false;
+              const manuallyExpanded =
+                context.messages.isBodyExpanded(messageID);
+
+              return manuallyExpanded || isLastMessage() || isNewMessage();
+            });
+
             return (
               <MessageContainer
                 isFirstMessage={normalizedIndex() === 0}
-                isLastMessage={
-                  normalizedIndex() ===
-                  (context.messages.list().length ?? 0) - 1
-                }
-                isFocused={isFocusedSelector(message.db_id ?? undefined)}
-                isTarget={isTargetSelector(message.db_id ?? undefined)}
-                message={message}
+                isLastMessage={isLastMessage()}
+                isFocused={isFocusedSelector(message().db_id ?? undefined)}
+                isTarget={isTargetSelector(message().db_id ?? undefined)}
+                message={message()}
+                isExpanded={isExpanded()}
               />
             );
           }}
-        </For>
+        </Index>
       </StaticMarkdownContext>
-      <Show when={props.title}>
-        <div class="shrink-0 w-full flex justify-center pb-4">
-          <div class="macro-message-width w-full">
-            <h1 class="text-4xl font-semibold text-ink pt-8 pb-4">
+      <Show when={isMobile() && props.title}>
+        <div class="shrink-0 w-full flex justify-center pb-3">
+          <div class="macro-message-width macro-message-padding w-full">
+            <h1 class="text-2xl font-semibold text-ink pt-1 pb-0">
               {props.title}
             </h1>
           </div>

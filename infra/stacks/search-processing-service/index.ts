@@ -1,6 +1,13 @@
 import * as aws from '@pulumi/aws';
 import * as pulumi from '@pulumi/pulumi';
-import { config, getSearchEventQueue, stack } from '../../packages/shared';
+import { DynamoDBTable } from '../../packages/resources';
+import {
+  config,
+  getSearchEventQueue,
+  getServiceUrl,
+  ServiceUrl,
+  stack,
+} from '../../packages/shared';
 import { get_coparse_api_vpc } from '../../packages/vpc';
 import { SearchProcessingService } from './service';
 
@@ -38,6 +45,14 @@ const opensearchStack = new pulumi.StackReference('opensearch-stack', {
   name: `macro-inc/opensearch/${stack}`,
 });
 
+const backfillJobsTable = new DynamoDBTable('search-processing-backfill-jobs', {
+  baseName: 'search-processing-backfill-jobs',
+  attributes: [{ name: 'id', type: 'S' }],
+  hashKey: 'id',
+  ttl: { attributeName: 'expires_at' },
+  tags,
+});
+
 const OPENSEARCH_URL: pulumi.Output<string> = opensearchStack
   .getOutput('domainEndpoint')
   .apply((domainEndpoint) => `https://${domainEndpoint}`);
@@ -57,25 +72,26 @@ const databaseUrlArn: pulumi.Output<string> = aws.secretsmanager
   .getSecretVersionOutput({ secretId: DATABASE_URL })
   .apply((secret) => secret.arn);
 
+const DATABASE_URL_READONLY = config.require('macro_db_readonly_secret_key');
+const databaseUrlReadonlyArn: pulumi.Output<string> = aws.secretsmanager
+  .getSecretVersionOutput({ secretId: DATABASE_URL_READONLY })
+  .apply((secret) => secret.arn);
+
 const INTERNAL_AUTH_KEY = aws.secretsmanager
   .getSecretVersionOutput({
     secretId: config.require(`internal_auth_key`),
   })
   .apply((secret) => secret.secretString);
 
-const SYNC_SERVICE_AUTH_KEY = config.require(`sync_service_auth_key`);
-const syncServiceAuthKeyArn: pulumi.Output<string> = aws.secretsmanager
-  .getSecretVersionOutput({ secretId: SYNC_SERVICE_AUTH_KEY })
-  .apply((secret) => secret.arn);
-
 const searchProcessingService = new SearchProcessingService(
   `${BASE_NAME}-${stack}`,
   {
     secretKeyArns: [
       databaseUrlArn,
+      databaseUrlReadonlyArn,
       opensearchPasswordArn,
-      syncServiceAuthKeyArn,
     ],
+    extraManagedPolicyArns: [backfillJobsTable.policy.arn],
     searchEventQueueArn,
     ecsClusterArn: cloudStorageClusterArn,
     documentStorageBucketArn,
@@ -96,6 +112,10 @@ const searchProcessingService = new SearchProcessingService(
       {
         name: 'DATABASE_URL',
         value: pulumi.interpolate`${DATABASE_URL}`,
+      },
+      {
+        name: 'DATABASE_URL_READONLY',
+        value: pulumi.interpolate`${DATABASE_URL_READONLY}`,
       },
       {
         name: 'SEARCH_EVENT_QUEUE',
@@ -130,28 +150,25 @@ const searchProcessingService = new SearchProcessingService(
         value: INTERNAL_AUTH_KEY,
       },
       {
-        name: 'SYNC_SERVICE_AUTH_KEY',
-        value: SYNC_SERVICE_AUTH_KEY,
-      },
-      {
-        name: 'EMAIL_SERVICE_URL',
-        value: `https://email-service${
-          stack === 'prod' ? '' : `-${stack}`
-        }.macro.com`,
-      },
-      {
-        name: 'COMMS_SERVICE_URL',
-        value: `https://comms-service${
-          stack === 'prod' ? '' : `-${stack}`
-        }.macro.com`,
-      },
-      {
         name: 'WORKER_COUNT',
         value: '3', // 3 workers per instance
       },
       {
-        name: 'LEXICAL_SERVICE_URL',
-        value: `https://lexical-service-${stack}.macroverse.workers.dev`,
+        name: ServiceUrl.LEXICAL_SERVICE_URL,
+        value: getServiceUrl(ServiceUrl.LEXICAL_SERVICE_URL),
+      },
+      {
+        name: 'BACKFILL_JOBS_TABLE',
+        value: backfillJobsTable.table.name,
+      },
+      // OpenTelemetry / Datadog tracing configuration
+      {
+        name: 'DD_SERVICE',
+        value: 'search-processing-service',
+      },
+      {
+        name: 'DD_ENV',
+        value: stack,
       },
     ],
     tags,

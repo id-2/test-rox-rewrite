@@ -12,6 +12,10 @@
     "haptics:allow-notification-feedback",
     "haptics:allow-selection-feedback",
     "haptics:allow-vibrate",
-    "log:default"
+    "log:default",
+    "auth:allow-authenticate",
+    "device-info:default",
+    "call-kit:allow-get-voip-token",
+    "call-kit:allow-end-active-call"
   ]
 }

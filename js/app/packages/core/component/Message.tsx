@@ -1,7 +1,8 @@
 import { observedSize } from '@core/directive/observedSize';
 import { isTouchDevice } from '@core/mobile/isTouchDevice';
-import { formatDate } from '@core/util/date';
+import { type DateValue, formatDate } from '@core/util/date';
 import IconPlus from '@icon/regular/plus.svg';
+import { Button, cn } from '@ui';
 import {
   type Accessor,
   type Component,
@@ -14,8 +15,6 @@ import {
   splitProps,
   useContext,
 } from 'solid-js';
-import { BozzyBracket } from './BozzyBracket';
-import { DeprecatedIconButton } from './DeprecatedIconButton';
 import {
   CustomEntityIcon,
   EntityIcon,
@@ -35,7 +34,8 @@ export type MessageRootProps = {
   isFirstMessage: boolean;
   isLastMessage: boolean;
   isConsecutive?: boolean;
-  hoverActions?: JSX.Element;
+  timestamp?: DateValue;
+  hoverActions?: () => JSX.Element;
   shouldHover?: boolean;
   threadDepth?: number;
   hasThreadChildren?: boolean;
@@ -51,18 +51,20 @@ export type MessageRootProps = {
   children: JSX.Element;
   setMessageBodyRef?: Setter<HTMLDivElement | undefined>;
   isTarget?: boolean;
+  /** When true, shows the rail and connector to the reply input below the last message */
+  hasReplyInputBelow?: boolean;
 };
 
 type MessageContextValue = {
-  focused: boolean;
-  isFirstMessage: boolean;
-  isLastMessage: boolean;
-  isConsecutive?: boolean;
-  hoverActions?: JSX.Element;
-  threadDepth?: number;
-  isFirstInThread?: boolean;
-  isLastInThread?: boolean;
-  isDeleted?: boolean;
+  focused: Accessor<boolean>;
+  isFirstMessage: Accessor<boolean>;
+  isLastMessage: Accessor<boolean>;
+  isConsecutive: Accessor<boolean | undefined>;
+  hoverActions: Accessor<JSX.Element | undefined>;
+  threadDepth: Accessor<number | undefined>;
+  isFirstInThread: Accessor<boolean | undefined>;
+  isLastInThread: Accessor<boolean | undefined>;
+  isDeleted: Accessor<boolean | undefined>;
   hover: Accessor<boolean>;
   setHover: Setter<boolean>;
 };
@@ -78,7 +80,7 @@ export function useMessageContext(): MessageContextValue {
 
 export type MessageTopBarSimpleProps = {
   name: string;
-  timestamp?: string;
+  timestamp?: DateValue | null;
   tagLabel?: string;
   tagIcon?: Component<JSX.SvgSVGAttributes<SVGSVGElement>> | undefined;
 };
@@ -111,16 +113,16 @@ const TopBar: Component<MessageTopBarProps> = (props) => {
     'tagIcon',
   ]);
   return (
-    <Show when={!context.isConsecutive}>
+    <Show when={!context.isConsecutive()}>
       <div class="font-mono flex flex-row items-center justify-between">
         {/*  Name */}
-        <div class="shrink-1 min-w-0 text-sm truncate text-ink-muted">
+        <div class="ph-no-capture shrink min-w-0 text-sm truncate text-ink-muted">
           {local.name}
         </div>
         {/* Tag */}
         <Show when={local.tagLabel}>
-          <div class="inline-flex items-center ml-2 px-0.5 text-xs bg-edge/15 text-ink border-1 border-edge/30 max-w-[240px] min-w-0">
-            <div class="flex-shrink-0 px-0.5">
+          <div class="inline-flex items-center ml-2 px-0.5 text-xs bg-edge text-ink border border-edge max-w-60 min-w-0">
+            <div class="shrink-0 px-0.5">
               <Show when={local.tagIcon}>
                 <CustomEntityIcon icon={local.tagIcon!} size="xs" />
               </Show>
@@ -128,11 +130,10 @@ const TopBar: Component<MessageTopBarProps> = (props) => {
             <span class="truncate">{local.tagLabel}</span>
           </div>
         </Show>
-        {/* Date */}
-        <Show when={local.timestamp}>
-          <div class="text-xs text-ink-muted">
-            {local.timestamp &&
-              formatDate(new Date(local.timestamp).getTime() / 1000)}
+        {/* Date - hidden when hovering since it shows above hover actions */}
+        <Show when={local.timestamp && !context.hover()}>
+          <div class="text-xs mobile:text-sm text-ink-muted min-w-0 shrink-2 truncate">
+            {local.timestamp && formatDate(local.timestamp)}
           </div>
         </Show>
       </div>
@@ -155,7 +156,7 @@ const Body: Component<MessageBodyProps> = (props) => {
         <div class="text-xs text-ink-muted font-mono">Message Deleted</div>
       }
     >
-      <div class="text-sm text-ink pr-4">{props.children}</div>
+      <div class="ph-no-capture text-sm text-ink pr-4">{props.children}</div>
     </Show>
   );
 };
@@ -175,7 +176,7 @@ export const NestedConnectorLines: Component<NestedConnectorLinesProps> = (
         class="absolute h-full border-l"
         classList={{
           'border-accent': props.isParentNewMessage,
-          'border-edge-muted': !props.isParentNewMessage,
+          'border-rail': !props.isParentNewMessage,
         }}
         style={{
           left: `calc(${i} * var(--thread-shift) + var(--left-of-connector))`,
@@ -185,7 +186,7 @@ export const NestedConnectorLines: Component<NestedConnectorLinesProps> = (
   }
 
   return (
-    <div class="absolute left-0 top-0 w-full h-full z-1 pointer-events-none">
+    <div class="absolute left-0 top-0 size-full z-user-highlight pointer-events-none">
       {NestedLines}
     </div>
   );
@@ -197,17 +198,17 @@ const Root: Component<MessageRootProps> = (props) => {
   const [hover, setHover] = createSignal(false);
   const [replySize, setReplySize] = createSignal<DOMRect>();
   const ctx: MessageContextValue = {
-    focused: props.focused,
-    isFirstMessage: props.isFirstMessage,
-    isLastMessage: props.isLastMessage,
-    isConsecutive: props.isConsecutive,
-    hoverActions: props.hoverActions,
-    threadDepth: props.threadDepth,
-    isFirstInThread: props.isFirstInThread,
-    isLastInThread: props.isLastInThread,
-    isDeleted: props.isDeleted,
-    hover: hover,
-    setHover: setHover,
+    focused: () => props.focused,
+    isFirstMessage: () => props.isFirstMessage,
+    isLastMessage: () => props.isLastMessage,
+    isConsecutive: () => props.isConsecutive,
+    hoverActions: () => props.hoverActions?.(),
+    threadDepth: () => props.threadDepth,
+    isFirstInThread: () => props.isFirstInThread,
+    isLastInThread: () => props.isLastInThread,
+    isDeleted: () => props.isDeleted,
+    hover,
+    setHover,
   };
 
   const replyHeight = createMemo(() => {
@@ -217,9 +218,11 @@ const Root: Component<MessageRootProps> = (props) => {
   return (
     <MessageContext.Provider value={ctx}>
       <div
-        class={`relative flex flex-row items-stretch w-full suppress-css-brackets [--thread-shift:23px] @sm:[--thread-shift:46px] [--user-icon-width:30px] @sm:[--user-icon-width:40px] [--left-of-connector:20px] @sm:[--left-of-connector:28px] [--left-of-user-icon:calc(var(--left-of-connector)-var(--user-icon-width)/2)] transition-colors duration-1000 ease`}
+        class="relative flex flex-row items-stretch w-full"
         classList={{
           'bg-accent': props.isTarget,
+          'bg-active': props.focused,
+          'bg-hover': hover(),
         }}
         onMouseEnter={() => setHover(true)}
         onMouseLeave={() => setHover(false)}
@@ -230,16 +233,13 @@ const Root: Component<MessageRootProps> = (props) => {
             isParentNewMessage={props.isParentNewMessage}
           />
         </Show>
-        <BozzyBracket
-          active={props.focused}
-          unfocusable={props.isTarget || props.unfocusable}
-          class="flex flex-row"
+        <div
+          class="flex flex-row flex-1 min-w-0"
           style={{
             'margin-bottom': props.isLastInThread //|| props.showReply?.()
               ? `${replyHeight()}px`
               : '0px',
           }}
-          hover={props.shouldHover || hover()}
         >
           {/* Message Wrapper w/ Main Connector Line */}
           <div
@@ -254,38 +254,52 @@ const Root: Component<MessageRootProps> = (props) => {
             data-message-body-id={props.id}
           >
             <div
-              class="relative flex-1 flex flex-col justify-start w-[calc(100%-28px)] min-w-0 pl-[var(--left-of-connector)]"
-              classList={{
-                'border-l': !props.hideConnectors,
-                'border-accent': props.isNewMessage ?? false,
-                'border-edge-muted': !props.isNewMessage,
-                'pt-4': !(
+              class={cn(
+                'relative flex flex-col pl-[calc(var(--user-icon-width)/2+var(--message-padding-x))] ml-(--left-of-connector)',
+                !props.hideConnectors &&
+                  (!props.isLastMessage || props.hasReplyInputBelow) &&
+                  'border-l',
+                props.isNewMessage ? 'border-accent' : 'border-rail',
+                !(
                   props.isConsecutive ||
                   props.isFirstMessage ||
                   props.isFirstInThread
-                ),
-                'pb-2': props.isLastMessage && !props.isLastInThread,
-                'pb-4': props.hasThreadChildren ?? false,
-              }}
-              style={{
-                'margin-left': `var(--left-of-connector)`,
-              }}
+                ) && 'pt-2',
+                props.isLastMessage && !props.hasReplyInputBelow && 'pb-4',
+                props.hasThreadChildren && 'pb-4'
+              )}
             >
               {/* User Icon */}
-              <div class="absolute -left-[.5px] -translate-x-1/2">
+              <div class="absolute left-0 -translate-x-1/2">
                 <Show when={!props.isConsecutive}>
                   <div class="relative">
                     <Show when={props.isFirstInThread}>
+                      {/* Slanted Line Connector */}
                       <div
-                        class="absolute border-b border-l border-edge-muted"
+                        class={cn(
+                          'absolute text-rail -z-1',
+                          props.isNewMessage && 'text-accent'
+                        )}
                         style={{
-                          left: `calc((var(--thread-shift) - var(--left-of-connector) + var(--left-of-user-icon) + 0.5px) * -1)`,
-                          top: '.5px',
-                          width: `calc(var(--thread-shift) - var(--left-of-connector) + var(--left-of-user-icon) + 0.5px)`,
-                          height: '50%',
-                          'border-bottom-left-radius': `calc(var(--thread-shift) / 2)`,
+                          left: `calc((var(--thread-shift) - var(--left-of-connector) + var(--left-of-user-icon) + 1px) * -1)`,
+                          bottom:
+                            'calc(var(--user-icon-width) / 2 - 0.0375 * var(--user-icon-width))',
+                          width: `calc(var(--thread-shift) - var(--left-of-connector) + var(--left-of-user-icon) + 3px)`,
                         }}
-                      />
+                      >
+                        <svg
+                          xmlns="http://www.w3.org/2000/svg"
+                          fill="none"
+                          viewBox="0 0 24 18"
+                          width="100%"
+                        >
+                          <path
+                            stroke="currentColor"
+                            vector-effect="non-scaling-stroke"
+                            d="M23 17 4 6.0303C2.5 5.1643.5 4 .5.5"
+                          />
+                        </svg>
+                      </div>
                     </Show>
                     <Show
                       when={props.customIcon || props.customIconTargetType}
@@ -326,18 +340,36 @@ const Root: Component<MessageRootProps> = (props) => {
               {props.children}
             </div>
           </div>
-        </BozzyBracket>
-        <Show when={props.hoverActions && !isTouchDevice()}>
+        </div>
+        <Show
+          when={
+            props.hoverActions &&
+            !isTouchDevice() &&
+            (hover() || !!props.shouldHover)
+          }
+        >
           <div
-            class="absolute right-2 -top-2 border border-edge bg-panel"
+            class="absolute right-0 -top-4 flex flex-col items-end z-tool-tip"
             classList={{
-              block: hover() || !!props.shouldHover,
-              hidden: !(hover() || !!props.shouldHover),
+              block: props.focused || !!props.shouldHover,
+              hidden: !(props.focused || !!props.shouldHover),
             }}
             onMouseEnter={() => setHover(true)}
             onMouseLeave={() => setHover(false)}
+            data-message-id={props.id}
           >
-            {props.hoverActions}
+            <Show when={props.timestamp}>
+              {(timestamp) => (
+                <div class="absolute top-0 -translate-y-full bg-panel pl-2 pt-2 text-xs text-ink-muted font-mono mb-0.5 select-text cursor-default">
+                  {formatDate(timestamp(), {
+                    showTime: true,
+                  })}
+                </div>
+              )}
+            </Show>
+            <div class="border border-edge bg-panel">
+              {props.hoverActions?.()}
+            </div>
           </div>
         </Show>
         <Show when={props.isLastInThread}>
@@ -351,23 +383,21 @@ const Root: Component<MessageRootProps> = (props) => {
               when={props.shouldShowThreadAppendInput}
               fallback={
                 <div
-                  class="w-min -translate-x-1/2 icon-plus allow-css-brackets"
-                  classList={{
-                    'pb-3': props.isLastInThread && props.isLastMessage,
-                  }}
+                  class="w-min -translate-x-1/2 icon-plus"
                   style={{
                     'margin-left': `calc(var(--thread-shift) + var(--left-of-connector))`,
                   }}
                   onMouseEnter={() => setHover(false)}
                 >
-                  <DeprecatedIconButton
-                    icon={IconPlus}
-                    theme="base"
-                    iconSize={16}
+                  <Button
                     onClick={props.onThreadAppend}
-                    border
                     tabIndex={0}
-                  />
+                    class="text-ink-muted flex flex-row justify-center items-center relative p-0 hover:bg-transparent active:border-transparent active:bg-transparent active:text-inherit hover:opacity-100"
+                  >
+                    <div class="border border-edge-muted bg-menu hover:bg-hover hover-transition-bg flex flex-row justify-center items-center mx-2 mb-2 size-(--user-icon-width) touch:min-h-(--user-icon-width) touch:min-w-(--user-icon-width)">
+                      <IconPlus class="size-1/2" />
+                    </div>
+                  </Button>
                 </div>
               }
             >
@@ -383,14 +413,35 @@ const Root: Component<MessageRootProps> = (props) => {
                 ref={(el) => props.setThreadAppendMountTarget?.(el)}
               >
                 <div
-                  class="absolute border-b border-l border-edge-muted"
+                  class="absolute border-l border-rail"
                   style={{
                     left: `calc((var(--user-icon-width) / 2) * -1)`,
-                    width: `calc(var(--user-icon-width) / 2)`,
-                    height: '50%',
-                    'border-bottom-left-radius': `calc(var(--thread-shift) / 2)`,
+                    height:
+                      'calc(50% - (var(--user-icon-width) / 2 + 1px) / 24 * 18 + 1px)',
                   }}
                 />
+
+                <div
+                  class="absolute text-rail -z-1"
+                  style={{
+                    left: `calc((var(--user-icon-width) / 2) * -1)`,
+                    bottom: '50%',
+                    width: `calc(var(--user-icon-width) / 2 + 1px)`,
+                  }}
+                >
+                  <svg
+                    xmlns="http://www.w3.org/2000/svg"
+                    fill="none"
+                    viewBox="0 0 24 18"
+                    width="100%"
+                  >
+                    <path
+                      stroke="currentColor"
+                      vector-effect="non-scaling-stroke"
+                      d="M23 17 4 6.0303C2.5 5.1643.5 4 .5.5"
+                    />
+                  </svg>
+                </div>
               </div>
             </Show>
           </div>

@@ -48,9 +48,7 @@ pub(crate) async fn fetch_google_public_keys(
     }
 
     if keys_map.is_empty() {
-        return Err(anyhow::anyhow!(
-            "No valid RSA keys found in Google JWKS response"
-        ));
+        anyhow::bail!("No valid RSA keys found in Google JWKS response");
     }
 
     Ok(GooglePublicKeys {
@@ -127,8 +125,6 @@ mod tests {
 
         let jwt = std::env::var("GOOGLE_TEST_JWT")
             .context("GOOGLE_TEST_JWT environment variable not set")?;
-
-        let expected_audience = gmail_client.audience.as_str();
 
         let claims = verify_google_jwt(&gmail_client, &jwt, public_keys.keys)?;
 

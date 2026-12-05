@@ -1,10 +1,11 @@
+import { useAnalytics } from '@app/component/analytics-context';
 import { updateUserAuth } from '@core/auth';
 import { redirectToEmailAuth } from '@core/auth/email';
 import { LoadingBlock } from '@core/component/LoadingBlock';
 import { toast } from '@core/component/Toast/Toast';
 import { useEmailLinks } from '@core/email-link';
 import { whenSettled } from '@core/util/whenSettled';
-import { updateUserInfo } from '@service-gql/client';
+import { invalidateAllAfterLogin } from '@queries/auth/user-info';
 import { useNavigate } from '@solidjs/router';
 import { onMount, Suspense } from 'solid-js';
 
@@ -17,7 +18,7 @@ export function makeEmailAuthComponents(params: EmailAuthParams) {
   return {
     EmailCallback: () => (
       <Suspense>
-        <EmailCallback successPath={params.successPath} />
+        <EmailSignupCallback successPath={params.successPath} />
       </Suspense>
     ),
     EmailSignUp: () => (
@@ -32,15 +33,25 @@ export function makeEmailAuthComponents(params: EmailAuthParams) {
   };
 }
 
-function EmailCallback(props: Pick<EmailAuthParams, 'successPath'>) {
+/**
+ * Handles the OAuth callback after a user signs up.
+ *
+ * Always navigates to the success path,
+ * showing a toast on failure to prevent users from getting stuck if email link init fails.
+ */
+function EmailSignupCallback(props: Pick<EmailAuthParams, 'successPath'>) {
   const navigate = useNavigate();
   const { query, initEmailLink } = useEmailLinks();
 
   const onSuccessfulAuth = async () => {
     await updateUserAuth();
-    await updateUserInfo();
+    await invalidateAllAfterLogin();
     const channel = new BroadcastChannel('auth');
     channel.postMessage({ type: 'login-success' });
+  };
+
+  const navigateToSuccess = () => {
+    navigate(props.successPath, { replace: true });
   };
 
   whenSettled(
@@ -48,9 +59,7 @@ function EmailCallback(props: Pick<EmailAuthParams, 'successPath'>) {
     async () => {
       const onSuccess = () => {
         onSuccessfulAuth();
-        navigate(props.successPath, {
-          replace: true,
-        });
+        navigateToSuccess();
       };
 
       await initEmailLink().match(onSuccess, (err) => {
@@ -58,14 +67,16 @@ function EmailCallback(props: Pick<EmailAuthParams, 'successPath'>) {
           onSuccess();
           return;
         }
-        toast.failure(
+        toast.alert(
           'Failed to connect email',
-          'Please email contact@macro.com'
+          'Select email permissions on sign-in to enable'
         );
+        navigateToSuccess();
       });
     },
     (error) => {
       toast.failure(error.message);
+      navigateToSuccess();
     }
   );
 
@@ -75,6 +86,11 @@ function EmailCallback(props: Pick<EmailAuthParams, 'successPath'>) {
 function EmailSignUp(props: EmailAuthParams) {
   const navigate = useNavigate();
   const { query: emailLinks } = useEmailLinks();
+  const analytics = useAnalytics();
+
+  onMount(() => {
+    analytics.pageView('signup');
+  });
 
   const withAppPrefix = (path: string) => `/app${path}`;
 

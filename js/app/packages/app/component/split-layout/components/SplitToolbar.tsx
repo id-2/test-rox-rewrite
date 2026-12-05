@@ -1,3 +1,4 @@
+import { cn } from '@ui';
 import {
   createRenderEffect,
   createSignal,
@@ -12,6 +13,7 @@ import { useSplitPanelOrThrow } from '../layoutUtils';
 
 export function SplitToolbar(props: { ref: Setter<HTMLDivElement | null> }) {
   const panel = useSplitPanelOrThrow();
+  const [preview] = panel.previewState;
   const [hasContent, setHasContent] = createSignal(false);
 
   const checkContent = () => {
@@ -37,23 +39,27 @@ export function SplitToolbar(props: { ref: Setter<HTMLDivElement | null> }) {
     onCleanup(() => observer.disconnect());
   });
 
+  // Hide toolbar when preview is open
+  // The preview panel renders blocks directly without using SplitContainer,
+  // so this only affects the main unified list toolbar
   return (
     <div
-      class="relative w-full flex items-center justify-between shrink-0"
-      classList={{
-        'h-10 px-1 border-b border-edge-muted/50': hasContent(),
-      }}
+      class={cn(
+        'relative w-full flex items-center justify-between shrink-0',
+        hasContent() && 'min-h-10.25 border-b border-edge-muted',
+        preview() && 'hidden'
+      )}
       data-split-toolbar
       ref={props.ref}
     >
       <div
-        class="flex h-full items-center flex-1"
+        class="flex-1 h-full flex items-center gap-0.5 px-2"
         ref={(ref) => {
           panel.layoutRefs.toolbarLeft = ref;
         }}
       />
       <div
-        class="flex h-full items-center"
+        class="flex h-full items-center gap-0.5 px-2"
         ref={(ref) => {
           panel.layoutRefs.toolbarRight = ref;
         }}
@@ -90,7 +96,13 @@ export function SplitToolbarLeft(
 
   return (
     <Show when={panel.layoutRefs.toolbarLeft}>
-      <Portal ref={setPortalRef} mount={panel.layoutRefs.toolbarLeft}>
+      <Portal
+        ref={(div) => {
+          setPortalRef(div);
+          div.style.display = 'contents';
+        }}
+        mount={panel.layoutRefs.toolbarLeft}
+      >
         {props.children}
       </Portal>
     </Show>
@@ -117,7 +129,13 @@ export function SplitToolbarRight(props: ParentProps<{ order?: number }>) {
   });
   return (
     <Show when={panel.layoutRefs.toolbarRight}>
-      <Portal ref={setPortalRef} mount={panel.layoutRefs.toolbarRight}>
+      <Portal
+        ref={(div) => {
+          setPortalRef(div);
+          div.style.display = 'contents';
+        }}
+        mount={panel.layoutRefs.toolbarRight}
+      >
         {props.children}
       </Portal>
     </Show>

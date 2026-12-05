@@ -11,14 +11,13 @@ use crate::{
         activity, annotations,
         documents::{
             self,
-            create_task::{CreateTaskRequest, CreateTaskResponse, PropertyInput},
             export_document::ExportDocumentResponse,
             permissions_token::{
                 create_permission_token::DocumentPermissionsTokenResponse,
                 validate_permissions_token::DocumentPermissionsTokenRequest,
             },
         },
-        health, history, instructions, pins,
+        entity, health, history, instructions, pins,
         projects::{
             self,
             delete_project::{ProjectDeleteResponse, ProjectDeleteResponseData},
@@ -32,8 +31,6 @@ use crate::{
     model::{
         request::{
             documents::{
-                copy::{CopyDocumentQueryParams, CopyDocumentRequest},
-                edit::EditDocumentRequestV2,
                 preview::GetBatchPreviewRequest,
                 save::{PreSaveDocumentRequest, SaveDocumentRequest},
                 user_document_view_location::UpsertUserDocumentViewLocationRequest,
@@ -65,7 +62,14 @@ use crate::{
         },
     },
 };
+use channels::inbound::axum_router::{
+    ApiChannelAttachment, ApiChannelAttachmentsPage, ApiChannelMessage, ApiChannelMessageKind,
+    ApiChannelMessagesPage, ApiChannelParticipant, ApiCountedReaction, ApiMessageAttachment,
+    ApiParticipantRole, ApiResolvedChannelMessage, ApiThreadInfo, ApiThreadReply,
+    ChannelMessageFilters,
+};
 use document_sub_type::DocumentSubType;
+use documents_hex::inbound::axum_router::{BranchNameResponse, ShortIdResponse};
 use model::document::response::{
     CreateDocumentRequest, CreateDocumentResponse, CreateDocumentResponseData,
     DocumentResponseMetadata,
@@ -100,12 +104,12 @@ use model::{
     version::DocumentStorageServiceApiVersion,
 };
 use models_permissions::share_permission::channel_share_permission::UpdateOperation;
+use models_soup::call_record::{SoupCallRecord, SoupCallRecordParticipant};
 use models_soup::chat::SoupChat;
 use models_soup::document::SoupDocument;
 use models_soup::email_thread::{
-    SoupAttachment, SoupContact, SoupEmailThreadPreview, SoupEmailThreadPreviewMetadata,
-    SoupEnrichedEmailThreadPreview, SoupLabel, SoupLabelListVisibility, SoupLabelType,
-    SoupMacroAttachment, SoupMessageListVisibility,
+    SoupAttachment, SoupContact, SoupEmailThreadPreview, SoupEnrichedEmailThreadPreview, SoupLabel,
+    SoupLabelListVisibility, SoupLabelType, SoupMessageListVisibility,
 };
 use models_soup::item::SoupItem;
 use models_soup::project::SoupProject;
@@ -135,19 +139,22 @@ use utoipa::OpenApi;
 
         // documents
         documents::get_user_documents::get_user_documents_handler,
-        documents::get_document::handler,
+        documents_hex::inbound::axum_router::get_document_handler,
         documents::get_document_version::handler,
-        documents::create_document::create_document_handler,
-        documents::copy_document::copy_document_handler,
+        documents_hex::inbound::axum_router::create_document_handler,
+        documents_hex::inbound::axum_router::copy_document_handler,
         documents::save_document::save_document_handler,
         documents::pre_save::presave_document_handler,
-        documents::edit_document::edit_document_handler_v2,
-        documents::delete_document::delete_document_handler,
+        documents_hex::inbound::axum_router::edit_document_handler,
+        documents_hex::inbound::axum_router::delete_document_handler,
         documents::delete_document::permanently_delete_document_handler,
         documents::get_document_list::get_document_list_handler,
         documents::get_document_permissions::get_document_permissions_handler_v2,
         documents::get_document_views::get_document_views_handler,
         documents::location::get_location_handler,
+        documents_hex::inbound::axum_router::get_location_v3_handler,
+        documents_hex::inbound::axum_router::get_branch_name_handler,
+        documents_hex::inbound::axum_router::get_short_id_handler,
         documents::simple_save::handler,
         documents::initialize_user_documents::handler,
         documents::get_batch_preview::get_batch_preview_handler,
@@ -155,7 +162,7 @@ use utoipa::OpenApi;
         documents::permissions_token::validate_permissions_token::handler,
         documents::revert_delete_document::handler,
         documents::export_document::handler,
-        documents::create_task::create_task_handler,
+        documents_hex::inbound::axum_router::create_task_handler,
 
         // instructions
         instructions::create_instructions::create_instructions_handler,
@@ -178,6 +185,28 @@ use utoipa::OpenApi;
         // items
         soup::inbound::axum_router::get_soup_handler,
         soup::inbound::axum_router::post_soup_handler,
+        soup::inbound::axum_router::post_soup_ast_handler,
+
+        // channels
+        channels::inbound::axum_router::get_channel_messages_handler,
+        channels::inbound::axum_router::post_channel_messages_handler,
+        channels::inbound::axum_router::get_thread_replies_handler,
+        channels::inbound::axum_router::resolve_channel_message_handler,
+        channels::inbound::axum_router::get_channel_attachments_handler,
+        channels::inbound::axum_router::get_channel_participants_handler,
+
+        // calls
+        call::inbound::axum_router::get_or_create_call_handler,
+        call::inbound::axum_router::check_active_call_handler,
+        call::inbound::axum_router::leave_or_end_call_handler,
+        call::inbound::axum_router::get_call_record_handler,
+        call::inbound::axum_router::edit_call_record_handler,
+        call::inbound::axum_router::edit_call_transcript_handler,
+        call::inbound::axum_router::delete_call_record_handler,
+        call::inbound::axum_router::toggle_share_with_team_handler,
+        call::inbound::axum_router::get_batch_call_record_preview_handler,
+        call::inbound::axum_router::webhook_handler,
+        call::inbound::axum_router::transcript_handler,
 
         // pins
         pins::add_pin::add_pin_handler,
@@ -201,6 +230,8 @@ use utoipa::OpenApi;
         projects::get_project::get_project_handler,
         projects::revert_delete_project::handler,
 
+        entity::get_entity_permission::handler,
+
         // threads
         threads::edit_thread::edit_thread_handler,
 
@@ -211,6 +242,12 @@ use utoipa::OpenApi;
         saved_views::delete_view_handler,
         saved_views::patch_view_handler,
         saved_views::exclude_default_view_handler,
+
+        // /github
+        github::inbound::github_sync_router::install_sync_handler,
+
+        // /internal/sync_service
+        sync_service_hex::inbound::axum_router::bulk_wakeup_handler
     ),
     components(
         schemas(
@@ -233,9 +270,9 @@ use utoipa::OpenApi;
             CreateDocumentRequest,
             CreateDocumentResponse,
             CreateDocumentResponseData, // Create document
-            CreateTaskRequest,
-            CreateTaskResponse,
-            PropertyInput,
+            documents_hex::domain::models::CreateTaskRequest,
+            documents_hex::domain::models::CreateTaskResponse,
+            documents_hex::domain::models::PropertyInput,
             models_properties::api::requests::SetPropertyValue,
             models_properties::shared::EntityReference,
             models_properties::shared::EntityType, // Quick create task
@@ -243,9 +280,11 @@ use utoipa::OpenApi;
             CreateBulkDocumentResponse, // Create document bulk
             GetDocumentListResult,
             GetDocumentSearchResponse, // Search document
-            CopyDocumentRequest,
-            CopyDocumentQueryParams, // Copy document
-            EditDocumentRequestV2, // Edit document
+            documents_hex::domain::models::CopyDocumentRequest,
+            documents_hex::domain::models::CopyDocumentQueryParams,
+            documents_hex::domain::models::CopyDocumentResponse, // Copy document
+            documents_hex::domain::models::EditDocumentServiceArgs,
+            documents_hex::inbound::axum_router::EditDocumentResponse, // Edit document
             UserDocumentsResponse,
             GetDocumentsResponse, // Get user documents
             GetDocumentProcessingResult,
@@ -290,14 +329,46 @@ use utoipa::OpenApi;
             SoupEnrichedEmailThreadPreview,
             SoupEmailThreadPreview,
             SoupAttachment,
-            SoupMacroAttachment,
             SoupContact,
-            SoupEmailThreadPreviewMetadata,
             SoupLabel,
             SoupLabelListVisibility,
             SoupMessageListVisibility,
             SoupLabelType,
             PostSoupRequest,
+
+            // Channels
+            ApiChannelMessagesPage,
+            ApiChannelMessage,
+            ApiThreadInfo,
+            ApiThreadReply,
+            ApiChannelMessageKind,
+            ApiResolvedChannelMessage,
+            ApiCountedReaction,
+            ApiMessageAttachment,
+            ApiChannelAttachmentsPage,
+            ApiChannelAttachment,
+            ApiChannelParticipant,
+            ApiParticipantRole,
+            ChannelMessageFilters,
+
+            // Calls
+            call::domain::models::CallTokenResponse,
+            call::domain::models::CallActiveResponse,
+            call::domain::models::LeaveCallResponse,
+            call::domain::models::TranscriptSegmentRequest,
+            call::domain::models::CallRecord,
+            call::domain::models::CallRecordParticipant,
+            call::domain::models::CallRecordTranscriptSegment,
+            call::domain::models::EditCallRecordRequest,
+            call::domain::models::EditCallTranscriptRequest,
+            call::domain::models::CustomSpeakerAssignment,
+            call::domain::models::CallRecordPreview,
+            call::domain::models::CallRecordPreviewData,
+            call::domain::models::WithCallId,
+            call::domain::models::GetBatchCallRecordPreviewRequest,
+            call::domain::models::GetBatchCallRecordPreviewResponse,
+            SoupCallRecord,
+            SoupCallRecordParticipant,
 
             DocumentSubType,
 
@@ -308,6 +379,9 @@ use utoipa::OpenApi;
             models_permissions::share_permission::UpdateSharePermissionRequestV2, // Share permission
             models_permissions::share_permission::channel_share_permission::ChannelSharePermission,
             models_permissions::share_permission::channel_share_permission::UpdateChannelSharePermission, // Channel share permissions
+            entity::get_entity_permission::EntityPermissionResponse,
+            entity_access::domain::models::EntityPermission,
+            entity_access::domain::models::ParticipantRole,
 
             // Chat
             Chat,
@@ -347,6 +421,12 @@ use utoipa::OpenApi;
 
             CreateViewRequest,
             ExcludeDefaultViewRequest,
+            BranchNameResponse,
+            ShortIdResponse,
+
+            // Sync service
+            sync_service_hex::domain::models::BulkWakeupRequest,
+            sync_service_hex::domain::models::BulkWakeupResponse,
         ),
     ),
     tags(

@@ -4,11 +4,10 @@ import {
 } from '@block-canvas/signal/fileDrop';
 import { useRenderState } from '@block-canvas/store/RenderState';
 import { vec2 } from '@block-canvas/util/vector2';
-import { withAnalytics } from '@coparse/analytics';
-import { DeprecatedIconButton } from '@core/component/DeprecatedIconButton';
 import { EntityIcon } from '@core/component/EntityIcon';
 import { FileDropOverlay } from '@core/component/FileDropOverlay';
 import { DropdownMenuContent } from '@core/component/Menu';
+import { LabelAndHotKey } from '@core/component/Tooltip';
 import {
   blockAcceptsFileExtension,
   blockNameToFileExtensions,
@@ -25,7 +24,8 @@ import { DropdownMenu } from '@kobalte/core/dropdown-menu';
 import UploadSimple from '@phosphor-icons/core/bold/upload-simple-bold.svg?component-solid';
 import Image from '@phosphor-icons/core/regular/image.svg?component-solid';
 //import { copiedFile } from "@core/state/clipboard";
-import { useHistory } from '@service-storage/history';
+import { useHistoryQuery } from '@queries/history/history';
+import { Button } from '@ui';
 import { createMemo, createSignal, Show } from 'solid-js';
 import { VList } from 'virtua/solid';
 import { Tools } from '../constants';
@@ -48,7 +48,6 @@ function ItemOption(props: { media: MediaItem }) {
   const setSelectedImage = selectedImageSignal.set;
   const toolManager = useToolManager();
   const select = useSelect();
-  const { track, TrackingEvents } = withAnalytics();
 
   const selectItem = (e: MouseEvent | TouchEvent) => {
     e.stopPropagation();
@@ -57,9 +56,6 @@ function ItemOption(props: { media: MediaItem }) {
     setSelectedImage({
       type: props.media.fileType,
       id: props.media.id,
-    });
-    track(TrackingEvents.BLOCKCANVAS.IMAGES.DSSIMAGE, {
-      method: 'dropdown click',
     });
     toolManager.setSelectedTool(Tools.Image);
   };
@@ -82,9 +78,8 @@ export function MediaSelector() {
   const mediaTypes: MediaType[] = ENABLE_CANVAS_VIDEO
     ? ['image', 'video']
     : ['image'];
-  const history = useHistory();
+  const historyQuery = useHistoryQuery();
   //const copiedFileID = copiedFile();
-  const { track, TrackingEvents } = withAnalytics();
   const select = useSelect();
   const { handleFileDrop } = useCanvasFileDrop();
   const [isDragging, setIsDragging] = canvasDraggingSignal;
@@ -117,7 +112,7 @@ export function MediaSelector() {
 
   const userMediaFiles = createMemo(() => {
     const mediaFiles: MediaItem[] = [];
-    for (const item of history()) {
+    for (const item of historyQuery.data ?? []) {
       for (const mediaType of mediaTypes) {
         if (
           item.type === 'document' &&
@@ -142,12 +137,14 @@ export function MediaSelector() {
       onOpenChange={setImageSelectorOpen}
     >
       <DropdownMenu.Trigger class="dropdown-menu__trigger">
-        <DeprecatedIconButton
-          tooltip={{ label: 'Media' }}
-          theme="clear"
-          icon={Image}
+        <Button
+          variant="ghost"
+          size="icon-md"
+          tooltip={<LabelAndHotKey label="Media" />}
           tabIndex={-1}
-        />
+        >
+          <Image />
+        </Button>
       </DropdownMenu.Trigger>
       <DropdownMenu.Portal>
         <DropdownMenuContent
@@ -161,9 +158,6 @@ export function MediaSelector() {
               onDragStart: () => setIsDragging(true),
               onDragEnd: () => setIsDragging(false),
               onDrop: (files) => {
-                track(TrackingEvents.BLOCKCANVAS.IMAGES.STATICIMAGE, {
-                  method: 'drag to dropdown',
-                });
                 handleFileDrop(files, centerVec());
                 setImageSelectorOpen(false);
               },
@@ -179,7 +173,7 @@ export function MediaSelector() {
             </Show>
             <DropdownMenu.Item closeOnSelect={false}>
               <div
-                class="w-72 flex flex-row select-none items-center gap-1 "
+                class="w-72 flex flex-row select-none items-center gap-1"
                 onmousedown={(e) => {
                   e.stopPropagation();
                   e.preventDefault();
@@ -192,20 +186,17 @@ export function MediaSelector() {
                 }}
               >
                 <div
-                  class="w-full hidden sm:flex p-2 mb-1 bg-edge/15 hover:bg-accent/15 hover-transition-bg transition-colors items-center justify-center gap-2"
+                  class="w-full hidden sm:flex p-2 mb-1 bg-edge hover:bg-accent/15 hover-transition-bg transition-colors items-center justify-center gap-2"
                   use:fileSelector={{
                     acceptedFileExtensions: acceptedFileExtensions,
                     acceptedMimeTypes: acceptedMimeTypes,
                     onSelect: (files: File[]) => {
-                      track(TrackingEvents.BLOCKCANVAS.IMAGES.STATICIMAGE, {
-                        method: 'click dropdown button',
-                      });
                       handleFileDrop(files, centerVec());
                       setImageSelectorOpen(false);
                     },
                   }}
                 >
-                  <UploadSimple class="w-3.5 h-3.5 shrink-0 text-accent-ink" />
+                  <UploadSimple class="size-3.5 shrink-0 text-accent-ink" />
                   <span class="text-sm font-medium text-accent-ink">
                     Upload File
                   </span>

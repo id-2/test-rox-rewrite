@@ -1,10 +1,10 @@
+use axum::Json;
 use axum::extract::{FromRef, FromRequestParts, Path, State};
 use axum::http::StatusCode;
 use axum::http::request::Parts;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, patch, post};
 use axum::{Extension, Router, routing::get};
-use axum::{Json, async_trait};
 use model::response::ErrorResponse;
 use model::user::UserContext;
 use saved_views::{ExcludedDefaultViewStorage, PgViewStorage, ViewStorage};
@@ -23,8 +23,8 @@ pub fn router() -> Router<ApiContext> {
     Router::new()
         .route("/", get(get_views_handler))
         .route("/", post(create_view_handler))
-        .route("/:saved_view_id", delete(delete_view_handler))
-        .route("/:saved_view_id", patch(patch_view_handler))
+        .route("/{saved_view_id}", delete(delete_view_handler))
+        .route("/{saved_view_id}", patch(patch_view_handler))
         .route("/exclude_default", post(exclude_default_view_handler))
 }
 
@@ -48,7 +48,7 @@ impl IntoResponse for SavedViewErr {
                 (
                     StatusCode::INTERNAL_SERVER_ERROR,
                     Json(ErrorResponse {
-                        message: &self.to_string(),
+                        message: self.to_string().into(),
                     }),
                 )
                     .into_response()
@@ -56,20 +56,24 @@ impl IntoResponse for SavedViewErr {
             SavedViewErr::Unauthorized => (
                 StatusCode::UNAUTHORIZED,
                 Json(ErrorResponse {
-                    message: &self.to_string(),
+                    message: self.to_string().into(),
                 }),
             )
                 .into_response(),
             SavedViewErr::NotFound => (
                 StatusCode::NOT_FOUND,
                 Json(ErrorResponse {
-                    message: &self.to_string(),
+                    message: self.to_string().into(),
                 }),
             )
                 .into_response(),
-            SavedViewErr::BadRequest(message) => {
-                (StatusCode::BAD_REQUEST, Json(ErrorResponse { message })).into_response()
-            }
+            SavedViewErr::BadRequest(message) => (
+                StatusCode::BAD_REQUEST,
+                Json(ErrorResponse {
+                    message: (*message).into(),
+                }),
+            )
+                .into_response(),
         }
     }
 }
@@ -112,7 +116,6 @@ async fn authorize_view_access(
 #[derive(Debug)]
 struct SavedViewOwner(pub UserContext);
 
-#[async_trait]
 impl<S> FromRequestParts<S> for SavedViewOwner
 where
     S: Send + Sync,
@@ -222,7 +225,7 @@ struct SavedViewParams {
 #[utoipa::path(
     tag = "saved_views",
     delete,
-    path = "/saved_views",
+    path = "/saved_views/{saved_view_id}",
     params(
         ("saved_view_id" = String, Path, description = "The id of the saved view to delete")
     ),

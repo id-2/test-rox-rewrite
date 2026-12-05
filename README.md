@@ -1,7 +1,10 @@
 <div align="center">
 <a target="_blank" href="https://macro.com">
-<img width="1417" height="433" alt="Frame 1597878967" src="https://github.com/user-attachments/assets/83a5213b-a5e1-4b35-9bd6-bbfcf29ffce5" />
+<img width="1414" height="314" alt="Frame 2 (1)" src="https://github.com/user-attachments/assets/48250880-b1cf-4e18-bcaf-f314be1d1bfb" />
 </a>
+
+
+  
 <p align="center">
   Extremely fast email, messaging, tasks and docs @linked together in one system.
 </div>
@@ -168,19 +171,17 @@ For feature requests, please email contact@macro.com
 We're hiring! If you're interested in working on macro, please email teo@macro.com
 
 
-# License
-
-All rights reserved.
-The contents of this repository are provided for viewing purposes only.
-You may not use, copy, modify, distribute, or create derivative works from this code without explicit written permission from Macro.
-
-## PROJECT DIRECTION
-
-We intend to open-source most of the codebase under a copy-left license in the future, with a separate Enterprise Edition (EE) component. We’re actively exploring the best way to do this while preserving a high-quality commercial product and a sustainable ecosystem.
-
 ## CONTRIBUTIONS
 
-We’re not accepting external contributions yet.
-Feel free to explore the code and follow progress, but please do not submit PRs or attempt to reuse the code at this time.
+Email contribute@macro.com to join the community.
 
-See [LICENSE](https://github.com/macro-inc/macro/blob/main/LICENSE) for details.
+
+## Star History
+
+<a href="https://www.star-history.com/?repos=macro-inc%2Fmacro&type=date&legend=top-left">
+ <picture>
+   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=macro-inc/macro&type=date&theme=dark&legend=top-left" />
+   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=macro-inc/macro&type=date&legend=top-left" />
+   <img alt="Star History Chart" src="https://api.star-history.com/chart?repos=macro-inc/macro&type=date&legend=top-left" />
+ </picture>
+</a>

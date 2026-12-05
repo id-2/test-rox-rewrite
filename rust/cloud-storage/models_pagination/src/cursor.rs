@@ -30,6 +30,46 @@ impl<T, U> Paginated<T, U> {
     }
 }
 
+impl<T, I, S: Sortable, F> PaginatedCursor<T, I, S, F>
+where
+    T: Identify<Id = I>,
+    I: Serialize,
+    S: Serialize,
+    CursorVal<S>: Serialize,
+    F: Serialize,
+{
+    /// Ensures a cursor is present as long as items is non-empty.
+    /// Useful when post-processing (e.g. CROSS JOIN LATERAL) may have filtered
+    /// rows after the initial limit, making the standard "len < limit means
+    /// last page" heuristic unreliable.
+    pub fn ensure_cursor(
+        self,
+        limit: usize,
+        mut cb: impl FnMut(&T) -> CursorVal<S>,
+        filter: F,
+    ) -> Self {
+        if self.next_cursor.is_some() || self.items.is_empty() {
+            return self;
+        }
+
+        let next_cursor = self
+            .items
+            .last()
+            .map(|last| Cursor {
+                id: last.id(),
+                limit,
+                val: cb(last),
+                filter,
+            })
+            .map(Base64Str::encode_json);
+
+        Paginated {
+            items: self.items,
+            next_cursor,
+        }
+    }
+}
+
 /// Top level cursor information encodes all the required information for paginating by [Cursor]
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct Cursor<Id, C, F> {
@@ -44,6 +84,25 @@ pub struct Cursor<Id, C, F> {
 
     /// the value we are filtering on
     pub filter: F,
+}
+
+impl<Id, C, F> Cursor<Id, C, F> {
+    /// maps the filter from one type to another
+    pub fn map_filter<Fn: FnOnce(F) -> F2, F2>(self, cb: Fn) -> Cursor<Id, C, F2> {
+        let Cursor {
+            id,
+            limit,
+            val,
+            filter,
+        } = self;
+
+        Cursor {
+            id,
+            limit,
+            val,
+            filter: cb(filter),
+        }
+    }
 }
 
 /// Type alias for a [Cursor] with a [CursorVal] which is [Sortable]
@@ -456,6 +515,27 @@ impl<I, T: Sortable, F> Query<I, T, F> {
                 val,
                 filter: cb(filter),
             }),
+        }
+    }
+    /// maps this filter type into another one via a callback fn.
+    /// This is analagous to [Option::map] over just the filter generic type
+    pub fn try_map_filter<Cb, F2, E>(self, cb: Cb) -> Result<Query<I, T, F2>, E>
+    where
+        Cb: FnOnce(F) -> Result<F2, E>,
+    {
+        match self {
+            Query::Sort(a, b) => Ok(Query::Sort(a, cb(b)?)),
+            Query::Cursor(Cursor {
+                id,
+                limit,
+                val,
+                filter,
+            }) => Ok(Query::Cursor(Cursor {
+                id,
+                limit,
+                val,
+                filter: cb(filter)?,
+            })),
         }
     }
 

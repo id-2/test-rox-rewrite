@@ -1,9 +1,27 @@
-use crate::NotificationEventType;
 use doppleganger::Doppleganger;
-use macro_user_id::user_id::MacroUserIdStr;
+pub use invite_email::{ChannelInviteMetadata, InviteToTeamMetadata};
+use macro_user_id::cowlike::CowLike;
+use macro_user_id::{email::ReadEmailParts, user_id::MacroUserIdStr};
+use mention_utils::parse::{ParsedXmlText, PlainTextFormatter, XmlFormatter};
+use model_entity::Entity;
 use model_entity::EntityType;
-use serde::{Deserialize, Serialize, de::DeserializeOwned};
+pub use notification::domain::models::NotificationTitle;
+use notification::domain::models::{
+    NotifCollapseKey, Notification, NotificationExtIos,
+    apple::{APNSPushNotification, AlertDictionary, Aps, PushNotificationData},
+};
+use rootcause::Report;
+use rootcause::report;
+use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
+use uuid::Uuid;
+
+#[derive(Debug, Clone, ToSchema, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AiResponseMetadata {
+    pub summary: String,
+    pub message_id: String,
+}
 
 #[derive(Debug, Clone, Copy, ToSchema, Doppleganger, Serialize, Deserialize)]
 #[dg(backward = models_comms::channel::ChannelType)]
@@ -17,6 +35,8 @@ pub enum ChannelType {
     Private,
     #[serde(alias = "DirectMessage", alias = "direct_message")]
     DirectMessage,
+    #[serde(alias = "Team", alias = "team")]
+    Team,
 }
 
 impl ChannelType {
@@ -26,6 +46,7 @@ impl ChannelType {
             ChannelType::Organization => models_comms::channel::ChannelType::Organization,
             ChannelType::Private => models_comms::channel::ChannelType::Private,
             ChannelType::DirectMessage => models_comms::channel::ChannelType::DirectMessage,
+            ChannelType::Team => models_comms::channel::ChannelType::Team,
         }
     }
 }
@@ -43,17 +64,6 @@ pub struct CommonChannelMetadata {
     pub channel_name: String,
 }
 
-/// Metadata for when a user is invited to a channel
-#[derive(Serialize, Deserialize, Debug, Clone, ToSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct ChannelInviteMetadata {
-    #[serde(alias = "invited_by")]
-    #[schema(value_type = String)]
-    pub invited_by: MacroUserIdStr<'static>,
-    #[serde(flatten)]
-    pub common: CommonChannelMetadata,
-}
-
 #[derive(Serialize, Deserialize, Debug, Clone, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ChannelMessageSendMetadata {
@@ -69,8 +79,13 @@ pub struct ChannelMessageSendMetadata {
     /// The message id
     #[serde(alias = "message_id")]
     pub message_id: String,
+    /// Whether the message includes attachments.
+    #[serde(skip)]
+    pub has_attachments: bool,
     #[serde(flatten)]
     pub common: CommonChannelMetadata,
+    #[serde(default)]
+    pub sender_profile_picture_url: Option<String>,
 }
 
 /// Metadata for when a item is shared with a user
@@ -97,48 +112,6 @@ pub struct ItemSharedMetadata {
     pub permission_level: Option<String>,
 }
 
-/// Metadata for when a item is shared with an organization
-#[derive(Serialize, Deserialize, Debug, Clone, ToSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct ItemSharedOrganizationMetadata {
-    /// List of user IDs that the item is shared with
-    #[serde(alias = "org_user_ids")]
-    pub org_user_ids: Vec<String>,
-    /// The type of item being shared
-    #[serde(alias = "item_type")]
-    pub item_type: EntityType,
-    /// The name/title of the shared item (optional)
-    #[serde(alias = "item_id")]
-    pub item_id: String,
-    /// The name/title of the shared item
-    #[serde(alias = "item_name")]
-    pub item_name: Option<String>,
-    /// The user who shared the item
-    #[serde(alias = "shared_by")]
-    #[schema(value_type = String)]
-    pub shared_by: MacroUserIdStr<'static>,
-    /// Permission level granted (read, write, admin, etc.)
-    #[serde(alias = "permission_level")]
-    pub permission_level: Option<String>,
-}
-
-#[derive(Serialize, Deserialize, Debug, Clone, ToSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct InviteToTeamMetadata {
-    /// The name of the team being invited to
-    #[serde(alias = "team_name")]
-    pub team_name: String,
-    /// The unique identifier of the team
-    #[serde(alias = "team_id")]
-    pub team_id: String,
-    /// The user who sent the invitation
-    #[serde(alias = "invited_by")]
-    #[schema(value_type = String)]
-    pub invited_by: MacroUserIdStr<'static>,
-    /// Role/permission level in the team
-    pub role: Option<String>,
-}
-
 #[derive(Serialize, Deserialize, Debug, Clone, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ChannelMentionMetadata {
@@ -148,12 +121,17 @@ pub struct ChannelMentionMetadata {
     /// The message content
     #[serde(alias = "message_content")]
     pub message_content: String,
+    /// Whether the message includes attachments.
+    #[serde(skip)]
+    pub has_attachments: bool,
     /// the id of the thread
     #[serde(skip_serializing_if = "Option::is_none")]
     #[serde(alias = "thread_id")]
     pub thread_id: Option<String>,
     #[serde(flatten)]
     pub common: CommonChannelMetadata,
+    #[serde(default)]
+    pub sender_profile_picture_url: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, ToSchema)]
@@ -172,10 +150,29 @@ pub struct ChannelReplyMetadata {
     /// The message content
     #[serde(alias = "message_content")]
     pub message_content: String,
+    /// Whether the message includes attachments.
+    #[serde(skip)]
+    pub has_attachments: bool,
+    /// The user who sent the root message of the thread
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(alias = "thread_parent_sender_id")]
+    #[schema(value_type = Option<String>)]
+    pub thread_parent_sender_id: Option<MacroUserIdStr<'static>>,
     #[serde(flatten)]
     pub common: CommonChannelMetadata,
+    #[serde(default)]
+    pub sender_profile_picture_url: Option<String>,
 }
 
+/// The sub type of a document in a notification.
+/// Serializes as `{ "type": "task" }` matching the storage service pattern.
+#[derive(Serialize, Deserialize, Debug, Clone, ToSchema, PartialEq, Eq)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum NotificationDocumentSubType {
+    Task,
+}
+
+/// Someone mentioned a document in a channel
 #[derive(Serialize, Deserialize, Debug, Clone, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct DocumentMentionMetadata {
@@ -188,9 +185,12 @@ pub struct DocumentMentionMetadata {
     /// The file type of the document
     #[serde(alias = "file_type")]
     pub file_type: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[serde(flatten)]
-    pub metadata: Option<serde_json::Value>,
+    /// The sub type of the document (e.g. task)
+    #[serde(alias = "sub_type")]
+    #[serde(default)]
+    pub sub_type: Option<NotificationDocumentSubType>,
+    #[serde(default)]
+    pub sender_profile_picture_url: Option<String>,
 }
 
 impl From<DocumentMentionMetadata> for serde_json::Value {
@@ -211,6 +211,160 @@ pub struct NewEmailMetadata {
     pub snippet: String,
 }
 
+impl notification::domain::models::Notification for NewEmailMetadata {
+    const TYPE_NAME: &'static str = "new_email";
+}
+
+impl NotificationTitle for NewEmailMetadata {
+    fn format_title(
+        &self,
+        _sender_id: Option<MacroUserIdStr<'_>>,
+    ) -> Result<String, rootcause::Report> {
+        Ok(self.subject.clone())
+    }
+
+    fn format_body(
+        &self,
+        _sender_id: Option<MacroUserIdStr<'_>>,
+    ) -> Result<String, rootcause::Report> {
+        Ok(self.snippet.clone())
+    }
+}
+
+impl notification::domain::models::Notification for AiResponseMetadata {
+    const TYPE_NAME: &'static str = "ai_response";
+}
+
+impl notification::domain::models::Notification for ChannelMessageSendMetadata {
+    const TYPE_NAME: &'static str = "channel_message_send";
+}
+
+impl notification::domain::models::Notification for ChannelMentionMetadata {
+    const TYPE_NAME: &'static str = "channel_mention";
+}
+
+impl notification::domain::models::Notification for ChannelReplyMetadata {
+    const TYPE_NAME: &'static str = "channel_message_reply";
+}
+
+impl notification::domain::models::Notification for DocumentMentionMetadata {
+    const TYPE_NAME: &'static str = "document_mention";
+}
+
+impl NotificationTitle for ChannelMentionMetadata {
+    fn format_title(
+        &self,
+        sender_id: Option<MacroUserIdStr<'_>>,
+    ) -> Result<String, rootcause::Report> {
+        let sender =
+            sender_id.ok_or_else(|| report!("Expected sender id to exist for {:?}", &self))?;
+        Ok(match self.common.channel_type {
+            ChannelType::DirectMessage => {
+                format!("{} mentioned you", sender.email_part().local_part())
+            }
+            _ => format!(
+                "{} mentioned you in #{}",
+                sender.email_part().local_part(),
+                self.common.channel_name
+            ),
+        })
+    }
+
+    fn format_body(
+        &self,
+        _sender_id: Option<MacroUserIdStr<'_>>,
+    ) -> Result<String, rootcause::Report> {
+        parse_message_plain_text_or_attachment(&self.message_content, self.has_attachments)
+    }
+}
+
+impl NotificationTitle for DocumentMentionMetadata {
+    fn format_title(
+        &self,
+        sender_id: Option<MacroUserIdStr<'_>>,
+    ) -> Result<String, rootcause::Report> {
+        let sender =
+            sender_id.ok_or_else(|| report!("Expected sender id to exist for {:?}", &self))?;
+        let sender = sender.0.email_part().email_str().to_string();
+        Ok(format!("{sender} sent a document",))
+    }
+
+    fn format_body(
+        &self,
+        _sender_id: Option<MacroUserIdStr<'_>>,
+    ) -> Result<String, rootcause::Report> {
+        let file_type_str = self.file_type.as_deref().unwrap_or("");
+        Ok(format!("{}.{}", self.document_name, file_type_str))
+    }
+}
+
+impl NotificationTitle for ChannelMessageSendMetadata {
+    fn format_title(
+        &self,
+        _sender_id: Option<MacroUserIdStr<'_>>,
+    ) -> Result<String, rootcause::Report> {
+        let title = match self.common.channel_type {
+            ChannelType::DirectMessage => self.sender.email_part().local_part().to_string(),
+            _ => format!(
+                "{} <{}>",
+                self.sender.email_part().local_part(),
+                self.common.channel_name
+            ),
+        };
+        Ok(title)
+    }
+
+    fn format_body(
+        &self,
+        _sender_id: Option<MacroUserIdStr<'_>>,
+    ) -> Result<String, rootcause::Report> {
+        parse_message_plain_text_or_attachment(&self.message_content, self.has_attachments)
+    }
+}
+
+impl NotificationTitle for MentionedInDocumentCommentMetadata {
+    fn format_title(
+        &self,
+        sender_id: Option<MacroUserIdStr<'_>>,
+    ) -> Result<String, rootcause::Report> {
+        let sender =
+            sender_id.ok_or_else(|| report!("Expected sender id to exist for {:?}", &self))?;
+        let email = sender.0.email_part();
+        let sender = email.email_str();
+        let title = match &self.file_type {
+            Some(ft) => format!("{sender} mentioned you in {}.{ft}", self.document_name),
+            None => format!("{sender} mentioned you in {}", self.document_name),
+        };
+        Ok(title)
+    }
+
+    fn format_body(
+        &self,
+        _sender_id: Option<MacroUserIdStr<'_>>,
+    ) -> Result<String, rootcause::Report> {
+        parse_message_plain_text(&self.text)
+    }
+}
+
+impl NotificationTitle for ChannelReplyMetadata {
+    fn format_title(
+        &self,
+        sender_id: Option<MacroUserIdStr<'_>>,
+    ) -> Result<String, rootcause::Report> {
+        let sender =
+            sender_id.ok_or_else(|| report!("Expected sender id to exist for {:?}", &self))?;
+
+        Ok(format!("Reply from {}", sender.0.email_part().email_str()))
+    }
+
+    fn format_body(
+        &self,
+        _sender_id: Option<MacroUserIdStr<'_>>,
+    ) -> Result<String, rootcause::Report> {
+        parse_message_plain_text_or_attachment(&self.message_content, self.has_attachments)
+    }
+}
+
 /// Metadata for when a user is assigned to a task
 #[derive(Serialize, Deserialize, Debug, Clone, ToSchema)]
 #[serde(rename_all = "camelCase")]
@@ -225,52 +379,395 @@ pub struct TaskAssignedMetadata {
     #[serde(alias = "assigned_by")]
     #[schema(value_type = String)]
     pub assigned_by: MacroUserIdStr<'static>,
+    #[serde(default)]
+    pub sender_profile_picture_url: Option<String>,
 }
 
-pub trait NotificationMetadata: Serialize + DeserializeOwned + Clone + Sized {
-    fn event_type() -> NotificationEventType;
-
-    fn to_json(&self) -> Option<serde_json::Value> {
-        serde_json::to_value(self).ok()
-    }
-
-    fn from_json(value: serde_json::Value) -> Option<Self> {
-        serde_json::from_value(value).ok()
-    }
+/// Helper to parse XML message content to plain text, returning None on failure.
+fn parse_message_plain_text(content: &str) -> Result<String, Report> {
+    let parsed = ParsedXmlText::parse(content)?;
+    Ok(PlainTextFormatter::format_xml_text(parsed).0)
 }
 
-macro_rules! impl_notification_metadata {
-    ($metadata_type:ty, $event_type:expr) => {
-        impl NotificationMetadata for $metadata_type {
-            fn event_type() -> NotificationEventType {
-                $event_type
-            }
-        }
+fn parse_message_plain_text_or_attachment(
+    content: &str,
+    has_attachments: bool,
+) -> Result<String, Report> {
+    let mut text = parse_message_plain_text(content)?;
+    let attached_items = "[attached items]";
+    if has_attachments && text.trim().is_empty() {
+        return Ok(attached_items.to_string());
+    }
+    if has_attachments {
+        text.push('\n');
+        text.push_str(attached_items);
+    }
+    Ok(text)
+}
+
+/// Helper to create an alert-style APNS notification with title and body.
+fn alert_apns<T: NotificationTitle>(
+    notif: &T,
+    sender_id: Option<MacroUserIdStr<'_>>,
+    notification_id: Uuid,
+    sender_profile_picture_url: Option<String>,
+) -> Result<APNSPushNotification<PushNotificationData>, Report> {
+    let title = notif.format_title(sender_id.as_ref().map(CowLike::copied))?;
+    let body = notif.format_body(sender_id)?;
+
+    let mutable_content = if sender_profile_picture_url.is_some() {
+        Some(1)
+    } else {
+        None
     };
+    Ok(APNSPushNotification {
+        aps: Aps {
+            alert: Some(notification::domain::models::apple::Alert::Dictionary(
+                AlertDictionary {
+                    title: Some(title),
+                    body: Some(body),
+                    ..Default::default()
+                },
+            )),
+            mutable_content,
+            ..Default::default()
+        },
+        push_notification_data: PushNotificationData {
+            notification_id,
+            sender_profile_picture_url,
+        },
+    })
 }
 
-impl_notification_metadata!(ChannelInviteMetadata, NotificationEventType::ChannelInvite);
-impl_notification_metadata!(
-    ChannelMessageSendMetadata,
-    NotificationEventType::ChannelMessageSend
-);
-impl_notification_metadata!(ItemSharedMetadata, NotificationEventType::ItemSharedUser);
-impl_notification_metadata!(
-    ItemSharedOrganizationMetadata,
-    NotificationEventType::ItemSharedOrganization
-);
-impl_notification_metadata!(InviteToTeamMetadata, NotificationEventType::InviteToTeam);
-impl_notification_metadata!(
-    ChannelMentionMetadata,
-    NotificationEventType::ChannelMention
-);
-impl_notification_metadata!(
-    DocumentMentionMetadata,
-    NotificationEventType::DocumentMention
-);
-impl_notification_metadata!(
-    ChannelReplyMetadata,
-    NotificationEventType::ChannelMessageReply
-);
-impl_notification_metadata!(NewEmailMetadata, NotificationEventType::NewEmail);
-impl_notification_metadata!(TaskAssignedMetadata, NotificationEventType::TaskAssigned);
+impl NotificationTitle for AiResponseMetadata {
+    fn format_title(
+        &self,
+        _sender_id: Option<MacroUserIdStr<'_>>,
+    ) -> Result<String, rootcause::Report> {
+        Ok("AI Response".to_string())
+    }
+
+    fn format_body(
+        &self,
+        _sender_id: Option<MacroUserIdStr<'_>>,
+    ) -> Result<String, rootcause::Report> {
+        Ok(self.summary.clone())
+    }
+}
+
+impl NotificationExtIos for AiResponseMetadata {
+    type NotifData = ::notification::domain::models::apple::PushNotificationData;
+    fn collapse_key(&self, _entity: &Entity<'_>) -> NotifCollapseKey {
+        NotifCollapseKey::new(&self.message_id)
+    }
+
+    fn as_apns<'a>(
+        &self,
+        sender_id: Option<MacroUserIdStr<'a>>,
+        _entity: &Entity<'_>,
+        notification_id: Uuid,
+    ) -> Option<APNSPushNotification<Self::NotifData>> {
+        alert_apns(self, sender_id, notification_id, None).ok()
+    }
+}
+
+impl NotificationExtIos for ChannelMessageSendMetadata {
+    type NotifData = ::notification::domain::models::apple::PushNotificationData;
+
+    fn collapse_key(&self, _entity: &Entity<'_>) -> NotifCollapseKey {
+        NotifCollapseKey::new(&self.message_id)
+    }
+
+    fn as_apns<'a>(
+        &self,
+        sender_id: Option<MacroUserIdStr<'a>>,
+        _entity: &Entity<'_>,
+        notification_id: Uuid,
+    ) -> Option<APNSPushNotification<Self::NotifData>> {
+        let profile_pic = self.sender_profile_picture_url.clone();
+        alert_apns(self, sender_id, notification_id, profile_pic).ok()
+    }
+}
+
+impl NotificationExtIos for ChannelMentionMetadata {
+    type NotifData = ::notification::domain::models::apple::PushNotificationData;
+
+    fn collapse_key(&self, _entity: &Entity<'_>) -> NotifCollapseKey {
+        NotifCollapseKey::new(&self.message_id)
+    }
+
+    fn as_apns<'a>(
+        &self,
+        sender_id: Option<MacroUserIdStr<'a>>,
+        _entity: &Entity<'_>,
+        notification_id: Uuid,
+    ) -> Option<APNSPushNotification<Self::NotifData>> {
+        let profile_pic = self.sender_profile_picture_url.clone();
+        alert_apns(self, sender_id, notification_id, profile_pic).ok()
+    }
+}
+
+impl NotificationExtIos for ChannelReplyMetadata {
+    type NotifData = ::notification::domain::models::apple::PushNotificationData;
+
+    fn collapse_key(&self, _entity: &Entity<'_>) -> NotifCollapseKey {
+        NotifCollapseKey::new(&self.message_id)
+    }
+
+    fn as_apns<'a>(
+        &self,
+        sender_id: Option<MacroUserIdStr<'a>>,
+        _entity: &Entity<'_>,
+        notification_id: Uuid,
+    ) -> Option<APNSPushNotification<Self::NotifData>> {
+        let profile_pic = self.sender_profile_picture_url.clone();
+        alert_apns(self, sender_id, notification_id, profile_pic).ok()
+    }
+}
+
+impl NotificationExtIos for DocumentMentionMetadata {
+    type NotifData = ::notification::domain::models::apple::PushNotificationData;
+
+    fn collapse_key(&self, entity: &Entity<'_>) -> NotifCollapseKey {
+        let entity_type: &'static str = entity.entity_type.into();
+        NotifCollapseKey::new(entity_type).append(&entity.entity_id)
+    }
+
+    fn as_apns<'a>(
+        &self,
+        sender_id: Option<MacroUserIdStr<'a>>,
+        _entity: &Entity<'_>,
+        notification_id: Uuid,
+    ) -> Option<APNSPushNotification<Self::NotifData>> {
+        let profile_pic = self.sender_profile_picture_url.clone();
+        alert_apns(self, sender_id, notification_id, profile_pic).ok()
+    }
+}
+
+impl notification::domain::models::Notification for TaskAssignedMetadata {
+    const TYPE_NAME: &'static str = "task_assigned";
+}
+
+impl NotificationTitle for TaskAssignedMetadata {
+    fn format_title(
+        &self,
+        _sender_id: Option<MacroUserIdStr<'_>>,
+    ) -> Result<String, rootcause::Report> {
+        let email = self.assigned_by.email_part();
+        let sender = email.email_str();
+        Ok(format!("Task assigned by {sender}"))
+    }
+
+    fn format_body(
+        &self,
+        _sender_id: Option<MacroUserIdStr<'_>>,
+    ) -> Result<String, rootcause::Report> {
+        let body = if let Some(ref task_name) = self.task_name {
+            format!("assigned you to {}", task_name)
+        } else {
+            "New Task".to_string()
+        };
+        Ok(body)
+    }
+}
+
+impl NotificationExtIos for TaskAssignedMetadata {
+    type NotifData = ::notification::domain::models::apple::PushNotificationData;
+
+    fn collapse_key(&self, entity: &Entity<'_>) -> NotifCollapseKey {
+        let entity_type: &'static str = entity.entity_type.into();
+        NotifCollapseKey::new(entity_type).append(&entity.entity_id)
+    }
+
+    fn as_apns<'a>(
+        &self,
+        sender_id: Option<MacroUserIdStr<'a>>,
+        _entity: &Entity<'_>,
+        notification_id: Uuid,
+    ) -> Option<APNSPushNotification<Self::NotifData>> {
+        let profile_pic = self.sender_profile_picture_url.clone();
+        alert_apns(self, sender_id, notification_id, profile_pic).ok()
+    }
+}
+
+/// Notification sent when a user is mentioned in a document comment.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct MentionedInDocumentCommentMetadata {
+    /// The name of the document.
+    pub document_name: String,
+    /// The owner of the document.
+    #[schema(value_type = String)]
+    pub owner: MacroUserIdStr<'static>,
+    /// The file type of the document.
+    pub file_type: Option<String>,
+    /// The mention ID.
+    pub mention_id: String,
+    /// the comment id
+    pub comment_id: i64,
+    /// the thread id
+    pub thread_id: i64,
+    /// the text of the comment
+    pub text: String,
+    #[serde(default)]
+    pub sender_profile_picture_url: Option<String>,
+}
+
+impl Notification for MentionedInDocumentCommentMetadata {
+    const TYPE_NAME: &'static str = "mentioned_in_document_comment";
+}
+
+impl NotificationExtIos for MentionedInDocumentCommentMetadata {
+    type NotifData = ::notification::domain::models::apple::PushNotificationData;
+
+    fn collapse_key(&self, entity: &Entity<'_>) -> NotifCollapseKey {
+        let entity_type: &'static str = entity.entity_type.into();
+        NotifCollapseKey::new(entity_type).append(&entity.entity_id)
+    }
+
+    fn as_apns<'a>(
+        &self,
+        sender_id: Option<MacroUserIdStr<'a>>,
+        _entity: &Entity<'_>,
+        notification_id: Uuid,
+    ) -> Option<APNSPushNotification<Self::NotifData>> {
+        let profile_pic = self.sender_profile_picture_url.clone();
+        alert_apns(self, sender_id, notification_id, profile_pic).ok()
+    }
+}
+
+/// Notification sent when someone replies to a document comment thread.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct RepliedToDocumentCommentThreadMetadata {
+    /// The name of the document.
+    pub document_name: String,
+    /// The owner of the document.
+    #[schema(value_type = String)]
+    pub owner: MacroUserIdStr<'static>,
+    /// The file type of the document.
+    pub file_type: Option<String>,
+    /// the comment id
+    pub comment_id: i64,
+    /// the thread id
+    pub thread_id: i64,
+    /// the text of the comment
+    pub text: String,
+    #[serde(default)]
+    pub sender_profile_picture_url: Option<String>,
+}
+
+impl Notification for RepliedToDocumentCommentThreadMetadata {
+    const TYPE_NAME: &'static str = "replied_to_document_comment_thread";
+}
+
+impl NotificationTitle for RepliedToDocumentCommentThreadMetadata {
+    fn format_title(
+        &self,
+        sender_id: Option<MacroUserIdStr<'_>>,
+    ) -> Result<String, rootcause::Report> {
+        let sender =
+            sender_id.ok_or_else(|| report!("Expected sender id to exist for {:?}", &self))?;
+        let email = sender.0.email_part();
+        let sender = email.email_str();
+        let title = match &self.file_type {
+            Some(ft) => format!("{sender} replied in {}.{ft}", self.document_name),
+            None => format!("{sender} replied in {}", self.document_name),
+        };
+        Ok(title)
+    }
+
+    fn format_body(
+        &self,
+        _sender_id: Option<MacroUserIdStr<'_>>,
+    ) -> Result<String, rootcause::Report> {
+        parse_message_plain_text(&self.text)
+    }
+}
+
+impl NotificationExtIos for RepliedToDocumentCommentThreadMetadata {
+    type NotifData = ::notification::domain::models::apple::PushNotificationData;
+
+    fn collapse_key(&self, entity: &Entity<'_>) -> NotifCollapseKey {
+        let entity_type: &'static str = entity.entity_type.into();
+        NotifCollapseKey::new(entity_type).append(&entity.entity_id)
+    }
+
+    fn as_apns<'a>(
+        &self,
+        sender_id: Option<MacroUserIdStr<'a>>,
+        _entity: &Entity<'_>,
+        notification_id: Uuid,
+    ) -> Option<APNSPushNotification<Self::NotifData>> {
+        let profile_pic = self.sender_profile_picture_url.clone();
+        alert_apns(self, sender_id, notification_id, profile_pic).ok()
+    }
+}
+
+/// Notification sent when someone comments on a document the user owns.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct CommentedOnDocumentMetadata {
+    /// The name of the document.
+    pub document_name: String,
+    /// The owner of the document.
+    #[schema(value_type = String)]
+    pub owner: MacroUserIdStr<'static>,
+    /// The file type of the document.
+    pub file_type: Option<String>,
+    /// the comment id
+    pub comment_id: i64,
+    /// the thread id
+    pub thread_id: i64,
+    /// the text of the comment
+    pub text: String,
+    #[serde(default)]
+    pub sender_profile_picture_url: Option<String>,
+}
+
+impl Notification for CommentedOnDocumentMetadata {
+    const TYPE_NAME: &'static str = "commented_on_document";
+}
+
+impl NotificationTitle for CommentedOnDocumentMetadata {
+    fn format_title(
+        &self,
+        sender_id: Option<MacroUserIdStr<'_>>,
+    ) -> Result<String, rootcause::Report> {
+        let sender =
+            sender_id.ok_or_else(|| report!("Expected sender id to exist for {:?}", &self))?;
+        let email = sender.0.email_part();
+        let sender = email.email_str();
+        let title = match &self.file_type {
+            Some(ft) => format!("{sender} commented on {}.{ft}", self.document_name),
+            None => format!("{sender} commented on {}", self.document_name),
+        };
+        Ok(title)
+    }
+
+    fn format_body(
+        &self,
+        _sender_id: Option<MacroUserIdStr<'_>>,
+    ) -> Result<String, rootcause::Report> {
+        parse_message_plain_text(&self.text)
+    }
+}
+
+impl NotificationExtIos for CommentedOnDocumentMetadata {
+    type NotifData = ::notification::domain::models::apple::PushNotificationData;
+
+    fn collapse_key(&self, entity: &Entity<'_>) -> NotifCollapseKey {
+        let entity_type: &'static str = entity.entity_type.into();
+        NotifCollapseKey::new(entity_type).append(&entity.entity_id)
+    }
+
+    fn as_apns<'a>(
+        &self,
+        sender_id: Option<MacroUserIdStr<'a>>,
+        _entity: &Entity<'_>,
+        notification_id: Uuid,
+    ) -> Option<APNSPushNotification<Self::NotifData>> {
+        let profile_pic = self.sender_profile_picture_url.clone();
+        alert_apns(self, sender_id, notification_id, profile_pic).ok()
+    }
+}

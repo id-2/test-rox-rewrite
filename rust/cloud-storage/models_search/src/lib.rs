@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 use strum::{Display, EnumString};
 use utoipa::ToSchema;
 
+pub mod call_record;
 pub mod channel;
 pub mod chat;
 pub mod document;
@@ -27,16 +28,6 @@ pub enum SearchOn {
     #[default]
     Content,
     NameContent,
-}
-
-impl From<SearchOn> for opensearch_client::SearchOn {
-    fn from(value: SearchOn) -> Self {
-        match value {
-            SearchOn::Name => opensearch_client::SearchOn::Name,
-            SearchOn::Content => opensearch_client::SearchOn::Content,
-            SearchOn::NameContent => opensearch_client::SearchOn::NameContent,
-        }
-    }
 }
 
 #[derive(

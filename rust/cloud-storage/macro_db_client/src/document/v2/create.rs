@@ -7,6 +7,7 @@ use model::document::DocumentMetadata;
 use model::document::FileType;
 use model::document::ID;
 use model::document::VersionIDWithTimeStamps;
+use model_entity::EntityType;
 use models_permissions::share_permission::SharePermissionV2;
 use models_permissions::share_permission::access_level::AccessLevel;
 use sqlx::Pool;
@@ -37,6 +38,7 @@ pub struct CreateDocumentArgs<'a> {
 }
 
 /// Creates a new document
+/// NOTE: this is only used in seed_cli at the moment and needs to be deprecated
 #[instrument(skip(db))]
 pub async fn create_document(
     db: &Pool<Postgres>,
@@ -132,9 +134,7 @@ pub async fn create_document_txn(
 
     let sub_type: Option<DocumentSubType> = if is_task {
         if file_type != Some(FileType::Md) {
-            return Err(anyhow::anyhow!(
-                "is_task is only applicable for md documents"
-            ));
+            anyhow::bail!("is_task is only applicable for md documents");
         }
 
         sqlx::query!(
@@ -210,13 +210,13 @@ pub async fn create_document_txn(
             .await?;
     }
 
-    crate::item_access::insert::insert_user_item_access(
+    entity_access_db_utils::insert_entity_access_row(
         transaction,
-        user_id.copied(),
-        &document_id,
-        "document",
+        &macro_uuid::string_to_uuid(&document_id).unwrap(),
+        EntityType::Document,
+        user_id.as_ref(),
+        entity_access_db_utils::EntityAccessSourceType::User,
         AccessLevel::Owner,
-        None,
     )
     .await?;
 
@@ -311,24 +311,21 @@ async fn insert_document_with_id(
                 && db_err.is_unique_violation()
             {
                 tracing::warn!(error=?err, "document with ID already exists");
-                return Err(anyhow::anyhow!("document with ID already exists: {}", id));
+                anyhow::bail!("document with ID already exists: {}", id);
             }
 
             // All other errors
             tracing::error!(error=?err, "unable to create document with specified ID");
-            Err(anyhow::anyhow!(
-                "unable to create document with specified ID: {}",
-                err
-            ))
+            anyhow::bail!("unable to create document with specified ID: {}", err)
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
+    #[allow(unused_imports)]
     use super::*;
-    use chrono::{TimeZone, Utc};
-    use model::folder::FileSystemNode::File;
+    use chrono::TimeZone;
     use sqlx::{Pool, Postgres};
 
     #[sqlx::test(fixtures(path = "../../../fixtures", scripts("basic_user_with_documents")))]

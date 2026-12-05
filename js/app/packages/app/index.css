@@ -1,235 +1,143 @@
-@import "tailwindcss";
-/* explicitly add all tsx files for all packages instead of relying on Vite */
+@import "tailwindcss"; /* explicitly add all tsx files for all packages instead of relying on Vite */
 @source '../**/*.tsx';
 @source '../../packages/core/component/LexicalMarkdown/theme.ts';
-
-/* Legacy PDF viewer stackingContext stuff. Should be deprecated. */
 @plugin '../../tailwind-plugins/zIndex.ts';
 
-/* custom cursor */
-/* must be imported inside base layer to prevent tag element default properties overriding TW cursor utility  */
-@layer base {
-  @import "./component/custom-cursor/custom-cursor.css";
-}
+@property --a0l { syntax: "<number>"; inherits: true; initial-value:   0.88; }
+@property --a0c { syntax: "<number>"; inherits: true; initial-value:   0.20; }
+@property --a0h { syntax: "<angle>";  inherits: true; initial-value: 145deg; }
+@property --a1l { syntax: "<number>"; inherits: true; initial-value:   0.61; }
+@property --a1c { syntax: "<number>"; inherits: true; initial-value:   0.37; }
+@property --a1h { syntax: "<angle>";  inherits: true; initial-value:  54deg; }
+@property --a2l { syntax: "<number>"; inherits: true; initial-value:   0.61; }
+@property --a2c { syntax: "<number>"; inherits: true; initial-value:   0.37; }
+@property --a2h { syntax: "<angle>";  inherits: true; initial-value:  94deg; }
+@property --a3l { syntax: "<number>"; inherits: true; initial-value:   0.61; }
+@property --a3c { syntax: "<number>"; inherits: true; initial-value:   0.37; }
+@property --a3h { syntax: "<angle>";  inherits: true; initial-value: 144deg; }
+@property --a4l { syntax: "<number>"; inherits: true; initial-value:   0.61; }
+@property --a4c { syntax: "<number>"; inherits: true; initial-value:   0.37; }
+@property --a4h { syntax: "<angle>";  inherits: true; initial-value: 194deg; }
 
-@property --a0l { syntax: "<number>"; inherits: false; initial-value:   0.88; }
-@property --a0c { syntax: "<number>"; inherits: false; initial-value:   0.20; }
-@property --a0h { syntax: "<angle>";  inherits: false; initial-value: 145deg; }
-@property --a1l { syntax: "<number>"; inherits: false; initial-value:   0.61; }
-@property --a1c { syntax: "<number>"; inherits: false; initial-value:   0.37; }
-@property --a1h { syntax: "<angle>";  inherits: false; initial-value:  54deg; }
-@property --a2l { syntax: "<number>"; inherits: false; initial-value:   0.61; }
-@property --a2c { syntax: "<number>"; inherits: false; initial-value:   0.37; }
-@property --a2h { syntax: "<angle>";  inherits: false; initial-value:  94deg; }
-@property --a3l { syntax: "<number>"; inherits: false; initial-value:   0.61; }
-@property --a3c { syntax: "<number>"; inherits: false; initial-value:   0.37; }
-@property --a3h { syntax: "<angle>";  inherits: false; initial-value: 144deg; }
-@property --a4l { syntax: "<number>"; inherits: false; initial-value:   0.61; }
-@property --a4c { syntax: "<number>"; inherits: false; initial-value:   0.37; }
-@property --a4h { syntax: "<angle>";  inherits: false; initial-value: 194deg; }
+@property --b0l { syntax: "<number>"; inherits: true; initial-value:      0; }
+@property --b0c { syntax: "<number>"; inherits: true; initial-value:      0; }
+@property --b0h { syntax: "<angle>";  inherits: true; initial-value:  14deg; }
+@property --b1l { syntax: "<number>"; inherits: true; initial-value:   0.15; }
+@property --b1c { syntax: "<number>"; inherits: true; initial-value:      0; }
+@property --b1h { syntax: "<angle>";  inherits: true; initial-value:  14deg; }
+@property --b2l { syntax: "<number>"; inherits: true; initial-value:   0.16; }
+@property --b2c { syntax: "<number>"; inherits: true; initial-value:      0; }
+@property --b2h { syntax: "<angle>";  inherits: true; initial-value:  14deg; }
+@property --b3l { syntax: "<number>"; inherits: true; initial-value:   0.18; }
+@property --b3c { syntax: "<number>"; inherits: true; initial-value:      0; }
+@property --b3h { syntax: "<angle>";  inherits: true; initial-value:  14deg; }
+@property --b4l { syntax: "<number>"; inherits: true; initial-value:   0.36; }
+@property --b4c { syntax: "<number>"; inherits: true; initial-value:      0; }
+@property --b4h { syntax: "<angle>";  inherits: true; initial-value:  14deg; }
 
-@property --b0l { syntax: "<number>"; inherits: false; initial-value:      0; }
-@property --b0c { syntax: "<number>"; inherits: false; initial-value:      0; }
-@property --b0h { syntax: "<angle>";  inherits: false; initial-value:  14deg; }
-@property --b1l { syntax: "<number>"; inherits: false; initial-value:   0.15; }
-@property --b1c { syntax: "<number>"; inherits: false; initial-value:      0; }
-@property --b1h { syntax: "<angle>";  inherits: false; initial-value:  14deg; }
-@property --b2l { syntax: "<number>"; inherits: false; initial-value:   0.16; }
-@property --b2c { syntax: "<number>"; inherits: false; initial-value:      0; }
-@property --b2h { syntax: "<angle>";  inherits: false; initial-value:  14deg; }
-@property --b3l { syntax: "<number>"; inherits: false; initial-value:   0.18; }
-@property --b3c { syntax: "<number>"; inherits: false; initial-value:      0; }
-@property --b3h { syntax: "<angle>";  inherits: false; initial-value:  14deg; }
-@property --b4l { syntax: "<number>"; inherits: false; initial-value:   0.36; }
-@property --b4c { syntax: "<number>"; inherits: false; initial-value:      0; }
-@property --b4h { syntax: "<angle>";  inherits: false; initial-value:  14deg; }
-
-@property --c0l { syntax: "<number>"; inherits: false; initial-value:      1; }
-@property --c0c { syntax: "<number>"; inherits: false; initial-value:      0; }
-@property --c0h { syntax: "<angle>";  inherits: false; initial-value:  14deg; }
-@property --c1l { syntax: "<number>"; inherits: false; initial-value:   0.90; }
-@property --c1c { syntax: "<number>"; inherits: false; initial-value:      0; }
-@property --c1h { syntax: "<angle>";  inherits: false; initial-value:  14deg; }
-@property --c2l { syntax: "<number>"; inherits: false; initial-value:   0.80; }
-@property --c2c { syntax: "<number>"; inherits: false; initial-value:      0; }
-@property --c2h { syntax: "<angle>";  inherits: false; initial-value:  14deg; }
-@property --c3l { syntax: "<number>"; inherits: false; initial-value:   0.70; }
-@property --c3c { syntax: "<number>"; inherits: false; initial-value:      0; }
-@property --c3h { syntax: "<angle>";  inherits: false; initial-value:  14deg; }
-@property --c4l { syntax: "<number>"; inherits: false; initial-value:   0.60; }
-@property --c4c { syntax: "<number>"; inherits: false; initial-value:      0; }
-@property --c4h { syntax: "<angle>";  inherits: false; initial-value:  14deg; }
+@property --c0l { syntax: "<number>"; inherits: true; initial-value:      1; }
+@property --c0c { syntax: "<number>"; inherits: true; initial-value:      0; }
+@property --c0h { syntax: "<angle>";  inherits: true; initial-value:  14deg; }
+@property --c1l { syntax: "<number>"; inherits: true; initial-value:   0.90; }
+@property --c1c { syntax: "<number>"; inherits: true; initial-value:      0; }
+@property --c1h { syntax: "<angle>";  inherits: true; initial-value:  14deg; }
+@property --c2l { syntax: "<number>"; inherits: true; initial-value:   0.80; }
+@property --c2c { syntax: "<number>"; inherits: true; initial-value:      0; }
+@property --c2h { syntax: "<angle>";  inherits: true; initial-value:  14deg; }
+@property --c3l { syntax: "<number>"; inherits: true; initial-value:   0.70; }
+@property --c3c { syntax: "<number>"; inherits: true; initial-value:      0; }
+@property --c3h { syntax: "<angle>";  inherits: true; initial-value:  14deg; }
+@property --c4l { syntax: "<number>"; inherits: true; initial-value:   0.60; }
+@property --c4c { syntax: "<number>"; inherits: true; initial-value:      0; }
+@property --c4h { syntax: "<angle>";  inherits: true; initial-value:  14deg; }
 
 @theme {
+   --color-*: initial; /* Disable default tailwind color palette */
+
+  /* accent - active, hover states, high chroma */
   --a0: oklch(var(--a0l) var(--a0c) var(--a0h));
   --a1: oklch(var(--a1l) var(--a1c) var(--a1h));
   --a2: oklch(var(--a2l) var(--a2c) var(--a2h));
   --a3: oklch(var(--a3l) var(--a3c) var(--a3h));
   --a4: oklch(var(--a4l) var(--a4c) var(--a4h));
 
-  /* main background color */
-  /* in an idealized theme, these are ordered by lightness */
-  /* in an idealized light theme, 0 is the lightest, 4 is the darkest */
-  /* in an idealized dark theme, 0 is the darkest, 4 is the lightest */
-  /* but in practice, in a particular theme, these may be unordered */
+  /* base - background colors, borders */
   --b0: oklch(var(--b0l) var(--b0c) var(--b0h));
   --b1: oklch(var(--b1l) var(--b1c) var(--b1h));
   --b2: oklch(var(--b2l) var(--b2c) var(--b2h));
   --b3: oklch(var(--b3l) var(--b3c) var(--b3h));
   --b4: oklch(var(--b4l) var(--b4c) var(--b4h));
 
-  /* body & paragraph text / icon stoke & fill */
-  /* in an idealized theme, these are ordered by lightness */
-  /* in an idealized light theme, 0 is the darkest, 4 is the lightest */
-  /* in an idealized dark theme, 0 is the lightest, 4 is the darkest */
-  /* but in practice, in a particular theme, these may be unordered */
+  /* contrast, body & paragraph text, icon stroke & fill */
   --c0: oklch(var(--c0l) var(--c0c) var(--c0h));
   --c1: oklch(var(--c1l) var(--c1c) var(--c1h));
   --c2: oklch(var(--c2l) var(--c2c) var(--c2h));
   --c3: oklch(var(--c3l) var(--c3c) var(--c3h));
   --c4: oklch(var(--c4l) var(--c4c) var(--c4h));
 
-  --theme-folder:    oklch(from var(--a0) l c 240deg);
-  --theme-canvas:    oklch(from var(--a0) l c  60deg);
-  --theme-write:     oklch(from var(--a0) l c 260deg);
-  --theme-video:     oklch(from var(--a0) l c 277deg);
-  --theme-note:      oklch(from var(--a0) l c 293deg);
-  --theme-code:      oklch(from var(--a0) l c 180deg);
-  --theme-chat:      oklch(from var(--a0) l c 220deg);
-  --theme-image:     oklch(from var(--a0) l c  95deg);
-  --theme-html:      oklch(from var(--a0) l c  47deg);
-  --theme-rss:       oklch(from var(--a0) l c 260deg);
-  --theme-pdf:       oklch(from var(--a0) l c  25deg);
-  --theme-comment:   oklch(from var(--a0) l c  90deg);
-  --theme-task:      oklch(from var(--a0) l c 150deg);
-
-  --gutter-size: 8px;
-  --transition: 0.s;
-  /*--transition: 0.15s;*/
-
-
-  --color-*: initial; /* Disable default tailwind color palette */
+  --transition: 0s; /* defualt 0.15, used for transition jamming, currently disabled */
 
   /* Semantic Color names, use these when writing tailwind */
+  --color-accent-ink:      var(--a0);
+  --color-accent:          var(--a0);
+  --color-focus:           var(--a0);
+  --color-accent-bg:       oklch(var(--a0) / 0.08);
+  --color-accent-hover:    oklch(var(--a0) / 0.20); /* hover, e.g. hover state for buttons/items */
 
-  /* Generic */
-  --color-accent-0 : var(--a0);
-  --color-accent-1 : var(--a1);
-  --color-accent-2 : var(--a2);
-  --color-accent-3 : var(--a3);
-  --color-accent-4 : var(--a4);
+  --color-panel:           var(--b0); /* block background */
+  --color-page:            var(--b0); /* page background */
+  --color-menu:            var(--b0); /* menu background */
+  --color-dialog:          var(--b0); /* dialog, e.g. dialog background */
+  --color-input:           var(--b0); /* input, e.g. chat/channel input */
+  --color-button:          var(--b0); /* dialog, e.g. dialog background */
+  --color-drop-shadow:     oklch(calc(var(--b0l) - 0.01 ) var(--b0c) var(--b0h) / 0.4);
+  --color-message:         color-mix(in oklch, var(--b1) 50%, var(--b2)); /* message background */
+  --color-hover:           var(--b2); /* hover, e.g. hover state for buttons/items */
+  --color-active:          var(--b1); /* elements that are selected or activated */
+  --color-overlay:         oklch(var(--b2) / 0.5); /* overlay, e.g. modal background */
+  --color-edge-muted:      var(--b3); /* muted edge */
+  --color-edge:            var(--b4); /* edge (border) */
+  --color-rail:            color-mix(in oklch, var(--b4) 90%, var(--b0));
 
-  --color-surface-0 : var(--b0);
-  --color-surface-1 : var(--b1);
-  --color-surface-2 : var(--b2);
-  --color-surface-3 : var(--b3);
-  --color-surface-4 : var(--b4);
-
-  --color-contrast-0 : var(--c0);
-  --color-contrast-1 : var(--c1);
-  --color-contrast-2 : var(--c2);
-  --color-contrast-3 : var(--c3);
-  --color-contrast-4 : var(--c4);
-
-  /* text */
-  --color-ink: var(--c0);
-  --color-ink-muted: var(--c1);
+  --color-ink:             var(--c0);
+  --color-ink-muted:       var(--c1);
   --color-ink-extra-muted: var(--c2);
-  --color-ink-disabled: var(--c3);
+  --color-ink-disabled:    var(--c3);
   --color-ink-placeholder: var(--c4);
 
-  /* accent */
-  --color-accent: var(--a0);
-  --color-accent-bg: oklch(from (var(--a0)) / .15);
-  --color-accent-ink: var(--a0);
-
-  --color-focus: var(--color-accent);
-  /* page background */
-  --color-page: var(--b3);
-  /* block background */
-  --color-panel: var(--b1);
-  /* menu background */
-  --color-menu: var(--b0);
-  /* edge (border) */
-  --color-edge: var(--b4);
-  /* muted edge */
-  --color-edge-muted: color-mix(in srgb, var(--color-edge), var(--color-panel) 50%);
-  /* input, e.g. chat/channel input */
-  --color-input: var(--b0);
-  /* message background */
-  --color-message: var(--b3);
-  /* overlay, e.g. modal background */
-  --color-overlay: oklch(from var(--b2) l c h / .5); /* maybe break */
-  /* hover, e.g. hover state for buttons/items */
-  --color-hover: var(--b2);
-  /* elements that are selected or activated */
-  --color-active: var(--b2);
-  /* dialog, e.g. dialog background */
-  --color-dialog: var(--b0);
-  --color-button: var(--b1);
-
-
   /* Below are hardcoded colors */
-  --color-failure: oklch(0.637 0.237 25.331);
-  --color-failure-bg: oklch(from var(--color-failure) l c h / 0.15);
-  --color-failure-ink: oklch(from var(--color-failure) var(--c1l) c h);
+  --color-failure:     oklch(0.637 0.237 25.331);
+  --color-failure-bg:  oklch(from var(--color-failure) l c h / 0.15);
+  --color-failure-ink: oklch(from var(--color-failure) var(--c1l) c h); /* scuffed */
 
-  --color-success: oklch(0.696 0.17 162.48);
-  --color-success-bg: oklch(from var(--color-success) l c h / 0.15);
-  --color-success-ink: oklch(from var(--color-success) var(--c0l) c h);
+  --color-success:     oklch(0.696 0.17 162.48);
+  --color-success-bg:  oklch(from var(--color-success) l c h / 0.15);
+  --color-success-ink: oklch(from var(--color-success) var(--c1l) c h); /* scuffed */
 
-  --color-alert: oklch(0.769 0.188 70.08);
-  --color-alert-bg: oklch(from var(--color-alert) l c h / 0.15);
-  --color-alert-ink: oklch(from var(--color-alert) var(--c1l) c h);
+  --color-alert:       oklch(0.769 0.188 70.08);
+  --color-alert-bg:    oklch(from var(--color-alert) l c h / 0.15);
+  --color-alert-ink:   oklch(from var(--color-alert) var(--c1l) c h); /* scuffed */
 
-  --color-comment: var(--theme-comment);
-  --color-comment-bg: oklch(from var(--color-comment) l c h / 0.15);
-  --color-comment-ink: oklch(from var(--color-comment) var(--c1l) c h);
+  --color-comment:     oklch(from var(--a0) l c 90deg);
+  --color-comment-bg:  oklch(from var(--color-comment) l c h / 0.15);
+  --color-comment-ink: oklch(from var(--color-comment) var(--c1l) c h); /* scuffed */
 
-  --color-note: var(--theme-note);
-  --color-note-bg: color-mix(in srgb, var(--color-note), var(--color-panel) 90%);
-
-  --color-canvas: var(--theme-canvas);
-  --color-canvas-bg: color-mix(in srgb, var(--color-canvas), var(--color-panel) 90%);
-
-  --color-html: var(--color-html);
-  --color-html-bg: color-mix(in srgb, var(--color-html), var(--color-panel) 90%);
-
-  --color-folder: var(--theme-folder);
-  --color-folder-bg: color-mix(in srgb, var(--color-folder), var(--color-panel) 90%);
-
-  --color-email: var(--theme-email);
-  --color-email-bg: color-mix(in srgb, var(--color-email), var(--color-panel) 90%);
-
-  --color-code: var(--theme-code);
-  --color-code-bg: color-mix(in srgb, var(--color-code), var(--color-panel) 90%);
-
-  --color-pdf: var(--theme-pdf);
-  --color-pdf-bg: color-mix(in srgb, var(--color-pdf), var(--color-panel) 90%);
-
-  --color-image: var(--theme-image);
-  --color-image-bg: color-mix(in srgb, var(--color-image), var(--color-panel) 90%);
-
-  --color-write: var(--theme-write);
-  --color-write-bg: color-mix(in srgb, var(--color-write), var(--color-panel) 90%);
-
-  --color-chat: var(--theme-chat);
-  --color-chat-bg: color-mix(in srgb, var(--color-chat), var(--color-panel) 90%);
-
-  --color-video: var(--theme-video);
-  --color-video-bg: color-mix(in srgb, var(--color-video), var(--color-panel) 90%);
-
-  --color-rss: var(--theme-rss);
-  --color-rss-bg: color-mix(in srgb, var(--color-rss), var(--color-panel) 90%);
-
-  --color-contact: oklch(0.8617 0.1837 93.83);
-  --color-contact-bg: color-mix(in srgb, var(--color-contact), var(--color-panel) 90%);
-
-  --color-default: var(--color-ink-muted);
-  --color-default-bg: color-mix(in srgb, var(--color-default), var(--color-panel) 90%);
-
-  --color-task: var(--theme-task);
-  --color-task-bg: color-mix(in srgb, var(--color-task), var(--color-panel) 90%);
+  --color-note:        oklch(from var(--a0) l c 293deg);
+  --color-canvas:      oklch(from var(--a0) l c  60deg);
+  --color-html:        oklch(from var(--a0) l c  47deg);
+  --color-folder:      oklch(from var(--a0) l c 240deg);
+  --color-code:        oklch(from var(--a0) l c 180deg);
+  --color-pdf:         oklch(from var(--a0) l c  25deg);
+  --color-image:       oklch(from var(--a0) l c  95deg);
+  --color-write:       oklch(from var(--a0) l c 260deg);
+  --color-chat:        oklch(from var(--a0) l c 220deg);
+  --color-video:       oklch(from var(--a0) l c 277deg);
+  --color-rss:         oklch(from var(--a0) l c 260deg);
+  --color-task:        oklch(from var(--a0) l c 150deg);
+  --color-calendar:    oklch(0.8159 0.2849 98.77);
+  --color-contact:     oklch(0.8617 0.1837 93.83);
+  --color-email:       var(--theme-email);
+  --color-default:     var(--c1);
 
   /* SCUFFED We probably want to let the theme determine 3 or 4 "extra" hue offsets. Rights now these are only being */
   /* used as debug colors and to improve the consistency of markdown block lightness/chroma with themed css */
@@ -246,15 +154,39 @@
   --color-accent-330: oklch(var(--a0l) var(--a0c) calc(var(--a0h) + 330deg));
 }
 
-@source inline("{data-highlighted:}text-{comment,note,canvas,html,folder,email,code,pdf,image,write,chat,video,rss,contact,default},{tauri-ios:}{hidden}");
+@source inline("{data-highlighted:}text-{comment,note,canvas,html,folder,email,code,pdf,image,write,chat,video,rss,calendar,contact,default},{tauri-ios:}{hidden}");
 
 @custom-variant tauri (&:where(.tauri *));
 @custom-variant ios (&:where(.tauri-ios *));
 @custom-variant touch (&:where(html[data-touch-device="true"] *));
 @custom-variant mobile-width (@media (max-width: 639px));
+/* `mobile:` is equivalent to `touch:mobile-width:` */
+@custom-variant mobile {
+  &:where(html[data-touch-device="true"] *) {
+    @media (max-width: 639px) {
+      @slot;
+    }
+  }
+}
 
 :root {
   --color-focus: var(--color-accent);
+
+  /* Cursor variables — override these to use custom cursors */
+  --cursor-nesw-resize: nesw-resize;
+  --cursor-nwse-resize: nwse-resize;
+  --cursor-not-allowed: not-allowed;
+  --cursor-col-resize:  col-resize;
+  --cursor-row-resize:  row-resize;
+  --cursor-ew-resize:   ew-resize;
+  --cursor-ns-resize:   ns-resize;
+  --cursor-grabbing:    grabbing;
+  --cursor-default:     default;
+  --cursor-pointer:     default;
+  --cursor-auto:        auto;
+  --cursor-grab:        grab;
+  --cursor-move:        move;
+  --cursor-text:        text;
 }
 
 .bg-accent {
@@ -265,115 +197,13 @@
   --color-focus: var(--color-accent);
 }
 
-/*
-*{
-  scrollbar-width: thin;
-  scrollbar-color: var(--color-accent);
-}
-*/
-
-/* NOTE: We use this as a compile-time css util in this file to be able reuse the
- * declarations while still being able to override the color. */
-@utility util-bracket-bg-image {
-  background-image:
-    conic-gradient(from 90deg at top 1px left 1px, #0000 90deg, var(--color-focus) 0),
-    conic-gradient(from 180deg at top 1px right 1px, #0000 90deg, var(--color-focus) 0),
-    conic-gradient(from 0deg at bottom 1px left 1px, #0000 90deg, var(--color-focus) 0),
-    conic-gradient(from -90deg at bottom 1px right 1px, #0000 90deg, var(--color-focus) 0);
-
-  background-position:
-    0 0,
-    100% 0,
-    0 100%,
-    100% 100%;
-
-  background-size:
-    8px 8px,
-    8px 8px,
-    8px 8px,
-    8px 8px;
-
-  background-repeat: no-repeat;
-  background-origin: border-box;
-}
-
-@utility bracket {
-  position: relative;
-
-  /* note (seamus): we !important these selectors to allow for manual brackets within a .suppress-css-brackets*/
-  &::after {
-    content: "" !important;
-    position: absolute;
-    inset: 0px !important;
-    pointer-events: none;
-    @apply util-bracket-bg-image;
-    z-index: 10;
-  }
-}
-
-/* utility to disable modality-keyboard brackets on a given self element */
-@utility bracket-never {
-  &::after {
-    content: none !important;
-  }
-}
-
-@utility bracket-offset-* {
-  position: relative;
-
-  /* note (seamus): we !important these selectors to allow for manual brackets within a .suppress-css-brackets*/
-  &::after {
-    content: "" !important;
-    position: absolute;
-    inset: calc(0px - --value(integer)px) !important;
-    pointer-events: none;
-    @apply util-bracket-bg-image;
-    z-index: 10;
-  }
-}
-
-@utility bracket-split {
-  position: relative;
-
-  &::after {
-    content: "";
-    position: absolute;
-    inset: 0;
-    pointer-events: none;
-    background:
-      conic-gradient(from 90deg at top 2px left 2px, #0000 90deg, var(--color-focus) 0) 0 0 / 20px 20px border-box no-repeat,
-      conic-gradient(from 180deg at top 2px right 2px, #0000 90deg, var(--color-focus) 0) 100% 0 / 20px 20px border-box no-repeat,
-      conic-gradient(from 0deg at bottom 2px left 2px, #0000 90deg, var(--color-focus) 0) 0 100% / 20px 20px border-box no-repeat,
-      conic-gradient(from -90deg at bottom 2px right 2px, #0000 90deg, var(--color-focus) 0) 100% 100% / 20px 20px border-box no-repeat;
-    z-index: 10;
-    }
+/* Big hammer fix for cursor pointer. */
+@utility cursor-pointer {
+  cursor: default;
 }
 
 @utility hide-scrollbar {
   scrollbar-width: none;
-}
-
-@utility bracket-* {
-  background-image:
-    conic-gradient(from 90deg at top 1px left 1px, #0000 90deg, var(--color-focus) 0),
-    conic-gradient(from 180deg at top 1px right 1px, #0000 90deg, var(--color-focus) 0),
-    conic-gradient(from 0deg at bottom 1px left 1px, #0000 90deg, var(--color-focus) 0),
-    conic-gradient(from -90deg at bottom 1px right 1px, #0000 90deg, var(--color-focus) 0);
-
-  background-position:
-    0 0,
-    100% 0,
-    0 100%,
-    100% 100%;
-
-  background-size:
-    --value(integer)px --value(integer)px,
-    --value(integer)px --value(integer)px,
-    --value(integer)px --value(integer)px,
-    --value(integer)px --value(integer)px;
-
-  background-repeat: no-repeat;
-  background-origin: border-box;
 }
 
 /* utils for patterned bg images */
@@ -494,16 +324,36 @@
 :root {
   --viewport-padding: 16px;
   --keyboard-height: 0px;
+  --safe-top: max(env(safe-area-inset-top, 0px), var(--tauri-inset-top, 0px));
+  --safe-bottom: max(env(safe-area-inset-bottom, 0px), var(--tauri-inset-bottom, 0px));
+  --safe-left: max(env(safe-area-inset-left, 0px), var(--tauri-inset-left, 0px));
+  --safe-right: max(env(safe-area-inset-right, 0px), var(--tauri-inset-right, 0px));
 }
 
 /** isolate the app-root stacking context from the kobalte dialog and modal stacking context */
 #root { isolation: isolate; }
 
+/* On mobile (width and touch) bump tailwind's font-sizes up 1px. Purposefully only changing the "reading" sizes, not the heading sizes. */
+@media (max-width: 639px) {
+  :root:where(html[data-touch-device="true"]) {
+    --text-xxs: 0.6875rem;
+    --text-xs: 0.8125rem;
+    --text-sm: 0.9375rem;
+    --text-base: 1.0625rem;
+  }
+}
+
 @theme default {
     /* Font families */
-    --font-sans: "Forma Macro", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, "Noto Sans", sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol", "Noto Color Emoji";
-    --font-mono: "Forma DJR Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+    --font-sans: "Inter Variable", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, "Noto Sans", sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol", "Noto Color Emoji";
+    /*--font-mono: "Roboto Mono Variable", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;*/
+    --font-mono: "Roboto Mono Variable",  monospace;
     --font-serif: "Georgia", ui-serif, Georgia, Cambria, "Times New Roman", Times, serif;
+
+    --text-xxs: 0.625rem;
+
+    /* Custom container size */
+    --container-small: 40rem;
 
     /* Colors */
     --color-macro-accent: #00c4ff;
@@ -568,20 +418,24 @@
     --container-c: 0;
 
     /* --shadow-*: initial; */
-    --radius-sm: 6px;
-    --radius-md: 6px;
-    --radius-lg: 6px;
-    --radius-xl: 6px;
-    --radius-2xl: 6px;
-    --radius-3xl: 6px;
 }
 
 @custom-variant drop-valid (&[data-drop-valid]);
 @custom-variant drop-invalid (&[data-drop-invalid]);
 
+/* Hide Kobalte's popper positioner until floating-UI has computed the position.
+   Without this, the card briefly appears at top:0 left:0 on first open. */
+[data-popper-positioner]:not([style*='translate']) {
+    opacity: 0 !important;
+    pointer-events: none !important;
+    will-change: transform, opacity;
+}
+
 @layer base {
     html {
         overscroll-behavior: none;
+        overflow: hidden;
+        font: -apple-system-body;
     }
 
     /* Custom cursor is set via JavaScript in index.tsx to match theme accent color */
@@ -598,44 +452,14 @@
         -webkit-font-smoothing: antialiased;
         -moz-osx-font-smoothing: grayscale;
 
-        font-size: 16.5px;
-        /* Need to set opsz here so that it will apply to MD */
-        font-variation-settings: "opsz" 11;
-        font-synthesis: none;
-
         color: var(--color-ink);
+        font-feature-settings: "dlig" 1, "calt" 1;
     }
 
     @font-face {
         font-family: "oooh-baby";
         src: url("./asset/fonts/OoohBaby-Regular.woff2") format("truetype");
     }
-
-    @font-face {
-      font-family: "Forma Macro";
-      src: url("./asset/fonts/FormaMacroVariable.woff2") format("woff2");
-      font-weight: 200 700;
-      font-style: oblique 0deg 13deg;
-      font-feature-settings: "ss17" on, "calt", "liga", "rlig", "rvrn", "kern", "rclt";
-
-      font-display: swap;
-      /* ascent-override: 100%; No longer needed but keeping just in case */
-    }
-
-    @font-face {
-      font-family: "Forma Macro Mono";
-      src: url("./asset/fonts/FormaMacroMonoVariable.woff2") format("woff2");
-      font-weight: 200 700;
-      font-style: normal italic;
-      font-display: swap;
-      font-feature-settings: "ss11" on, "ss19" on, "calt", "liga", "rlig", "rvrn", "kern", "rclt";
-    }
-
-    .text-xs { @apply optical-9; }
-    .text-sm { @apply optical-10; }
-    .text-base { @apply optical-11; }
-    .text-xl { @apply optical-15; }
-    .text-2xl { @apply optical-27; }
 
     /* This is ugly, and we can probably do better, but it stops text from being selectable by default, which is important for mobile usage */
     :where(*, ::before, ::after) {
@@ -650,10 +474,6 @@
         position: relative;
     }
 
-    html[data-modality="keyboard"] .focus-bracket-within:focus-within {
-        position: relative;
-    }
-
   code {
     @apply font-mono;
   }
@@ -661,59 +481,49 @@
 
 @layer components {
 }
-/* Option to add to focusable elements */
-html[data-modality="keyboard"] .focus-bracket:focus-visible::after {
-    position: absolute;
-    display: block;
-    content: "";
-    inset: var(--focus-border-inset, 0);
-    @apply util-bracket-bg-image;
-    pointer-events: none;
+
+/* Channel message hover + non-selection highlight */
+/* Suppressed on touch devices */
+html:not([data-touch-device="true"]) [data-message]:hover,
+html:not([data-touch-device="true"]) [data-message][data-highlighted] {
+    @apply bg-accent/5 outline-1 outline-accent/20 -outline-offset-1;
 }
 
-/* Add to focusable elements that can't render ::after psuedo class like radio input */
-html[data-modality="keyboard"] .focus-bracket-within:focus-within::after {
-    position: absolute;
-    display: block;
-    content: "";
-    inset: var(--focus-border-inset, 0);
-    @apply util-bracket-bg-image;
-    pointer-events: none;
+/* Keyboard selection accent bar can coexist with hover styles */
+/* Suppressed on touch devices */
+html:not([data-touch-device="true"]) [data-message][data-selected] > .message-accent-bar {
+    @apply opacity-100;
 }
 
-
-/* Applies to almost all focusable elements  */
-html[data-modality="keyboard"] :focus-visible::after {
-    position: absolute;
-    display: block;
-    content: "";
-    inset: var(--focus-border-inset, 0);
-    @apply util-bracket-bg-image;
-    pointer-events: none;
+/* Long-press animation */
+[data-message].long-press-animation, .long-press-animation [data-swipe-content] {
+    animation: long-press-message-highlight 400ms ease-in both;
 }
 
-/* Use class 'suppress-css-brackets' to suppress the focus bracket on descendants */
-html[data-modality="keyboard"] .suppress-css-brackets *:focus-visible::after {
-    content: none;
-}
-html[data-modality="keyboard"] .suppress-css-bracket:focus-visible::after {
-    content: none;
+[data-message].long-press-animation > .message-accent-bar, .long-press-animation [data-accent-bar] {
+    animation: long-press-accent-bar 400ms ease-in both;
 }
 
-/* Use class 'allow-css-brackets' to re-enable focus brackets inside a suppressed container */
-html[data-modality="keyboard"] .suppress-css-brackets .allow-css-brackets *:focus-visible::after, html[data-modality="mouse"] .suppress-css-brackets .allow-css-brackets *:focus-visible::after {
-  position: absolute;
-  display: block;
-  content: "";
-  inset: var(--focus-border-inset, 0);
-  @apply util-bracket-bg-image;
-  pointer-events: none;
+@keyframes long-press-message-highlight {
+    from {
+        background-color: oklch(from var(--color-accent) l c h / 0%);
+        outline-width: 1px;
+        outline-style: solid;
+        outline-color: transparent;
+        outline-offset: -1px;
+    }
+    to {
+        background-color: oklch(from var(--color-accent) l c h / 5%);
+        outline-width: 1px;
+        outline-style: solid;
+        outline-color: oklch(from var(--color-accent) l c h / 20%);
+        outline-offset: -1px;
+    }
 }
 
-html[data-modality="keyboard"] input:focus-visible::after,
-html[data-modality="keyboard"] textarea:focus-visible::after,
-html[data-modality="keyboard"] [contenteditable="true"]:focus-visible::after {
-    display: none;
+@keyframes long-press-accent-bar {
+    from { opacity: 0; }
+    to { opacity: 1; }
 }
 
 @utility no-select-children {
@@ -742,22 +552,63 @@ html[data-modality="keyboard"] [contenteditable="true"]:focus-visible::after {
     --documentation: "Set this element as a bounding scope for the ScopedPortal component";
 }
 
+/* Apply to the content wrapper div inside any Dialog.Portal (not the overlay).
+   Keeps UI elements within device safe areas (notch, home indicator, etc.). */
+@utility safe-insets {
+  margin-top: var(--safe-top);
+  margin-bottom: var(--safe-bottom);
+  margin-left: var(--safe-left);
+  margin-right: var(--safe-right);
+}
+
+:root {
+  --message-padding-x: .5rem;
+  --regular-message-padding-t: .5rem;
+  --thread-padding-y: .5rem;
+  --thread-shift: 32px;
+  --user-icon-width: 36px;
+  --left-of-connector: calc(
+    var(--message-padding-x) + var(--user-icon-width) / 2
+  );
+  --left-of-user-icon: calc(
+    var(--left-of-connector) - var(--user-icon-width) / 2
+  );
+}
+
+@media (min-width: 640px) {
+  :root {
+    --thread-shift: 40px;
+  }
+}
+
 @utility macro-message-width {
+    max-width: 100%;
+
     @media (min-width: 640px) {
         max-width: 800px;
         min-width: 250px;
     }
-
-    @container (width < 816px) {
-        margin-inline: calc(var(--spacing) * 4);
-    }
-    @container (width < 640px) {
-        margin-inline: calc(var(--spacing) * 2);
-    }
-
 }
 
+@utility macro-message-padding {
 
+  @container (width < 816px) {
+      padding-inline: calc(var(--spacing) * 4);
+  }
+  @container (width < 640px) {
+      padding-inline: calc(var(--spacing) * 2);
+  }
+}
+
+@utility macro-message-margin {
+
+  @container (width < 816px) {
+      margin-inline: calc(var(--spacing) * 4);
+  }
+  @container (width < 640px) {
+      margin-inline: calc(var(--spacing) * 2);
+  }
+}
 
 ::-webkit-scrollbar {
     height: 8px;
@@ -954,4 +805,17 @@ input[type="number"]::-webkit-outer-spin-button {
 
 .portal-child-collapse > div {
   display: contents;
+}
+
+input[type="time"]::-webkit-calendar-picker-indicator {
+  --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='1em' height='1em' viewBox='0 0 256 256'%3E%3C!-- Icon from Phosphor by Phosphor Icons - https://github.com/phosphor-icons/core/blob/main/LICENSE --%3E%3Cpath fill='currentColor' d='M128 24a104 104 0 1 0 104 104A104.11 104.11 0 0 0 128 24m0 192a88 88 0 1 1 88-88a88.1 88.1 0 0 1-88 88m64-88a8 8 0 0 1-8 8h-56a8 8 0 0 1-8-8V72a8 8 0 0 1 16 0v48h48a8 8 0 0 1 8 8'/%3E%3C/svg%3E");
+  -webkit-mask: var(--icon) no-repeat;
+  mask: var(--icon) no-repeat;
+  -webkit-mask-size: 100% 100%;
+  mask-size: 100% 100%;
+  background-color: currentColor;
+  color: inherit;
+  width: 1em;
+  height: 1em;
+  background-image: none;
 }

@@ -1,8 +1,9 @@
 import { globalSplitManager } from '@app/signal/splitLayout';
-import { useChannelMarkdownArea } from '@block-channel/component/MarkdownArea';
-import { DeprecatedTextButton } from '@core/component/DeprecatedTextButton';
+import { createConfiguredChannelMarkdownEditor } from '@channel/Input';
+import { MarkdownShell } from '@core/component/LexicalMarkdown/builder/MarkdownShell';
 import { NotificationRenderer } from '@core/component/NotificationRenderer';
 import { formatDate } from '@core/util/date';
+import { Button } from '@ui';
 import {
   type Component,
   createEffect,
@@ -11,17 +12,12 @@ import {
   For,
   Show,
 } from 'solid-js';
-import { tryToTypedNotification } from '../notification-metadata';
 import {
   maybeHandlePlatformNotification,
   type PlatformNotificationData,
   toPlatformNotificationData,
 } from '../notification-platform';
-import {
-  extractNotificationData,
-  NOTIFICATION_LABEL_BY_TYPE,
-  type NotificationData,
-} from '../notification-preview';
+import { NOTIFICATION_LABEL_BY_TYPE } from '../notification-preview';
 import {
   DefaultDocumentNameResolver,
   DefaultUserNameResolver,
@@ -35,6 +31,9 @@ import {
   usePlatformNotificationState,
 } from './PlatformNotificationProvider';
 
+const PLAYGROUND_INITIAL_VALUE =
+  "Hey! Check out this **cool feature** we just shipped.\n\nHere's a code example:\n```typescript\nconst notify = () => {\n  console.log('Hello!');\n};\n```\n\nLet me know what you think!";
+
 type NotificationsByType = Map<string, UnifiedNotification[]>;
 
 function groupNotificationsByType(
@@ -42,7 +41,7 @@ function groupNotificationsByType(
 ): NotificationsByType {
   const groups = new Map<string, UnifiedNotification[]>();
   for (const notification of notifications) {
-    const type = notification.notificationEventType;
+    const type = notification.notification_event_type;
     if (!groups.has(type)) {
       groups.set(type, []);
     }
@@ -51,14 +50,8 @@ function groupNotificationsByType(
   return groups;
 }
 
-function extractTypedNotificationData(
-  notification: UnifiedNotification
-): NotificationData | null {
-  const typed = tryToTypedNotification(notification);
-  if (!typed) return null;
-  const data = extractNotificationData(typed);
-  if (data === 'no_extractor' || data === 'no_extracted_data') return null;
-  return data;
+function hasNotificationMetadata(notification: UnifiedNotification): boolean {
+  return notification.notification_metadata != null;
 }
 
 function TypeButton(props: {
@@ -113,8 +106,8 @@ function NotificationItem(props: {
   isSelected: boolean;
   onSelect: () => void;
 }) {
-  const data = () => extractTypedNotificationData(props.notification);
-  const isUnread = () => !props.notification.viewedAt;
+  const hasData = () => hasNotificationMetadata(props.notification);
+  const isUnread = () => !props.notification.viewed_at;
 
   return (
     <button
@@ -132,14 +125,14 @@ function NotificationItem(props: {
           }`}
         />
         <div class="flex-1 min-w-0">
-          <Show when={data()}>
+          <Show when={hasData()}>
             <NotificationRenderer
               notification={props.notification}
               mode="preview"
             />
           </Show>
           <div class="text-xs text-ink-muted font-mono mt-2">
-            {formatDate(props.notification.createdAt)}
+            {formatDate(props.notification.created_at)}
           </div>
         </div>
       </div>
@@ -148,16 +141,13 @@ function NotificationItem(props: {
 }
 
 function BrowserFormat(props: { notification: UnifiedNotification }) {
-  const data = createMemo(() =>
-    extractTypedNotificationData(props.notification)
-  );
+  const hasData = () => hasNotificationMetadata(props.notification);
   const [browserNotif, setBrowserNotif] = createSignal<any>(null);
 
   createEffect(() => {
-    const notifData = data();
-    if (notifData) {
+    if (hasData()) {
       toPlatformNotificationData(
-        notifData,
+        props.notification,
         DefaultUserNameResolver,
         DefaultDocumentNameResolver
       ).then(setBrowserNotif);
@@ -168,7 +158,7 @@ function BrowserFormat(props: { notification: UnifiedNotification }) {
 
   return (
     <Show
-      when={data()}
+      when={hasData()}
       fallback={
         <div class="text-ink-muted text-sm italic">No extractable data</div>
       }
@@ -223,7 +213,7 @@ function BrowserFormat(props: { notification: UnifiedNotification }) {
           </div>
 
           <details class="group">
-            <summary class="text-xs font-mono text-ink-muted uppercase cursor-pointer hover:text-accent">
+            <summary class="text-xs font-mono text-ink-muted uppercase hover:text-accent">
               Raw JSON ▸
             </summary>
             <pre class="bg-menu p-4 rounded-lg border border-edge-muted text-xs overflow-auto mt-2">
@@ -243,11 +233,12 @@ function PermissionButton(props: { platformNotif: any }) {
         <Show
           when={props.platformNotif.permission() === 'granted'}
           fallback={
-            <DeprecatedTextButton
-              theme="accent"
-              text="Enable Browser Notifications"
+            <Button
+              variant="active"
               onClick={() => props.platformNotif.requestPermission()}
-            />
+            >
+              Enable Browser Notifications
+            </Button>
           }
         >
           <div class="flex items-center gap-3 text-sm text-accent bg-accent/10 px-4 py-3 rounded-lg">
@@ -261,7 +252,7 @@ function PermissionButton(props: { platformNotif: any }) {
 }
 
 function CustomBuilder(props: {
-  markdownArea: ReturnType<typeof useChannelMarkdownArea>;
+  markdownEditor: ReturnType<typeof createConfiguredChannelMarkdownEditor>;
   customNotification: UnifiedNotification;
   onTest: (notification: UnifiedNotification) => void;
 }) {
@@ -280,11 +271,10 @@ function CustomBuilder(props: {
             Message Content
           </label>
           <div class="border border-edge-muted rounded-lg p-3 bg-menu min-h-64 max-h-96 overflow-auto">
-            <props.markdownArea.MarkdownArea
+            <MarkdownShell
+              config={props.markdownEditor}
               placeholder="Type your markdown message here... (use @ for mentions)"
-              initialValue="Hey! Check out this **cool feature** we just shipped.\n\nHere's a code example:\n```typescript\nconst notify = () => {\n  console.log('Hello!');\n};\n```\n\nLet me know what you think!"
-              users={() => []}
-              history={() => []}
+              initialValue={PLAYGROUND_INITIAL_VALUE}
             />
           </div>
           <p class="text-xs text-ink-muted mt-2">
@@ -294,11 +284,12 @@ function CustomBuilder(props: {
         </div>
 
         <div class="pt-4 border-t border-edge-muted">
-          <DeprecatedTextButton
-            theme="accent"
-            text="🔔 Test Browser Notification"
+          <Button
+            variant="active"
             onClick={() => props.onTest(props.customNotification)}
-          />
+          >
+            🔔 Test Browser Notification
+          </Button>
         </div>
 
         <div>
@@ -362,18 +353,19 @@ function NotificationDetail(props: {
             <h2 class="text-3xl font-semibold text-ink mb-2">
               {NOTIFICATION_LABEL_BY_TYPE[
                 props.notification
-                  .notificationEventType as keyof typeof NOTIFICATION_LABEL_BY_TYPE
-              ] || props.notification.notificationEventType}
+                  .notification_event_type as keyof typeof NOTIFICATION_LABEL_BY_TYPE
+              ] || props.notification.notification_event_type}
             </h2>
             <p class="text-sm text-ink-muted">
-              {formatDate(props.notification.createdAt)}
+              {formatDate(props.notification.created_at)}
             </p>
           </div>
-          <DeprecatedTextButton
-            theme="accent"
-            text="🔔 Test Notification"
+          <Button
+            variant="active"
             onClick={() => props.onTest(props.notification)}
-          />
+          >
+            🔔 Test Notification
+          </Button>
         </div>
       </div>
 
@@ -383,7 +375,7 @@ function NotificationDetail(props: {
           <div class="flex items-start gap-3">
             <div
               class={`size-2 mt-1 shrink-0  ${
-                !props.notification.viewedAt
+                !props.notification.viewed_at
                   ? 'bg-accent'
                   : 'bg-ink-extra-muted'
               }`}
@@ -402,13 +394,13 @@ function NotificationDetail(props: {
         <h3 class="text-lg font-semibold text-ink mb-4">Full Mode</h3>
         <div
           class={`p-6 rounded-xl border border-edge-muted ${
-            !props.notification.viewedAt ? 'bg-menu-hover' : 'bg-menu'
+            !props.notification.viewed_at ? 'bg-menu-hover' : 'bg-menu'
           }`}
         >
           <div class="flex justify-start items-center gap-3 mb-4 font-mono text-ink-muted text-xs uppercase">
             <div
               class={`size-2 ${
-                !props.notification.viewedAt
+                !props.notification.viewed_at
                   ? 'bg-accent'
                   : 'bg-ink-extra-muted'
               }`}
@@ -417,12 +409,12 @@ function NotificationDetail(props: {
               {
                 NOTIFICATION_LABEL_BY_TYPE[
                   props.notification
-                    .notificationEventType as keyof typeof NOTIFICATION_LABEL_BY_TYPE
+                    .notification_event_type as keyof typeof NOTIFICATION_LABEL_BY_TYPE
                 ]
               }
             </div>
             <div class="grow" />
-            <div>{formatDate(props.notification.createdAt)}</div>
+            <div>{formatDate(props.notification.created_at)}</div>
           </div>
           <div class="ml-5">
             <NotificationRenderer
@@ -442,7 +434,7 @@ function NotificationDetail(props: {
 
       <section>
         <details class="group">
-          <summary class="text-lg font-semibold text-ink mb-4 cursor-pointer hover:text-accent">
+          <summary class="text-lg font-semibold text-ink mb-4 hover:text-accent">
             Raw Notification Data ▸
           </summary>
           <pre class="bg-menu p-6 rounded-xl border border-edge-muted text-xs overflow-auto mt-4">
@@ -468,7 +460,14 @@ function EmptyState(props: { title: string; description: string }) {
 function PlaygroundContent() {
   const { ws } = createMockWebsocket();
   const platformNotif = usePlatformNotificationState();
-  const markdownArea = useChannelMarkdownArea();
+  const [markdown, setMarkdown] = createSignal(PLAYGROUND_INITIAL_VALUE);
+  const markdownEditor = createConfiguredChannelMarkdownEditor({
+    namespace: 'notifications-playground-markdown',
+    enableMentions: true,
+    users: () => [],
+    onChange: setMarkdown,
+  });
+  markdownEditor.buildHandle();
 
   const notificationSource = createNotificationSource(ws);
 
@@ -495,19 +494,19 @@ function PlaygroundContent() {
     /** @ts-ignore */
     return {
       id: `custom-${Date.now()}`,
-      createdAt: Math.floor(Date.now() / 1000),
+      created_at: new Date().toISOString(),
       eventItemId: 'channel-custom',
       eventItemType: 'channel',
-      senderId: 'user-custom',
-      notificationEventType: 'channel_message_send',
-      notificationMetadata: {
+      sender_id: 'user-custom',
+      notification_event_type: 'channel_message_send',
+      notification_metadata: {
         sender: 'user-custom',
-        messageContent: markdownArea.state(),
+        messageContent: markdown(),
         messageId: 'msg-custom',
         channelType: 'direct_message',
         channelName: 'test-channel',
       },
-      viewedAt: null,
+      viewed_at: null,
       done: false,
     } as UnifiedNotification;
   });
@@ -655,7 +654,7 @@ function PlaygroundContent() {
           }
         >
           <CustomBuilder
-            markdownArea={markdownArea}
+            markdownEditor={markdownEditor}
             customNotification={customNotification()}
             onTest={handleTestNotification}
           />
@@ -709,20 +708,20 @@ export const BrowserNotificationPreview: Component<NotificationProps> = (
     <div class="w-full bg-[#1a1a1a] rounded-lg shadow-2xl overflow-hidden">
       <div class="flex items-start gap-3 p-4">
         {/* Icon with optional badge */}
-        <div class="relative flex-shrink-0">
-          <div class="w-10 h-10 rounded-lg overflow-hidden bg-[oklch(0.278_0.033_256.848)] flex items-center justify-center">
+        <div class="relative shrink-0">
+          <div class="size-10 rounded-lg overflow-hidden bg-[oklch(0.278_0.033_256.848)] flex items-center justify-center">
             <Show
               when={props.icon}
               fallback={
-                <div class="w-6 h-6 bg-[oklch(0.446_0.03_256.802)] rounded" />
+                <div class="size-6 bg-[oklch(0.446_0.03_256.802)] rounded" />
               }
             >
-              <img src={props.icon} alt="" class="w-full h-full object-cover" />
+              <img src={props.icon} alt="" class="size-full object-cover" />
             </Show>
           </div>
           <Show when={props.badge}>
-            <div class="absolute -top-1 -left-1 w-5 h-5 bg-[oklch(0.637_0.237_25.331)] rounded-full flex items-center justify-center">
-              <img src={props.badge} alt="" class="w-3 h-3" />
+            <div class="absolute -top-1 -left-1 size-5 bg-failure rounded-full flex items-center justify-center">
+              <img src={props.badge} alt="" class="size-3" />
             </div>
           </Show>
         </div>
@@ -740,9 +739,9 @@ export const BrowserNotificationPreview: Component<NotificationProps> = (
         {/* Close button */}
         <button
           onClick={props.onClose}
-          class="flex-shrink-0 text-[oklch(0.551_0.027_264.364)] hover:text-[oklch(0.872_0.01_258.338)] transition-colors"
+          class="shrink-0 text-[oklch(0.551_0.027_264.364)] hover:text-[oklch(0.872_0.01_258.338)] transition-colors"
         >
-          <svg class="w-4 h-4" fill="currentColor" viewBox="0 0 20 20">
+          <svg class="size-4" fill="currentColor" viewBox="0 0 20 20">
             <path
               fill-rule="evenodd"
               d="M4.293 4.293a1 1 0 011.414 0L10 8.586l4.293-4.293a1 1 0 111.414 1.414L11.414 10l4.293 4.293a1 1 0 01-1.414 1.414L10 11.414l-4.293 4.293a1 1 0 01-1.414-1.414L8.586 10 4.293 5.707a1 1 0 010-1.414z"

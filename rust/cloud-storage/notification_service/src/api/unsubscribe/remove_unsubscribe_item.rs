@@ -1,13 +1,13 @@
 use axum::{
-    Extension, Json,
+    Json,
     extract::{Path, State},
     http::StatusCode,
     response::{IntoResponse, Response},
 };
+use decode_jwt::DecodedJwt;
 use model::response::{EmptyResponse, ErrorResponse};
 
 use crate::api::context::ApiContext;
-use model::user::UserContext;
 
 use super::unsubscribe_item::UnsubscribeItemPathParams;
 
@@ -15,22 +15,23 @@ use super::unsubscribe_item::UnsubscribeItemPathParams;
 #[utoipa::path(
         delete,
         operation_id = "remove_unsubscribe_item",
-        path = "/unsubscribe/item/:item_type/:item_id",
+        path = "/unsubscribe/item/{item_type}/{item_id}",
+        params(UnsubscribeItemPathParams),
         responses(
             (status = 200, body=EmptyResponse),
             (status = 401, body=ErrorResponse),
             (status = 500, body=ErrorResponse),
         )
     )]
-#[tracing::instrument(skip(ctx, user_context), fields(user_id=?user_context.user_id))]
+#[tracing::instrument(skip(ctx, decoded_jwt))]
 pub async fn handler(
     State(ctx): State<ApiContext>,
-    user_context: Extension<UserContext>,
+    decoded_jwt: DecodedJwt,
     Path(UnsubscribeItemPathParams { item_type, item_id }): Path<UnsubscribeItemPathParams>,
 ) -> Result<Response, Response> {
     notification_db_client::unsubscribe::item::remove_unsubscribed_item_user(
         &ctx.db,
-        &user_context.user_id,
+        &decoded_jwt.user_context.user_id,
         &item_id,
     )
     .await
@@ -39,7 +40,7 @@ pub async fn handler(
         (
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(ErrorResponse {
-                message: "unable to remove unsubscribe item",
+                message: "unable to remove unsubscribe item".into(),
             }),
         )
             .into_response()

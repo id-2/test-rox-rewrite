@@ -67,6 +67,11 @@ impl ModelWithMetadataAndProvider for Model {
             Model::Claude37Sonnet => ModelMetadata {
                 context_window: 200_000,
             },
+
+            Model::Claude46Sonnet => ModelMetadata {
+                context_window: 1_000_000,
+            },
+
             Model::Claude45Sonnet => ModelMetadata {
                 context_window: 200_000,
             },
@@ -74,6 +79,9 @@ impl ModelWithMetadataAndProvider for Model {
                 context_window: 200_000,
             },
             Model::Claude45Opus => ModelMetadata {
+                context_window: 200_000,
+            },
+            Model::Claude46Opus => ModelMetadata {
                 context_window: 200_000,
             },
             Model::Claude4Sonnet => ModelMetadata {
@@ -110,6 +118,8 @@ impl ModelWithMetadataAndProvider for Model {
             Model::Claude45Sonnet => Provider::Anthropic,
             Model::Claude45Haiku => Provider::Anthropic,
             Model::Claude45Opus => Provider::Anthropic,
+            Model::Claude46Opus => Provider::Anthropic,
+            Model::Claude46Sonnet => Provider::Anthropic,
             // XAI models //
         }
     }

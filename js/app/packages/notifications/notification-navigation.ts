@@ -1,91 +1,146 @@
 import type { SplitManager } from '@app/component/split-layout/layoutManager';
-import { URL_PARAMS as CHANNEL_URL_PARAMS } from '@block-channel/constants';
+import {
+  getChannelParams,
+  navigateToChannelMessage,
+} from '@block-channel/utils/link';
+import { URL_PARAMS as MD_URL_PARAMS } from '@block-md/constants';
+import { URL_PARAMS as PDF_URL_PARAMS } from '@block-pdf/signal/location';
 import type { BlockAlias, BlockName } from '@core/block';
-import { fileTypeToBlockName } from '@core/constant/allBlocks';
-import { NotificationType } from '@core/types';
+import {
+  type ItemLike,
+  itemToBlockName,
+  resolveBlockAlias,
+} from '@core/constant/allBlocks';
+import type { NotificationType } from '@core/types';
 import { getNotificationById } from '@queries/notification/user-notifications';
 import { errAsync, ResultAsync } from 'neverthrow';
 import { match, P } from 'ts-pattern';
-import {
-  tryToTypedNotification,
-  type TypedNotification,
-} from './notification-metadata';
+import { isChannelNotification } from './notification-helpers';
 import type { NotificationSource } from './notification-source';
+import { CHANNEL_EVENT_TYPES } from './notification-source';
+import {
+  getMostRecentNotification,
+  stackNotifications,
+} from './notification-stacking';
+import type { UnifiedNotification } from './types';
 
 /**
- * Notification event types that are all handled by opening a channel
- * with a specific message and optionally a thread id
+ * Go to location via global block orchestrator.
  */
-const ChannelNotificationType = {
-  channel_mention: NotificationType.channel_mention,
-  channel_message_send: NotificationType.channel_message_send,
-  channel_message_reply: NotificationType.channel_message_reply,
-} as const satisfies Partial<Record<string, NotificationType>>;
-
-type ChannelNotificationType =
-  (typeof ChannelNotificationType)[keyof typeof ChannelNotificationType];
-
-const CHANNEL_EVENT_TYPES = Object.values(ChannelNotificationType) as [
-  ChannelNotificationType,
-  ...ChannelNotificationType[],
-];
+async function goToLocationInSplit(
+  layoutManager: SplitManager,
+  type: BlockName | BlockAlias,
+  id: string,
+  params: Record<string, string>
+) {
+  const orchestrator = layoutManager.getOrchestrator();
+  if (!orchestrator) return;
+  const handle = await orchestrator.getBlockHandle(id, resolveBlockAlias(type));
+  await handle?.goToLocationFromParams(params);
+}
 
 /**
  * Opens a split if it is not already open.
- *
- * @param layoutManager The layout manager to use.
- * @param type The type of the block to open.
- * @param id The id of the block to open.
- * @returns A result async that resolves to void if the split was opened successfully, or an error if the split could not be opened.
  */
 function openSplitIfNotOpen(
   layoutManager: SplitManager,
   type: BlockName | BlockAlias | 'component',
-  id: string
+  id: string,
+  options: { newSplit?: boolean; params?: Record<string, string> } = {}
 ) {
   const existing = layoutManager.getSplitByContent(type, id);
   if (existing) {
     existing.activate();
-    return;
+  } else {
+    layoutManager.openWithSplit(
+      { type, id },
+      {
+        activate: true,
+        referredFrom: null,
+        preferNewSplit: options.newSplit,
+      }
+    );
   }
-  layoutManager.createNewSplit({
-    content: { type, id },
-    activate: true,
-    referredFrom: null,
-  });
+  if (options.params && type !== 'component') {
+    goToLocationInSplit(layoutManager, type, id, options.params);
+  }
+}
+
+export function getChannelNotificationParams(
+  notification: UnifiedNotification
+): { messageId?: string; threadId?: string; params?: Record<string, string> } {
+  if (!isChannelNotification(notification)) return {};
+
+  const meta = notification.notification_metadata;
+  const { messageId, threadId } = match(meta)
+    .with({ tag: 'channel_mention' }, (m) => ({
+      messageId: m.content.messageId,
+      threadId: m.content.threadId ?? undefined,
+    }))
+    .with({ tag: 'channel_message_send' }, (m) => ({
+      messageId: m.content.messageId,
+      threadId: undefined,
+    }))
+    .with({ tag: 'channel_message_reply' }, (m) => ({
+      messageId: m.content.messageId,
+      threadId: m.content.threadId,
+    }))
+    .exhaustive();
+
+  const params = messageId ? getChannelParams(messageId, threadId) : undefined;
+  return { messageId, threadId, params };
 }
 
 /**
  * Opens a channel notification.
- *
- * @param notification The notification to open.
- * @param layoutManager The layout manager to use.
- * @returns A result async that resolves to void if the notification was opened successfully, or an error if the notification could not be opened.
  */
 async function openChannelNotification(
-  notification: TypedNotification<ChannelNotificationType>,
-  layoutManager: SplitManager
+  notification: UnifiedNotification,
+  layoutManager: SplitManager,
+  newSplit: boolean = false
 ) {
   const channelId = notification.entity_id;
-  const messageId = notification.notificationMetadata.messageId;
-  const threadId =
-    'threadId' in notification.notificationMetadata
-      ? notification.notificationMetadata.threadId
-      : undefined;
-  openSplitIfNotOpen(layoutManager, 'channel', channelId);
+  const { messageId, threadId } = getChannelNotificationParams(notification);
+
+  if (!messageId) {
+    openSplitIfNotOpen(layoutManager, 'channel', channelId, { newSplit });
+    return;
+  }
 
   const orchestrator = layoutManager.getOrchestrator();
-
-  const handle = await orchestrator.getBlockHandle(channelId, 'channel');
-
-  handle?.goToLocationFromParams({
-    [CHANNEL_URL_PARAMS.message]: messageId,
-    [CHANNEL_URL_PARAMS.thread]: threadId,
+  await navigateToChannelMessage(orchestrator, channelId, messageId, threadId, {
+    splitManager: layoutManager,
+    preferNewSplit: newSplit,
   });
 }
 
-function safeFileTypeToBlockName(fileType: string | undefined | null) {
-  return fileTypeToBlockName(fileType) ?? 'unknown';
+// Minimal entity shape — the live entity from the UI is authoritative when
+// available (notification metadata is a snapshot at notification time and may
+// lack `subType` for older events).
+export type NotificationEntityOverride = {
+  fileType?: string | null;
+  subType?: { type: string } | null;
+};
+
+// Resolve the block type for a document notification, honoring `subType` so
+// that e.g. a markdown doc with `subType: { type: 'task' }` routes to the
+// 'task' block alias instead of raw 'md'. Prefers the live entity's fields
+// over the notification-metadata snapshot when provided.
+function safeDocumentContentToBlockName(
+  content: NotificationEntityOverride,
+  entity?: NotificationEntityOverride
+) {
+  return itemToBlockName({
+    type: 'document',
+    fileType: entity?.fileType ?? content.fileType ?? undefined,
+    subType: entity?.subType ?? content.subType ?? undefined,
+  } as ItemLike);
+}
+
+function resolveBlockCommentParamName(type: BlockName | BlockAlias) {
+  const resolved = resolveBlockAlias(type);
+  if (resolved === 'md') return MD_URL_PARAMS.commentId;
+  if (resolved === 'pdf') return PDF_URL_PARAMS.annotationId;
 }
 
 type NotSupportedError = {
@@ -98,98 +153,156 @@ type NotFoundError = {
   notificationId: string;
 };
 
-type NotTypedError = {
-  tag: 'NotTypedError';
-  notificationId: string;
-};
-
-export type OpenNotificationFromIdError =
-  | NotSupportedError
-  | NotFoundError
-  | NotTypedError;
+export type OpenNotificationFromIdError = NotSupportedError | NotFoundError;
 
 function getSupportedHandler(
-  notification: TypedNotification<NotificationType>
-): ((layoutManager: SplitManager) => Promise<void>) | null {
-  return match(notification)
+  notification: UnifiedNotification,
+  entity?: NotificationEntityOverride
+): ((layoutManager: SplitManager, newSplit?: boolean) => Promise<void>) | null {
+  const tag = notification.notification_metadata.tag as NotificationType;
+
+  return match(tag)
     .with(
-      { notificationEventType: P.union(...CHANNEL_EVENT_TYPES) },
-      (n) => (lm: SplitManager) => openChannelNotification(n, lm)
+      P.union(...CHANNEL_EVENT_TYPES),
+      () =>
+        (lm: SplitManager, newSplit: boolean = false) =>
+          openChannelNotification(notification, lm, newSplit)
     )
     .with(
-      { notificationEventType: 'new_email' },
-      (n) => async (lm: SplitManager) => {
-        openSplitIfNotOpen(lm, 'email', n.notificationMetadata.threadId);
-      }
+      'ai_response',
+      () =>
+        async (lm: SplitManager, newSplit: boolean = false) =>
+          openSplitIfNotOpen(lm, 'chat', notification.entity_id, { newSplit })
     )
+    .with('new_email', () => {
+      const meta = notification.notification_metadata;
+      if (meta.tag !== 'new_email') return null;
+      return async (lm: SplitManager, newSplit: boolean = false) => {
+        openSplitIfNotOpen(lm, 'email', meta.content.threadId, { newSplit });
+      };
+    })
     .with(
-      { notificationEventType: 'channel_invite' },
-      (n) => async (lm: SplitManager) =>
-        openSplitIfNotOpen(lm, 'channel', n.entity_id)
+      'channel_invite',
+      () =>
+        async (lm: SplitManager, newSplit: boolean = false) =>
+          openSplitIfNotOpen(lm, 'channel', notification.entity_id, {
+            newSplit,
+          })
     )
-    .with(
-      {
-        notificationEventType: P.union(
-          'item_shared_user',
-          'item_shared_organization'
-        ),
-      },
-      (n) => async (lm: SplitManager) =>
+    .with('document_mention', () => {
+      const meta = notification.notification_metadata;
+      if (meta.tag !== 'document_mention') return null;
+      return async (lm: SplitManager, newSplit: boolean = false) =>
         openSplitIfNotOpen(
           lm,
-          safeFileTypeToBlockName(n.notificationMetadata.itemType),
-          n.entity_id
-        )
-    )
+          safeDocumentContentToBlockName(meta.content, entity),
+          notification.entity_id,
+          { newSplit }
+        );
+    })
+    .with('invite_to_team', () => null)
     .with(
-      {
-        notificationEventType: P.union(
-          'document_mention',
-          'channel_message_document'
-        ),
-      },
-      (n) => async (lm: SplitManager) =>
-        openSplitIfNotOpen(
-          lm,
-          safeFileTypeToBlockName(n.notificationMetadata.fileType),
-          n.entity_id
-        )
+      'call-started',
+      () =>
+        async (lm: SplitManager, newSplit: boolean = false) =>
+          openSplitIfNotOpen(lm, 'channel', notification.entity_id, {
+            newSplit,
+          })
     )
-    .with(
-      {
-        notificationEventType: P.union('invite_to_team', 'reject_team_invite'),
-      },
-      () => null
-    )
-    .with(
-      { notificationEventType: 'task_assigned' },
-      (n) => async (lm: SplitManager) => {
-        openSplitIfNotOpen(lm, 'task', n.notificationMetadata.taskId);
-      }
-    )
+    .with('task_assigned', () => {
+      const meta = notification.notification_metadata;
+      if (meta.tag !== 'task_assigned') return null;
+      return async (lm: SplitManager, newSplit: boolean = false) => {
+        openSplitIfNotOpen(lm, 'task', meta.content.taskId, { newSplit });
+      };
+    })
+    .with('mentioned_in_document_comment', () => {
+      const meta = notification.notification_metadata;
+      if (meta.tag !== 'mentioned_in_document_comment') return null;
+
+      const blockName = safeDocumentContentToBlockName(meta.content, entity);
+      const commentParamName = resolveBlockCommentParamName(blockName);
+      const params = commentParamName
+        ? {
+            [commentParamName]: meta.content.commentId.toString(),
+          }
+        : undefined;
+
+      return async (lm: SplitManager, newSplit: boolean = false) =>
+        openSplitIfNotOpen(lm, blockName, notification.entity_id, {
+          newSplit,
+          params,
+        });
+    })
+    .with('replied_to_document_comment_thread', () => {
+      const meta = notification.notification_metadata;
+      if (meta.tag !== 'replied_to_document_comment_thread') return null;
+
+      const blockName = safeDocumentContentToBlockName(meta.content, entity);
+      const commentParamName = resolveBlockCommentParamName(blockName);
+      const params = commentParamName
+        ? {
+            [commentParamName]: meta.content.commentId.toString(),
+          }
+        : undefined;
+
+      return async (lm: SplitManager, newSplit: boolean = false) =>
+        openSplitIfNotOpen(lm, blockName, notification.entity_id, {
+          newSplit,
+          params,
+        });
+    })
+    .with('commented_on_document', () => {
+      const meta = notification.notification_metadata;
+      if (meta.tag !== 'commented_on_document') return null;
+
+      const blockName = safeDocumentContentToBlockName(meta.content, entity);
+      const commentParamName = resolveBlockCommentParamName(blockName);
+      const params = commentParamName
+        ? {
+            [commentParamName]: meta.content.commentId.toString(),
+          }
+        : undefined;
+
+      return async (lm: SplitManager, newSplit: boolean = false) =>
+        openSplitIfNotOpen(lm, blockName, notification.entity_id, {
+          newSplit,
+          params,
+        });
+    })
     .exhaustive();
 }
 
 /**
  * Opens the notification given the layout manager.
  * Some notifications are not supported and will return an error.
- *
- * @param notification The notification to open.
- * @param layoutManager The layout manager to use.
- * @returns A result async that resolves to void if the notification was opened successfully, or an error if the notification is not supported.
  */
 export function openNotification(
-  notification: TypedNotification<NotificationType>,
-  layoutManager: SplitManager
+  notification: UnifiedNotification,
+  layoutManager: SplitManager,
+  newSplit: boolean = false,
+  entity?: NotificationEntityOverride
 ): ResultAsync<void, NotSupportedError> {
-  const handler = getSupportedHandler(notification);
+  const handler = getSupportedHandler(notification, entity);
   if (!handler) {
     return errAsync({
       tag: 'NotSupportedError',
-      notificationType: notification.notificationEventType,
+      notificationType: notification.notification_metadata.tag,
     });
   }
-  return ResultAsync.fromSafePromise(handler(layoutManager));
+  return ResultAsync.fromSafePromise(handler(layoutManager, newSplit));
+}
+
+export function openSingleStackNotification(
+  notifications: UnifiedNotification[],
+  layoutManager: SplitManager,
+  newSplit: boolean = false
+): boolean {
+  const stacks = stackNotifications(notifications);
+  if (stacks.length !== 1) return false;
+  const mostRecent = getMostRecentNotification(stacks[0]!);
+  openNotification(mostRecent, layoutManager, newSplit);
+  return true;
 }
 
 export function openNotificationFromId(
@@ -202,12 +315,7 @@ export function openNotificationFromId(
     .notifications()
     .find((n) => n.id === notificationId);
   if (cached) {
-    const typed = tryToTypedNotification(cached);
-    if (!typed) {
-      const err: NotTypedError = { tag: 'NotTypedError', notificationId };
-      return errAsync(err);
-    }
-    return openNotification(typed, layoutManager);
+    return openNotification(cached, layoutManager);
   }
 
   // Fetch if not in notification source
@@ -218,13 +326,6 @@ export function openNotificationFromId(
       const err: NotFoundError = { tag: 'NotFoundError', notificationId };
       return errAsync(err);
     }
-
-    const typed = tryToTypedNotification(unified);
-    if (!typed) {
-      const err: NotTypedError = { tag: 'NotTypedError', notificationId };
-      return errAsync(err);
-    }
-
-    return openNotification(typed, layoutManager);
+    return openNotification(unified, layoutManager);
   });
 }

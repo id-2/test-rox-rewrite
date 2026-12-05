@@ -9,8 +9,7 @@ import LaptopIcon from '@icon/regular/laptop.svg';
 import SearchIcon from '@icon/regular/magnifying-glass.svg';
 import { DropdownMenu } from '@kobalte/core/dropdown-menu';
 import type { DocumentMentionInfo } from '@lexical-core';
-import type { Item } from '@service-storage/generated/schemas/item';
-import { useHistory } from '@service-storage/history';
+import { type HistoryItem, useHistoryQuery } from '@queries/history/history';
 import fuzzy from 'fuzzy';
 import {
   createMemo,
@@ -29,9 +28,9 @@ type AttachMenuProps = {
   open?: boolean;
   onClose?: () => void;
   trigger: JSX.Element;
-  onAttach: (items: Item[]) => void;
+  onAttach: (items: HistoryItem[]) => void;
   onAttachDocuments?: (items: DocumentMentionInfo[]) => void;
-  attachedItems?: () => Item[];
+  attachedItems?: () => HistoryItem[];
   setIsPending?: Setter<boolean>;
 };
 
@@ -41,13 +40,13 @@ function truncate(str: string, maxLength: number = 30) {
 }
 
 export function AttachMenu(props: AttachMenuProps) {
-  const history = useHistory();
+  const historyQuery = useHistoryQuery();
   const attachedItems = () => props.attachedItems?.() ?? [];
 
   const [input, setInput] = createSignal('');
 
   const baseHistory = createMemo(() => {
-    return [...history()].filter(
+    return [...(historyQuery.data ?? [])].filter(
       (item) => !attachedItems().find((a) => a.id === item.id)
     );
   });
@@ -74,7 +73,7 @@ export function AttachMenu(props: AttachMenuProps) {
       <DropdownMenu.Portal>
         <DropdownMenuContent>
           <div class="flex flex-row items-center w-full p-2 gap-2 text-sm border-b border-edge text-ink mb-1">
-            <SearchIcon class="w-3 h-3" />
+            <SearchIcon class="size-3" />
             <input
               value={input()}
               onInput={(e) => setInput(e.target.value)}
@@ -83,7 +82,7 @@ export function AttachMenu(props: AttachMenuProps) {
               placeholder="Search Attachments"
             />
           </div>
-          <div class="flex flex-col gap-1 max-h-[250px] w-[300px] overflow-y-auto">
+          <div class="flex flex-col gap-1 max-h-62.5 w-75 overflow-y-auto">
             <Show
               when={rankedHistory().length > 0}
               fallback={
@@ -116,7 +115,7 @@ export function AttachMenu(props: AttachMenuProps) {
               </VList>
             </Show>
           </div>
-          <div class="w-full h-px bg-edge mt-[1px]" />
+          <div class="w-full h-px bg-edge mt-px" />
           <div
             class="w-full"
             use:fileSelector={{
@@ -141,7 +140,7 @@ export function AttachMenu(props: AttachMenuProps) {
                         item.blockName !== 'project'
                           ? item.blockName
                           : undefined,
-                    })) as Item[];
+                    })) as HistoryItem[];
 
                     props.onAttach(itemsToAttach);
                   });

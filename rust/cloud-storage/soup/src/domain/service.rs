@@ -1,27 +1,38 @@
 use crate::domain::{
     models::{
-        AdvancedSortParams, FrecencySoupItem, SimpleSortQuery, SimpleSortRequest, SoupErr,
-        SoupQuery, SoupRequest, SoupType,
+        AdvancedSortParams, FrecencyQueryInner, FrecencySoupItem, IntoSoupReqAst, SimpleQueryInner,
+        SimpleSortQuery, SimpleSortRequest, SoupErr, SoupQuery, SoupRequest, SoupType,
     },
     ports::{SoupOutput, SoupRepo, SoupService},
 };
+use call::domain::{models::GetCallRecordsRequest, ports::CallRecordQueryService};
 use comms::domain::{models::GetChannelsRequest, ports::ChannelsService};
+use cowlike::CowLike;
 use doppleganger::Mirror;
 use either::Either;
-use email::domain::{models::GetEmailsRequest, ports::EmailService};
+use email::domain::{
+    models::{EnrichedEmailThreadPreview, GetEmailsRequest},
+    ports::EmailPreviewServiceReadOnly,
+};
 use frecency::domain::{
     models::{AggregateId, FrecencyPageRequest, JoinFrecency},
     ports::FrecencyQueryService,
 };
 use item_filters::ast::EntityFilterAst;
-use macro_user_id::{cowlike::CowLike, user_id::MacroUserIdStr};
-use model_entity::as_owned::ShallowClone;
+use macro_user_id::user_id::MacroUserIdStr;
 use models_pagination::{
-    Cursor, CursorVal, Frecency, FrecencyValue, PaginateOn, Query, SimpleSortMethod,
+    Cursor, CursorVal, Frecency, FrecencyValue, PaginateOn, Query, SimpleSortMethod, SortOn,
 };
 use models_soup::{
-    comms::SoupChannel, email_thread::SoupEnrichedEmailThreadPreview, item::SoupItem,
+    call_record::SoupCallRecord,
+    comms::SoupChannel,
+    email_thread::{
+        SoupAttachment, SoupContact, SoupEmailThreadPreview, SoupEnrichedEmailThreadPreview,
+        SoupLabel,
+    },
+    item::SoupItem,
 };
+use serde::Serialize;
 use std::cmp::Ordering;
 use uuid::Uuid;
 
@@ -29,7 +40,7 @@ use uuid::Uuid;
 mod tests;
 
 /// struct which handles the actual implementation of soup with abstracted interfaces for mocking
-pub struct SoupImpl<T, U, V, C> {
+pub struct SoupImpl<T, U, V, C, K> {
     /// the interface for interacting with the db
     soup_storage: T,
     /// the interface for interacting with frecency
@@ -38,25 +49,36 @@ pub struct SoupImpl<T, U, V, C> {
     email_service: V,
     /// the interface for interacting with comms
     comms_service: C,
+    /// the interface for interacting with call records
+    call_record_service: K,
 }
 
-impl<T, U, V, C> SoupImpl<T, U, V, C>
+impl<T, U, V, C, K> SoupImpl<T, U, V, C, K>
 where
     T: SoupRepo,
     anyhow::Error: From<T::Err>,
     U: FrecencyQueryService,
-    V: EmailService,
+    V: EmailPreviewServiceReadOnly,
     C: ChannelsService,
+    K: CallRecordQueryService,
 {
-    pub fn new(soup_storage: T, frecency: U, email_service: V, comms_service: C) -> Self {
+    pub fn new(
+        soup_storage: T,
+        frecency: U,
+        email_service: V,
+        comms_service: C,
+        call_record_service: K,
+    ) -> Self {
         SoupImpl {
             soup_storage,
             frecency,
             email_service,
             comms_service,
+            call_record_service,
         }
     }
 
+    #[tracing::instrument(err, skip(self, req))]
     async fn handle_simple_request(
         &self,
         soup_type: SoupType,
@@ -81,6 +103,7 @@ where
         }))
     }
 
+    #[tracing::instrument(skip(self, req))]
     async fn handle_soup_by_ids(
         &self,
         soup_type: SoupType,
@@ -93,6 +116,7 @@ where
     }
 
     /// enriches a frecency response with further soup data if the initial results length was not long enough
+    #[tracing::instrument(err, skip(self, frecency_items))]
     async fn fallback_soup_data(
         &self,
         soup_type: SoupType,
@@ -119,6 +143,7 @@ where
         Ok(frecency_items.chain(updated_at_soup))
     }
 
+    #[tracing::instrument(err, skip(self, cursor))]
     async fn handle_advanced_sort(
         &self,
         cursor: Query<Uuid, Frecency, Option<EntityFilterAst>>,
@@ -191,6 +216,7 @@ where
         ))
     }
 
+    #[tracing::instrument(err, skip(self, from_value))]
     async fn handle_frecency_cursor(
         &self,
         from_value: Option<(f64, Option<EntityFilterAst>)>,
@@ -213,7 +239,7 @@ where
             })
             .await?;
 
-        let entities: Vec<_> = res.ids().map(|f| f.entity.shallow_clone()).collect();
+        let entities: Vec<_> = res.ids().map(|f| f.entity.copied()).collect();
 
         let res = self
             .handle_soup_by_ids(
@@ -245,31 +271,64 @@ where
         })
     }
 
+    #[tracing::instrument(err, skip(self, req))]
     async fn handle_email_request(
         &self,
         req: Option<GetEmailsRequest>,
     ) -> Result<impl Iterator<Item = FrecencySoupItem>, SoupErr> {
+        use frecency::domain::models::AggregateFrecency;
+
         let Some(req) = req else {
             return Ok(Either::Left(None.into_iter()));
         };
 
-        let emails = self
-            .email_service
-            .get_email_thread_previews(req)
-            .await?
+        let email_response = self.email_service.get_email_thread_previews(req).await?;
+
+        let mut frecency_scores: Vec<Option<AggregateFrecency>> =
+            Vec::with_capacity(email_response.items.len());
+        let mut items: Vec<SoupItem> = email_response
             .items
             .into_iter()
-            .map(|mut f| {
-                let frecency_score = f.frecency_score.take();
-                let soup_email = SoupEnrichedEmailThreadPreview::mirror(f);
-                FrecencySoupItem {
-                    item: SoupItem::EmailThread(soup_email),
-                    frecency_score,
-                }
-            });
-        Ok(Either::Right(emails))
+            .map(
+                |EnrichedEmailThreadPreview {
+                     thread,
+                     attachments,
+                     labels,
+                     mut frecency_score,
+                     participants,
+                     ..
+                 }| {
+                    frecency_scores.push(frecency_score.take());
+                    let soup_email = SoupEnrichedEmailThreadPreview {
+                        thread: SoupEmailThreadPreview::mirror(thread),
+                        attachments: Vec::<SoupAttachment>::mirror(attachments),
+                        participants: Vec::<SoupContact>::mirror(participants),
+                        labels: Vec::<SoupLabel>::mirror(labels),
+                        properties: Default::default(),
+                    };
+                    SoupItem::EmailThread(soup_email)
+                },
+            )
+            .collect();
+
+        self.soup_storage
+            .populate_properties(&mut items)
+            .await
+            .map_err(anyhow::Error::from)?;
+
+        let emails_with_props: Vec<FrecencySoupItem> = items
+            .into_iter()
+            .zip(frecency_scores)
+            .map(|(item, frecency_score)| FrecencySoupItem {
+                item,
+                frecency_score,
+            })
+            .collect();
+
+        Ok(Either::Right(emails_with_props.into_iter()))
     }
 
+    #[tracing::instrument(err, skip(self, req))]
     async fn handle_comms_request(
         &self,
         req: Option<GetChannelsRequest>,
@@ -295,26 +354,61 @@ where
                 })?,
         ))
     }
+
+    #[tracing::instrument(err, skip(self, req))]
+    async fn handle_call_request(
+        &self,
+        req: Option<GetCallRecordsRequest>,
+    ) -> Result<impl Iterator<Item = FrecencySoupItem>, SoupErr> {
+        let Some(req) = req else {
+            return Ok(Either::Left(None.into_iter()));
+        };
+
+        let user_id = req.user_id.as_ref().to_string();
+
+        Ok(Either::Right(
+            self.call_record_service
+                .get_user_call_records(req)
+                .await
+                .map_err(|_| SoupErr::CallErr)
+                .map(|records| {
+                    records.into_iter().map(move |record| {
+                        let soup_record = SoupCallRecord::from_record_for_user(record, &user_id);
+                        FrecencySoupItem {
+                            item: SoupItem::Call(soup_record),
+                            frecency_score: None,
+                        }
+                    })
+                })?,
+        ))
+    }
 }
 
-impl<T, U, V, C> SoupService for SoupImpl<T, U, V, C>
+impl<T, U, V, C, K> SoupService for SoupImpl<T, U, V, C, K>
 where
     T: SoupRepo,
     anyhow::Error: From<T::Err>,
     U: FrecencyQueryService,
-    V: EmailService,
+    V: EmailPreviewServiceReadOnly,
     C: ChannelsService,
+    K: CallRecordQueryService,
 {
-    #[tracing::instrument(err, skip(self))]
-    async fn get_user_soup(&self, req: SoupRequest) -> Result<SoupOutput, SoupErr> {
+    #[tracing::instrument(err, skip(self, req))]
+    async fn get_user_soup<R>(&self, req: SoupRequest<R>) -> Result<SoupOutput<R>, SoupErr>
+    where
+        SoupRequest<R>: IntoSoupReqAst,
+        R: Clone + Serialize + Send,
+    {
+        let entity_filter = req.filters().clone();
+        let req = req.into_ast()?;
         let limit = req.limit.clamp(20, 500);
-        let paginate_filter = req.cursor.filter().cloned();
 
         let email_request = req.build_email_request();
         let comms_request = req.build_comms_request();
+        let call_request = req.build_call_request();
 
         match req.cursor {
-            SoupQuery::Simple(cursor) => {
+            SoupQuery::Simple(SimpleQueryInner(cursor)) => {
                 let sort_method = *cursor.sort_method();
 
                 let main_soup_fut = self.handle_simple_request(
@@ -330,24 +424,45 @@ where
 
                 let comms_soup_fut = self.handle_comms_request(comms_request);
 
-                let (main_soup, email_soup, comms_soup) =
-                    tokio::join!(main_soup_fut, email_soup_fut, comms_soup_fut);
+                let call_soup_fut = self.handle_call_request(call_request);
 
-                Ok(Either::Left(
-                    main_soup?
-                        .chain(email_soup?)
-                        .chain(comms_soup?)
-                        .paginate_on(limit.into(), sort_method)
-                        .filter_on(paginate_filter)
-                        .sort_desc()
-                        .into_page(),
-                ))
+                let (main_soup, email_soup, comms_soup, call_soup) =
+                    tokio::join!(main_soup_fut, email_soup_fut, comms_soup_fut, call_soup_fut);
+
+                let page = main_soup?
+                    .chain(email_soup?)
+                    .chain(comms_soup?)
+                    .chain(call_soup?)
+                    .paginate_on(limit.into(), sort_method)
+                    .filter_on(entity_filter.clone())
+                    .sort_desc()
+                    .into_page();
+
+                // Email queries use CROSS JOIN LATERAL which can filter out
+                // threads after the initial LIMIT, making the standard
+                // "len < limit means last page" heuristic unreliable.
+                // Force a cursor when emails are in the response.
+                let has_emails = page
+                    .items
+                    .iter()
+                    .any(|item| matches!(&item.item, SoupItem::EmailThread(_)));
+                let page = if has_emails {
+                    page.ensure_cursor(
+                        limit.into(),
+                        FrecencySoupItem::sort_on(sort_method),
+                        entity_filter,
+                    )
+                } else {
+                    page
+                };
+
+                Ok(Either::Left(page))
             }
-            SoupQuery::Frecency(cursor) => Ok(Either::Right(
+            SoupQuery::Frecency(FrecencyQueryInner(cursor)) => Ok(Either::Right(
                 self.handle_advanced_sort(cursor, req.soup_type, req.user, limit)
                     .await?
                     .paginate_on(limit.into(), Frecency)
-                    .filter_on(paginate_filter)
+                    .filter_on(entity_filter)
                     .into_page(),
             )),
         }

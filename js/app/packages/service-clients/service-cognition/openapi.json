@@ -11,122 +11,6 @@
     "version": "1.0.0"
   },
   "paths": {
-    "/attachments/get_models_for_attachments": {
-      "post": {
-        "tags": ["get_models_for_attachments"],
-        "operationId": "get_models_for_attachments_handler",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/GetModelsForAttachmentsRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/GetModelsForAttachmentsResponse"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "",
-            "content": {
-              "text/plain": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "",
-            "content": {
-              "text/plain": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "500": {
-            "description": "",
-            "content": {
-              "text/plain": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/attachments/verify": {
-      "post": {
-        "tags": ["verify_attachments"],
-        "operationId": "verify_attachments_handler",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/VerifyAttachmentsRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/VerifyAttachmentsResponse"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "",
-            "content": {
-              "text/plain": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "",
-            "content": {
-              "text/plain": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "500": {
-            "description": "",
-            "content": {
-              "text/plain": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/attachments/{attachment_id}/chats": {
       "get": {
         "tags": ["get_chats_for_attachment"],
@@ -186,33 +70,27 @@
         }
       }
     },
-    "/chats": {
-      "get": {
-        "tags": ["get_chats"],
-        "summary": "Gets all the chats for a user",
-        "operationId": "get_chats_handler",
+    "/chat/{chat_id}": {
+      "delete": {
+        "tags": ["chats"],
+        "summary": "Soft-delete a chat.",
+        "operationId": "delete_chat",
+        "parameters": [
+          {
+            "name": "chat_id",
+            "in": "path",
+            "description": "ID of the chat",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ChatsResponse"
-                }
-              }
-            }
+            "description": ""
           },
           "401": {
-            "description": "",
-            "content": {
-              "text/plain": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "404": {
             "description": "",
             "content": {
               "text/plain": {
@@ -234,19 +112,34 @@
           }
         }
       },
-      "post": {
-        "tags": ["create_user_chat"],
-        "operationId": "create_chat_handler",
-        "responses": {
-          "201": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/StringIDResponse"
-                }
+      "patch": {
+        "tags": ["chats"],
+        "summary": "Patch a chat's name, project, or share permissions.",
+        "operationId": "patch_chat",
+        "parameters": [
+          {
+            "name": "chat_id",
+            "in": "path",
+            "description": "ID of the chat",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PatchChatRequest"
               }
             }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": ""
           },
           "401": {
             "description": "",
@@ -258,7 +151,89 @@
               }
             }
           },
-          "404": {
+          "500": {
+            "description": "",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/chat/{chat_id}/permanent": {
+      "delete": {
+        "tags": ["chats"],
+        "summary": "Permanently delete a chat and all associated data.",
+        "operationId": "permanently_delete_chat",
+        "parameters": [
+          {
+            "name": "chat_id",
+            "in": "path",
+            "description": "ID of the chat",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/chats": {
+      "post": {
+        "tags": ["chats"],
+        "summary": "Create a new chat.",
+        "operationId": "create_chat",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateChatRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StringIDResponse"
+                }
+              }
+            }
+          },
+          "401": {
             "description": "",
             "content": {
               "text/plain": {
@@ -392,14 +367,14 @@
     },
     "/chats/{chat_id}": {
       "get": {
-        "tags": ["get_chat"],
-        "summary": "Gets a particular chat by its id",
-        "operationId": "get_chat_handler",
+        "tags": ["chats"],
+        "summary": "Get a chat by ID with messages and web citations.",
+        "operationId": "get_chat",
         "parameters": [
           {
             "name": "chat_id",
             "in": "path",
-            "description": "id of the chat",
+            "description": "ID of the chat",
             "required": true,
             "schema": {
               "type": "string"
@@ -448,16 +423,18 @@
             }
           }
         }
-      },
-      "delete": {
-        "tags": ["delete_chat"],
-        "summary": "Deletes a particular chat by its id.\nSoft deletes the chat.",
-        "operationId": "delete_chat_handler",
+      }
+    },
+    "/chats/{chat_id}/copy": {
+      "post": {
+        "tags": ["chats"],
+        "summary": "Copy a chat and its messages into a new chat.",
+        "operationId": "copy_chat",
         "parameters": [
           {
             "name": "chat_id",
             "in": "path",
-            "description": "Chat id",
+            "description": "ID of the chat to copy",
             "required": true,
             "schema": {
               "type": "string"
@@ -466,75 +443,6 @@
         ],
         "responses": {
           "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/EmptyResponse"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "",
-            "content": {
-              "text/plain": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "",
-            "content": {
-              "text/plain": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "500": {
-            "description": "",
-            "content": {
-              "text/plain": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/chats/{chat_id}/copy": {
-      "post": {
-        "tags": ["copy_chat"],
-        "operationId": "copy_chat_handler",
-        "parameters": [
-          {
-            "name": "chat_id",
-            "in": "path",
-            "description": "Chat id",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/CopyChatRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "201": {
             "description": "",
             "content": {
               "application/json": {
@@ -577,16 +485,16 @@
         }
       }
     },
-    "/chats/{chat_id}/permanent": {
-      "delete": {
-        "tags": ["delete_chat"],
-        "summary": "Permanently deletes a chat.",
-        "operationId": "permanently_delete_chat",
+    "/chats/{chat_id}/permissions": {
+      "get": {
+        "tags": ["chats"],
+        "summary": "Get the share permissions for a chat.",
+        "operationId": "get_chat_permissions",
         "parameters": [
           {
             "name": "chat_id",
             "in": "path",
-            "description": "Chat id",
+            "description": "ID of the chat",
             "required": true,
             "schema": {
               "type": "string"
@@ -599,22 +507,12 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/EmptyResponse"
+                  "$ref": "#/components/schemas/GetChatPermissionsResponse"
                 }
               }
             }
           },
           "401": {
-            "description": "",
-            "content": {
-              "text/plain": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "404": {
             "description": "",
             "content": {
               "text/plain": {
@@ -639,14 +537,14 @@
     },
     "/chats/{chat_id}/revert_delete": {
       "put": {
-        "tags": ["chat"],
-        "summary": "Deletes a specific document",
+        "tags": ["chats"],
+        "summary": "Revert a soft-deleted chat.",
         "operationId": "revert_delete_chat",
         "parameters": [
           {
             "name": "chat_id",
             "in": "path",
-            "description": "Chat ID",
+            "description": "ID of the chat to restore",
             "required": true,
             "schema": {
               "type": "string"
@@ -655,31 +553,14 @@
         ],
         "responses": {
           "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SuccessResponse"
-                }
-              }
-            }
+            "description": ""
           },
           "401": {
             "description": "",
             "content": {
-              "application/json": {
+              "text/plain": {
                 "schema": {
-                  "$ref": "#/components/schemas/GenericErrorResponse"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/GenericErrorResponse"
+                  "type": "string"
                 }
               }
             }
@@ -687,9 +568,248 @@
           "500": {
             "description": "",
             "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/chats/{chat_id}/tool/call": {
+      "post": {
+        "tags": ["chats"],
+        "summary": "Execute a pending tool call, optionally with updated arguments.",
+        "operationId": "call_tool",
+        "parameters": [
+          {
+            "name": "chat_id",
+            "in": "path",
+            "description": "ID of the chat",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CallToolRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Tool executed successfully",
+            "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/GenericErrorResponse"
+                  "$ref": "#/components/schemas/CallToolResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation or execution failed",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Tool call not found",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/chats/{chat_id}/tool/reject": {
+      "post": {
+        "tags": ["chats"],
+        "summary": "Reject a pending tool call.",
+        "operationId": "reject_tool_call",
+        "parameters": [
+          {
+            "name": "chat_id",
+            "in": "path",
+            "description": "ID of the chat",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RejectToolCallRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Tool call rejected"
+          },
+          "404": {
+            "description": "Tool call not found",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/chats/{chat_id}/tool/response/update": {
+      "post": {
+        "tags": ["chats"],
+        "summary": "Update a tool response.",
+        "operationId": "update_tool_response",
+        "parameters": [
+          {
+            "name": "chat_id",
+            "in": "path",
+            "description": "ID of the chat",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateToolResponseRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Tool response updated"
+          },
+          "404": {
+            "description": "Tool call not found",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/chats/{chat_id}/tool/update": {
+      "post": {
+        "tags": ["chats"],
+        "summary": "Update a tool call's arguments after validation.",
+        "operationId": "update_tool_call",
+        "parameters": [
+          {
+            "name": "chat_id",
+            "in": "path",
+            "description": "ID of the chat",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateToolCallRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Tool call args updated"
+          },
+          "400": {
+            "description": "Validation failed",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Tool call not found",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
                 }
               }
             }
@@ -746,194 +866,6 @@
         }
       }
     },
-    "/completions/get_completion": {
-      "post": {
-        "tags": ["get_completion"],
-        "operationId": "get_completion_handler",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/GetCompletionRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/GetCompletionResponse"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "",
-            "content": {
-              "text/plain": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "",
-            "content": {
-              "text/plain": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "",
-            "content": {
-              "text/plain": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "500": {
-            "description": "",
-            "content": {
-              "text/plain": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/completions/structured_output": {
-      "post": {
-        "tags": ["structured_output"],
-        "operationId": "handler",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/StructedOutputCompletionRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/StructedOutputCompletionResponse"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "",
-            "content": {
-              "text/plain": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "",
-            "content": {
-              "text/plain": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "500": {
-            "description": "",
-            "content": {
-              "text/plain": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/document_text/:document_id": {
-      "post": {
-        "tags": ["upsert_document_text"],
-        "operationId": "upsert_text_handler",
-        "parameters": [
-          {
-            "name": "document_id",
-            "in": "path",
-            "description": "Id of the document to create text for",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/CreateTextRequestBody"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "201": {
-            "description": ""
-          },
-          "401": {
-            "description": "",
-            "content": {
-              "text/plain": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "",
-            "content": {
-              "text/plain": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "500": {
-            "description": "",
-            "content": {
-              "text/plain": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/health": {
       "get": {
         "tags": ["health"],
@@ -953,325 +885,32 @@
         }
       }
     },
-    "/macros": {
+    "/memory": {
       "get": {
-        "tags": ["get_macros"],
-        "summary": "Gets all the macros for a user.",
-        "operationId": "get_macros_handler",
+        "tags": ["memory"],
+        "summary": "Get the authenticated user's latest memory.",
+        "description": "Returns the current memory if one exists. If the memory is stale or missing,\na background generation is triggered and the endpoint returns the stale\nmemory (200) or 404 if none exists yet.",
+        "operationId": "get_memory_handler",
         "responses": {
           "200": {
-            "description": "",
+            "description": "Latest memory for the user",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/MacrosResponse"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "",
-            "content": {
-              "text/plain": {
-                "schema": {
-                  "type": "string"
+                  "$ref": "#/components/schemas/MemoryResponse"
                 }
               }
             }
           },
           "404": {
-            "description": "",
-            "content": {
-              "text/plain": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
+            "description": "No memory exists for this user yet (generation triggered)"
           },
           "500": {
-            "description": "",
-            "content": {
-              "text/plain": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          }
-        }
-      },
-      "post": {
-        "tags": ["create_macro"],
-        "operationId": "create_macro_handler",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/CreateMacroRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "201": {
-            "description": "",
+            "description": "Internal server error",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/StringIDResponse"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "",
-            "content": {
-              "text/plain": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "",
-            "content": {
-              "text/plain": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "500": {
-            "description": "",
-            "content": {
-              "text/plain": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/macros/{macro_prompt_id}": {
-      "get": {
-        "tags": ["get_macro"],
-        "summary": "Gets a particular macro by its id",
-        "operationId": "get_macro_handler",
-        "parameters": [
-          {
-            "name": "macro_prompt_id",
-            "in": "path",
-            "description": "id of the macro",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/GetMacroResponse"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "",
-            "content": {
-              "text/plain": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "",
-            "content": {
-              "text/plain": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "500": {
-            "description": "",
-            "content": {
-              "text/plain": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          }
-        }
-      },
-      "delete": {
-        "tags": ["delete_macro"],
-        "summary": "Deletes a particular macro by its id",
-        "operationId": "delete_macro_handler",
-        "parameters": [
-          {
-            "name": "macro_prompt_id",
-            "in": "path",
-            "description": "id of the macro",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": ""
-          },
-          "401": {
-            "description": "",
-            "content": {
-              "text/plain": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "",
-            "content": {
-              "text/plain": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "500": {
-            "description": "",
-            "content": {
-              "text/plain": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          }
-        }
-      },
-      "patch": {
-        "tags": ["patch_macro"],
-        "operationId": "patch_macro_handler",
-        "parameters": [
-          {
-            "name": "macro_prompt_id",
-            "in": "path",
-            "description": "id of the macro",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/PatchMacroRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": ""
-          },
-          "401": {
-            "description": "",
-            "content": {
-              "text/plain": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "",
-            "content": {
-              "text/plain": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "500": {
-            "description": "",
-            "content": {
-              "text/plain": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/macros/{macro_prompt_id}/permissions": {
-      "get": {
-        "tags": ["get_macro_permissions"],
-        "summary": "Gets the current macro share permissions",
-        "operationId": "get_macro_permissions_handler",
-        "parameters": [
-          {
-            "name": "macro_prompt_id",
-            "in": "path",
-            "description": "id of the macro",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/GetMacroPermissionsResponseV2"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "",
-            "content": {
-              "text/plain": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "500": {
-            "description": "",
-            "content": {
-              "text/plain": {
-                "schema": {
-                  "type": "string"
+                  "$ref": "#/components/schemas/MemoryErrorBody"
                 }
               }
             }
@@ -1346,70 +985,88 @@
         }
       }
     },
-    "/stream": {
-      "get": {
-        "tags": ["ws::connection"],
-        "operationId": "ws_handler",
+    "/stream/chat/message": {
+      "post": {
+        "tags": ["chat_message"],
+        "summary": "Send a new chat message and stream the AI response.",
+        "description": "This endpoint initiates a chat message and streams the response via the stream service.\nThe client should subscribe to the returned stream_id via connection_gateway to receive chunks.",
+        "operationId": "send_chat_message",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HttpSendChatMessageRequest"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "200": {
-            "description": "Sucessfully conntect to streaming websocket"
-          },
-          "500": {
-            "description": "Failed to connect to streaming websocket",
+            "description": "Stream initiated successfully",
             "content": {
-              "text/plain": {
+              "application/json": {
                 "schema": {
-                  "type": "string"
+                  "$ref": "#/components/schemas/SendChatMessageResponse"
                 }
               }
             }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatMessageError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "402": {
+            "description": "Payment required — user lacks access to the requested model"
+          },
+          "403": {
+            "description": "Forbidden"
           }
         }
       }
     },
-    "/v2/chats/{chat_id}/permissions": {
-      "get": {
-        "tags": ["get_chat_permissions"],
-        "summary": "Gets the current chat share permissions",
-        "operationId": "get_chat_permissions_handler_v2",
-        "parameters": [
-          {
-            "name": "chat_id",
-            "in": "path",
-            "description": "id of the chat",
-            "required": true,
-            "schema": {
-              "type": "string"
+    "/stream/chat/message/stop": {
+      "post": {
+        "tags": ["stream_stop"],
+        "summary": "Stop an in-flight AI chat stream.",
+        "description": "Cancels the streaming task associated with the given `stream_id`, causing\nit to persist whatever has been generated so far and emit `StreamEnd`.\nThe caller must have at least `Edit` access to the chat.",
+        "operationId": "stop_chat_stream",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StopChatStreamRequest"
+              }
             }
-          }
-        ],
+          },
+          "required": true
+        },
         "responses": {
           "200": {
-            "description": "",
+            "description": "Stop signal sent (or stream already finished)",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/GetChatPermissionsResponseV2"
+                  "$ref": "#/components/schemas/StopChatStreamResponse"
                 }
               }
             }
           },
-          "404": {
-            "description": "",
+          "403": {
+            "description": "Forbidden",
             "content": {
-              "text/plain": {
+              "application/json": {
                 "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "500": {
-            "description": "",
-            "content": {
-              "text/plain": {
-                "schema": {
-                  "type": "string"
+                  "$ref": "#/components/schemas/StopChatStreamError"
                 }
               }
             }
@@ -1597,6 +1254,34 @@
         "type": "string",
         "enum": ["document", "image", "channel", "email", "project"]
       },
+      "CallToolRequest": {
+        "type": "object",
+        "description": "Request body for executing a pending tool call.",
+        "required": ["messageId", "toolCallId"],
+        "properties": {
+          "args": {
+            "description": "Optional updated arguments. Uses original args if omitted."
+          },
+          "messageId": {
+            "type": "string",
+            "description": "The message ID containing the tool call."
+          },
+          "toolCallId": {
+            "type": "string",
+            "description": "The tool call ID to execute."
+          }
+        }
+      },
+      "CallToolResponse": {
+        "type": "object",
+        "description": "Response body for a successful tool call.",
+        "required": ["result"],
+        "properties": {
+          "result": {
+            "description": "The tool execution result."
+          }
+        }
+      },
       "ChannelSharePermission": {
         "type": "object",
         "description": "The channel share permission",
@@ -1614,28 +1299,20 @@
       },
       "ChannelType": {
         "type": "string",
-        "enum": ["public", "organization", "private", "direct_message"]
+        "enum": ["public", "organization", "private", "direct_message", "team"]
       },
       "Chat": {
         "type": "object",
-        "required": [
-          "id",
-          "name",
-          "userId",
-          "createdAt",
-          "updatedAt",
-          "isPersistent",
-          "deletedAt"
-        ],
+        "required": ["id", "name", "userId", "isPersistent"],
         "properties": {
           "createdAt": {
-            "type": "integer",
-            "format": "int64",
+            "type": ["string", "null"],
+            "format": "date-time",
             "description": "The time the chat was created"
           },
           "deletedAt": {
-            "type": ["integer", "null"],
-            "format": "int64",
+            "type": ["string", "null"],
+            "format": "date-time",
             "description": "The time the chat was deleted"
           },
           "id": {
@@ -1662,8 +1339,8 @@
             "format": "int64"
           },
           "updatedAt": {
-            "type": "integer",
-            "format": "int64",
+            "type": ["string", "null"],
+            "format": "date-time",
             "description": "The time the chat was last updated"
           },
           "userId": {
@@ -1695,35 +1372,6 @@
           "message_id": {
             "type": ["string", "null"],
             "description": "The id of the message if the attachment is a message"
-          }
-        }
-      },
-      "ChatAttachmentWithName": {
-        "type": "object",
-        "required": ["attachmentType", "attachmentId", "id"],
-        "properties": {
-          "attachmentId": {
-            "type": "string",
-            "description": "Id of the attachment [Foreign Key to either document, chat or project]"
-          },
-          "attachmentType": {
-            "$ref": "#/components/schemas/AttachmentType",
-            "description": "Type of the attachment ['document' | 'chat' | 'project' | 'image' | 'channel']"
-          },
-          "id": {
-            "type": "string",
-            "description": "Incremented int id of the attachment (not really used for anything)"
-          },
-          "metadata": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "$ref": "#/components/schemas/AttachmentMetadata",
-                "description": "Metadata about the attachment, depending on the type"
-              }
-            ]
           }
         }
       },
@@ -1786,6 +1434,19 @@
           }
         ]
       },
+      "ChatMessageError": {
+        "type": "object",
+        "description": "Error response for chat message endpoints",
+        "required": ["error"],
+        "properties": {
+          "error": {
+            "type": "string"
+          },
+          "stream_id": {
+            "type": ["string", "null"]
+          }
+        }
+      },
       "ChatMessageWithAttachments": {
         "type": "object",
         "required": ["id", "content", "role", "attachments"],
@@ -1793,7 +1454,7 @@
           "attachments": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/ChatAttachmentWithName"
+              "$ref": "#/components/schemas/Entity"
             },
             "description": "The ids of the attachments used to generate the message"
           },
@@ -1804,10 +1465,6 @@
           "id": {
             "type": "string",
             "description": "The chat message id"
-          },
-          "model": {
-            "type": ["string", "null"],
-            "description": "The model used to generate the message"
           },
           "role": {
             "$ref": "#/components/schemas/Role",
@@ -1872,7 +1529,7 @@
       },
       "ChatPreviewData": {
         "type": "object",
-        "required": ["chat_id", "chat_name", "owner", "updated_at"],
+        "required": ["chat_id", "chat_name", "owner"],
         "properties": {
           "chat_id": {
             "type": "string"
@@ -1884,60 +1541,31 @@
             "type": "string"
           },
           "updated_at": {
-            "type": "integer",
-            "format": "int64"
+            "type": ["string", "null"],
+            "format": "date-time"
           }
         }
       },
       "ChatResponse": {
         "type": "object",
-        "required": [
-          "id",
-          "userId",
-          "name",
-          "messages",
-          "createdAt",
-          "updatedAt",
-          "attachments",
-          "availableModels",
-          "webCitations",
-          "isPersistent"
-        ],
+        "description": "The full chat response, matching the DCS API response shape.",
+        "required": ["id", "userId", "name", "messages"],
         "properties": {
-          "attachments": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/ChatAttachmentWithName"
-            },
-            "description": "attachment context - attachments not attached to messages",
-            "deprecated": true
-          },
-          "availableModels": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/Model"
-            },
-            "description": "Available models for the chat"
-          },
           "createdAt": {
-            "type": "integer",
-            "format": "int64",
-            "description": "The time the chat was created"
+            "type": ["string", "null"],
+            "format": "date-time",
+            "description": "The time the chat was created."
           },
           "id": {
             "type": "string",
-            "description": "The chat uuid"
-          },
-          "isPersistent": {
-            "type": "boolean",
-            "description": "whether the chat is persistent or not"
+            "description": "The chat uuid."
           },
           "messages": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/ChatMessageWithAttachments"
             },
-            "description": "The messages in the chat"
+            "description": "The messages in the chat."
           },
           "model": {
             "oneOf": [
@@ -1946,82 +1574,326 @@
               },
               {
                 "$ref": "#/components/schemas/Model",
-                "description": "The model used to generate the chat"
+                "description": "The model used to generate the chat."
               }
             ]
           },
           "name": {
             "type": "string",
-            "description": "The name of the Chat"
+            "description": "The name of the chat."
           },
           "projectId": {
             "type": ["string", "null"],
-            "description": "The project id the chat belongs to"
-          },
-          "tokenCount": {
-            "type": ["integer", "null"],
-            "format": "int64",
-            "description": "Current number of tokens in the chat"
+            "description": "The project id the chat belongs to."
           },
           "updatedAt": {
-            "type": "integer",
-            "format": "int64",
-            "description": "The time the chat was last updated"
+            "type": ["string", "null"],
+            "format": "date-time",
+            "description": "The time the chat was last updated."
           },
           "userId": {
             "type": "string",
-            "description": "Who the chat belongs to"
-          },
-          "webCitations": {
-            "type": "array",
-            "items": {
-              "type": "array",
-              "items": false,
-              "prefixItems": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "array",
-                  "items": {
-                    "type": "object",
-                    "required": ["url", "title"],
-                    "properties": {
-                      "description": {
-                        "type": ["string", "null"]
-                      },
-                      "favicon_url": {
-                        "type": ["string", "null"]
-                      },
-                      "image_url": {
-                        "type": ["string", "null"]
-                      },
-                      "title": {
-                        "type": "string"
-                      },
-                      "url": {
-                        "type": "string"
-                      }
-                    }
-                  }
-                }
-              ]
-            },
-            "description": "message_id - web citation list"
+            "description": "Who the chat belongs to."
           }
         }
       },
-      "ChatsResponse": {
-        "type": "object",
-        "required": ["chats"],
-        "properties": {
-          "chats": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/Chat"
+      "ChatStream": {
+        "oneOf": [
+          {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/StreamError",
+                "description": "Misc error"
+              },
+              {
+                "type": "object",
+                "required": ["type"],
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "enum": ["error"]
+                  }
+                }
+              }
+            ],
+            "description": "Misc error"
+          },
+          {
+            "type": "object",
+            "description": "Acknowledges that a message has been received for processing",
+            "required": ["message_id", "chat_id", "type"],
+            "properties": {
+              "chat_id": {
+                "type": "string"
+              },
+              "message_id": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string",
+                "enum": ["chat_message_ack"]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "The user message that initiated this stream, sent as the first item\nso other clients can add it to their local chat state.",
+            "required": [
+              "stream_id",
+              "chat_id",
+              "message_id",
+              "content",
+              "attachments",
+              "type"
+            ],
+            "properties": {
+              "attachments": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/Entity"
+                }
+              },
+              "chat_id": {
+                "type": "string"
+              },
+              "content": {
+                "type": "string"
+              },
+              "message_id": {
+                "type": "string"
+              },
+              "stream_id": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string",
+                "enum": ["chat_user_message"]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Indicates a response from the chat completion API for a given message",
+            "required": [
+              "stream_id",
+              "message_id",
+              "chat_id",
+              "content",
+              "type"
+            ],
+            "properties": {
+              "chat_id": {
+                "type": "string"
+              },
+              "content": {
+                "$ref": "#/components/schemas/AssistantMessagePart"
+              },
+              "message_id": {
+                "type": "string"
+              },
+              "stream_id": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string",
+                "enum": ["chat_message_response"]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Indicates that a message has been finished",
+            "required": ["message_id", "chat_id", "user_message_id", "type"],
+            "properties": {
+              "chat_id": {
+                "type": "string"
+              },
+              "message_id": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string",
+                "enum": ["chat_message_finished"]
+              },
+              "user_message_id": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Indicates that a chat has been renamed",
+            "required": ["stream_id", "chat_id", "name", "type"],
+            "properties": {
+              "chat_id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "stream_id": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string",
+                "enum": ["chat_renamed"]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Notifies the client that the available models have changed",
+            "required": ["chat_id", "available_models", "type"],
+            "properties": {
+              "available_models": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/Model"
+                }
+              },
+              "chat_id": {
+                "type": "string"
+              },
+              "new_model": {
+                "oneOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "$ref": "#/components/schemas/Model"
+                  }
+                ]
+              },
+              "type": {
+                "type": "string",
+                "enum": ["model_selection_changed"]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": ["chat_id", "token_count", "type"],
+            "properties": {
+              "chat_id": {
+                "type": "string"
+              },
+              "token_count": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "type": {
+                "type": "string",
+                "enum": ["token_count_changed"]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Status update",
+            "required": ["chat_id", "message_id", "message", "type"],
+            "properties": {
+              "chat_id": {
+                "type": "string"
+              },
+              "message": {
+                "type": "string"
+              },
+              "message_id": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string",
+                "enum": ["chat_message_status_update"]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Acknowledges the request to get extraction status\nif the `status` field is 'incomplete', we need to await the extraction status updates\nif the `status` field is 'empty', extraction is complete but text content is empty\nif the `status` field is 'complete', the extraction is already complete",
+            "required": ["attachment_id", "status", "type"],
+            "properties": {
+              "attachment_id": {
+                "type": "string"
+              },
+              "status": {
+                "$ref": "#/components/schemas/ExtractionStatusEnum"
+              },
+              "type": {
+                "type": "string",
+                "enum": ["extraction_status_ack"]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Status update for the extraction status",
+            "required": ["attachment_id", "status", "type"],
+            "properties": {
+              "attachment_id": {
+                "type": "string"
+              },
+              "status": {
+                "$ref": "#/components/schemas/ExtractionStatusEnum"
+              },
+              "type": {
+                "type": "string",
+                "enum": ["extraction_status_update"]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "pdf completion",
+            "required": ["completion_id", "content", "done", "type"],
+            "properties": {
+              "completion_id": {
+                "type": "string"
+              },
+              "content": {
+                "type": "string"
+              },
+              "done": {
+                "type": "boolean"
+              },
+              "type": {
+                "type": "string",
+                "enum": ["completion_response"]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": ["completion_id", "content", "done", "type"],
+            "properties": {
+              "completion_id": {
+                "type": "string"
+              },
+              "content": {
+                "type": "string"
+              },
+              "done": {
+                "type": "boolean"
+              },
+              "type": {
+                "type": "string",
+                "enum": ["completion_stream_chunk"]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": ["stream_id", "type"],
+            "properties": {
+              "stream_id": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string",
+                "enum": ["stream_end"]
+              }
             }
           }
-        }
+        ]
       },
       "ConversationRecord": {
         "type": "object",
@@ -2041,82 +1913,17 @@
           }
         }
       },
-      "CopyChatRequest": {
-        "type": "object",
-        "required": ["name"],
-        "properties": {
-          "name": {
-            "type": "string"
-          }
-        }
-      },
       "CreateChatRequest": {
         "type": "object",
+        "description": "Request body for creating a chat.",
         "properties": {
-          "attachments": {
-            "type": ["array", "null"],
-            "items": {
-              "$ref": "#/components/schemas/NewAttachment"
-            }
-          },
-          "isPersistent": {
-            "type": ["boolean", "null"]
-          },
-          "model": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "$ref": "#/components/schemas/Model"
-              }
-            ]
-          },
           "name": {
-            "type": ["string", "null"]
+            "type": ["string", "null"],
+            "description": "Optional name for the chat."
           },
           "projectId": {
-            "type": ["string", "null"]
-          }
-        }
-      },
-      "CreateMacroRequest": {
-        "type": "object",
-        "required": ["title", "prompt", "icon", "color"],
-        "properties": {
-          "color": {
-            "type": "string"
-          },
-          "icon": {
-            "type": "string"
-          },
-          "prompt": {
-            "type": "string"
-          },
-          "requiredDocs": {
-            "type": ["integer", "null"],
-            "format": "int32"
-          },
-          "title": {
-            "type": "string"
-          }
-        }
-      },
-      "CreateTextRequestBody": {
-        "type": "object",
-        "required": ["content"],
-        "properties": {
-          "content": {
-            "type": "string"
-          }
-        }
-      },
-      "CreateTextRequestParams": {
-        "type": "object",
-        "required": ["document_id"],
-        "properties": {
-          "document_id": {
-            "type": "string"
+            "type": ["string", "null"],
+            "description": "Optional project to associate the chat with."
           }
         }
       },
@@ -2160,9 +1967,35 @@
           }
         }
       },
-      "EmptyResponse": {
+      "Entity": {
         "type": "object",
-        "description": "Empty response is required due to custom fetch forcing `response.json()`"
+        "description": "The Entity describes the minimum amount of information required to describe a unique thing in Macro\nThis contains the type of the entity [EntityType] and the string id of that entity",
+        "required": ["entity_type", "entity_id"],
+        "properties": {
+          "entity_id": {
+            "type": "string",
+            "description": "The id of that entity"
+          },
+          "entity_type": {
+            "$ref": "#/components/schemas/EntityType",
+            "description": "The type of entity we are describing"
+          }
+        }
+      },
+      "EntityType": {
+        "type": "string",
+        "description": "The type of an entity in Macro",
+        "enum": [
+          "user",
+          "chat",
+          "channel",
+          "document",
+          "project",
+          "email_thread",
+          "team",
+          "call",
+          "static_file"
+        ]
       },
       "ExtractionStatusEnum": {
         "oneOf": [
@@ -2207,15 +2040,6 @@
             }
           }
         ]
-      },
-      "ExtractionStatusPayload": {
-        "type": "object",
-        "required": ["attachment_id"],
-        "properties": {
-          "attachment_id": {
-            "type": "string"
-          }
-        }
       },
       "FileType": {
         "type": "string",
@@ -2645,278 +2469,6 @@
           "swf"
         ]
       },
-      "FromWebSocketMessage": {
-        "oneOf": [
-          {
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/WebSocketError",
-                "description": "Misc error"
-              },
-              {
-                "type": "object",
-                "required": ["type"],
-                "properties": {
-                  "type": {
-                    "type": "string",
-                    "enum": ["error"]
-                  }
-                }
-              }
-            ],
-            "description": "Misc error"
-          },
-          {
-            "type": "object",
-            "description": "Acknowledges that a message has been received for processing",
-            "required": ["message_id", "chat_id", "type"],
-            "properties": {
-              "chat_id": {
-                "type": "string"
-              },
-              "message_id": {
-                "type": "string"
-              },
-              "type": {
-                "type": "string",
-                "enum": ["chat_message_ack"]
-              }
-            }
-          },
-          {
-            "type": "object",
-            "description": "Indicates a response from the chat completion API for a given message",
-            "required": [
-              "stream_id",
-              "message_id",
-              "chat_id",
-              "content",
-              "type"
-            ],
-            "properties": {
-              "chat_id": {
-                "type": "string"
-              },
-              "content": {
-                "$ref": "#/components/schemas/AssistantMessagePart"
-              },
-              "message_id": {
-                "type": "string"
-              },
-              "stream_id": {
-                "type": "string"
-              },
-              "type": {
-                "type": "string",
-                "enum": ["chat_message_response"]
-              }
-            }
-          },
-          {
-            "type": "object",
-            "description": "Indicates that a message has been finished",
-            "required": ["message_id", "chat_id", "user_message_id", "type"],
-            "properties": {
-              "chat_id": {
-                "type": "string"
-              },
-              "message_id": {
-                "type": "string"
-              },
-              "type": {
-                "type": "string",
-                "enum": ["chat_message_finished"]
-              },
-              "user_message_id": {
-                "type": "string"
-              }
-            }
-          },
-          {
-            "type": "object",
-            "description": "Indicates that a chat has been renamed",
-            "required": ["stream_id", "chat_id", "name", "type"],
-            "properties": {
-              "chat_id": {
-                "type": "string"
-              },
-              "name": {
-                "type": "string"
-              },
-              "stream_id": {
-                "type": "string"
-              },
-              "type": {
-                "type": "string",
-                "enum": ["chat_renamed"]
-              }
-            }
-          },
-          {
-            "type": "object",
-            "description": "Notifies the client that the available models have changed",
-            "required": ["chat_id", "available_models", "type"],
-            "properties": {
-              "available_models": {
-                "type": "array",
-                "items": {
-                  "$ref": "#/components/schemas/Model"
-                }
-              },
-              "chat_id": {
-                "type": "string"
-              },
-              "new_model": {
-                "oneOf": [
-                  {
-                    "type": "null"
-                  },
-                  {
-                    "$ref": "#/components/schemas/Model"
-                  }
-                ]
-              },
-              "type": {
-                "type": "string",
-                "enum": ["model_selection_changed"]
-              }
-            }
-          },
-          {
-            "type": "object",
-            "required": ["chat_id", "token_count", "type"],
-            "properties": {
-              "chat_id": {
-                "type": "string"
-              },
-              "token_count": {
-                "type": "integer",
-                "format": "int64"
-              },
-              "type": {
-                "type": "string",
-                "enum": ["token_count_changed"]
-              }
-            }
-          },
-          {
-            "type": "object",
-            "description": "Status update",
-            "required": ["chat_id", "message_id", "message", "type"],
-            "properties": {
-              "chat_id": {
-                "type": "string"
-              },
-              "message": {
-                "type": "string"
-              },
-              "message_id": {
-                "type": "string"
-              },
-              "type": {
-                "type": "string",
-                "enum": ["chat_message_status_update"]
-              }
-            }
-          },
-          {
-            "type": "object",
-            "description": "Acknowledges the request to get extraction status\nif the `status` field is 'incomplete', we need to await the extraction status updates\nif the `status` field is 'empty', extraction is complete but text content is empty\nif the `status` field is 'complete', the extraction is already complete",
-            "required": ["attachment_id", "status", "type"],
-            "properties": {
-              "attachment_id": {
-                "type": "string"
-              },
-              "status": {
-                "$ref": "#/components/schemas/ExtractionStatusEnum"
-              },
-              "type": {
-                "type": "string",
-                "enum": ["extraction_status_ack"]
-              }
-            }
-          },
-          {
-            "type": "object",
-            "description": "Status update for the extraction status",
-            "required": ["attachment_id", "status", "type"],
-            "properties": {
-              "attachment_id": {
-                "type": "string"
-              },
-              "status": {
-                "$ref": "#/components/schemas/ExtractionStatusEnum"
-              },
-              "type": {
-                "type": "string",
-                "enum": ["extraction_status_update"]
-              }
-            }
-          },
-          {
-            "type": "object",
-            "required": ["type"],
-            "properties": {
-              "type": {
-                "type": "string",
-                "enum": ["pong"]
-              }
-            }
-          },
-          {
-            "type": "object",
-            "description": "pdf completion",
-            "required": ["completion_id", "content", "done", "type"],
-            "properties": {
-              "completion_id": {
-                "type": "string"
-              },
-              "content": {
-                "type": "string"
-              },
-              "done": {
-                "type": "boolean"
-              },
-              "type": {
-                "type": "string",
-                "enum": ["completion_response"]
-              }
-            }
-          },
-          {
-            "type": "object",
-            "required": ["completion_id", "content", "done", "type"],
-            "properties": {
-              "completion_id": {
-                "type": "string"
-              },
-              "content": {
-                "type": "string"
-              },
-              "done": {
-                "type": "boolean"
-              },
-              "type": {
-                "type": "string",
-                "enum": ["completion_stream_chunk"]
-              }
-            }
-          },
-          {
-            "type": "object",
-            "required": ["stream_id", "type"],
-            "properties": {
-              "stream_id": {
-                "type": "string"
-              },
-              "type": {
-                "type": "string",
-                "enum": ["stream_end"]
-              }
-            }
-          }
-        ]
-      },
       "GenericErrorResponse": {
         "type": "object",
         "required": ["error", "message"],
@@ -2928,16 +2480,6 @@
           "message": {
             "type": "string",
             "description": "Message to explain failure"
-          }
-        }
-      },
-      "GenericSuccessResponse": {
-        "type": "object",
-        "required": ["success"],
-        "properties": {
-          "success": {
-            "type": "boolean",
-            "description": "Indicates if the request was successful"
           }
         }
       },
@@ -2965,33 +2507,29 @@
           }
         }
       },
-      "GetChatPathParams": {
+      "GetChatPermissionsResponse": {
         "type": "object",
-        "required": ["chat_id"],
-        "properties": {
-          "chat_id": {
-            "type": "string"
-          }
-        }
-      },
-      "GetChatPermissionsResponseV2": {
-        "type": "object",
+        "description": "Response body for get chat permissions.",
         "required": ["permissions"],
         "properties": {
           "permissions": {
-            "$ref": "#/components/schemas/SharePermissionV2"
+            "$ref": "#/components/schemas/SharePermissionV2",
+            "description": "The share permissions for the chat."
           }
         }
       },
       "GetChatResponse": {
         "type": "object",
+        "description": "Wrapper response for get_chat, matching the DCS API response shape.",
         "required": ["chat", "userAccessLevel"],
         "properties": {
           "chat": {
-            "$ref": "#/components/schemas/ChatResponse"
+            "$ref": "#/components/schemas/ChatResponse",
+            "description": "The full chat data."
           },
           "userAccessLevel": {
-            "$ref": "#/components/schemas/AccessLevel"
+            "$ref": "#/components/schemas/AccessLevel",
+            "description": "The requesting user's access level on this chat."
           }
         }
       },
@@ -3017,116 +2555,6 @@
           }
         }
       },
-      "GetCompletionRequest": {
-        "type": "object",
-        "required": ["prompt", "user_message"],
-        "properties": {
-          "max_tokens": {
-            "type": ["integer", "null"],
-            "format": "int32",
-            "minimum": 0
-          },
-          "model": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "$ref": "#/components/schemas/Model"
-              }
-            ]
-          },
-          "prompt": {
-            "type": "string"
-          },
-          "user_message": {
-            "type": "string"
-          }
-        }
-      },
-      "GetCompletionResponse": {
-        "type": "object",
-        "required": ["completion"],
-        "properties": {
-          "completion": {
-            "type": "string"
-          }
-        }
-      },
-      "GetMacroPathParams": {
-        "type": "object",
-        "required": ["macro_prompt_id"],
-        "properties": {
-          "macro_prompt_id": {
-            "type": "string"
-          }
-        }
-      },
-      "GetMacroPermissionsResponseV2": {
-        "type": "object",
-        "required": ["permissions"],
-        "properties": {
-          "permissions": {
-            "$ref": "#/components/schemas/SharePermissionV2"
-          }
-        }
-      },
-      "GetMacroResponse": {
-        "type": "object",
-        "required": ["macroItem", "userAccessLevel"],
-        "properties": {
-          "macroItem": {
-            "$ref": "#/components/schemas/MacroResponse"
-          },
-          "userAccessLevel": {
-            "$ref": "#/components/schemas/AccessLevel"
-          }
-        }
-      },
-      "GetModelsForAttachmentsRequest": {
-        "type": "object",
-        "required": ["attachments"],
-        "properties": {
-          "active_model": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "$ref": "#/components/schemas/Model"
-              }
-            ]
-          },
-          "attachments": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/NewAttachment"
-            }
-          }
-        }
-      },
-      "GetModelsForAttachmentsResponse": {
-        "type": "object",
-        "required": ["available_models"],
-        "properties": {
-          "available_models": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/Model"
-            }
-          },
-          "new_model": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "$ref": "#/components/schemas/Model"
-              }
-            ]
-          }
-        }
-      },
       "GetModelsResponse": {
         "type": "object",
         "required": ["models"],
@@ -3139,38 +2567,37 @@
           }
         }
       },
-      "GetSimpleCompletionStreamPayload": {
+      "HttpSendChatMessageRequest": {
         "type": "object",
-        "required": ["prompt", "user_request", "completion_id"],
+        "description": "HTTP request payload for sending a chat message.\nUnlike the WebSocket payload, this does not include stream_id as it's generated server-side.",
+        "required": ["content", "model"],
         "properties": {
-          "completion_id": {
-            "type": "string",
-            "description": "client provided id, returned in responses"
+          "additional_instructions": {
+            "type": ["string", "null"],
+            "description": "Additional system instructions appended to the base system prompt"
           },
-          "content_document_ids": {
+          "attachments": {
             "type": ["array", "null"],
             "items": {
-              "type": "string"
+              "$ref": "#/components/schemas/Entity"
             },
-            "description": "Optional document ID to provide context"
+            "description": "Attachments for the message"
           },
-          "max_tokens": {
-            "type": ["integer", "null"],
-            "format": "int32",
-            "description": "max tokens",
-            "minimum": 0
+          "chat_id": {
+            "type": ["string", "null"],
+            "description": "Id of the chat the message belongs to (optional - if not provided, a new chat is created)"
+          },
+          "content": {
+            "type": "string",
+            "description": "The content of the message"
           },
           "model": {
-            "type": ["string", "null"],
-            "description": "model to use for the completion"
+            "$ref": "#/components/schemas/Model",
+            "description": "The model to respond with"
           },
-          "prompt": {
-            "type": "string",
-            "description": "system prompt"
-          },
-          "user_request": {
-            "type": "string",
-            "description": "user request"
+          "toolset": {
+            "$ref": "#/components/schemas/ToolSet",
+            "description": "Which toolset to use. Defaults to `all`"
           }
         }
       },
@@ -3183,123 +2610,24 @@
           }
         }
       },
-      "Macro": {
+      "MemoryErrorBody": {
         "type": "object",
-        "required": [
-          "id",
-          "userId",
-          "title",
-          "prompt",
-          "icon",
-          "color",
-          "createdAt",
-          "updatedAt"
-        ],
+        "required": ["error"],
         "properties": {
-          "color": {
+          "error": {
             "type": "string",
-            "description": "The color of the macro"
-          },
-          "createdAt": {
-            "type": "integer",
-            "format": "int64",
-            "description": "The time the macro was created"
-          },
-          "icon": {
-            "type": "string",
-            "description": "The icon of the macro"
-          },
-          "id": {
-            "type": "string",
-            "description": "The macro uuid"
-          },
-          "prompt": {
-            "type": "string",
-            "description": "The prompt used in the macro"
-          },
-          "requiredDocs": {
-            "type": ["integer", "null"],
-            "format": "int32",
-            "description": "The required number of documents to use the macro"
-          },
-          "title": {
-            "type": "string",
-            "description": "The title of the macro prompt"
-          },
-          "updatedAt": {
-            "type": "integer",
-            "format": "int64",
-            "description": "The time the macro was last updated"
-          },
-          "userId": {
-            "type": "string",
-            "description": "Who the macro belongs to"
+            "description": "Error description."
           }
         }
       },
-      "MacroResponse": {
+      "MemoryResponse": {
         "type": "object",
-        "required": [
-          "id",
-          "title",
-          "userId",
-          "prompt",
-          "icon",
-          "color",
-          "createdAt",
-          "updatedAt"
-        ],
+        "description": "The user's latest memory.",
+        "required": ["memory"],
         "properties": {
-          "color": {
+          "memory": {
             "type": "string",
-            "description": "The color of the macro"
-          },
-          "createdAt": {
-            "type": "integer",
-            "format": "int64",
-            "description": "The time the macro was created"
-          },
-          "icon": {
-            "type": "string",
-            "description": "The icon of the macro"
-          },
-          "id": {
-            "type": "string",
-            "description": "The macro uuid"
-          },
-          "prompt": {
-            "type": "string",
-            "description": "The prompt used in the macro"
-          },
-          "requiredDocs": {
-            "type": ["integer", "null"],
-            "format": "int32",
-            "description": "The required number of documents to use the macro"
-          },
-          "title": {
-            "type": "string",
-            "description": "The title of the macro prompt"
-          },
-          "updatedAt": {
-            "type": "integer",
-            "format": "int64",
-            "description": "The time the macro was last updated"
-          },
-          "userId": {
-            "type": "string",
-            "description": "Who the macro belongs to"
-          }
-        }
-      },
-      "MacrosResponse": {
-        "type": "object",
-        "required": ["macros"],
-        "properties": {
-          "macros": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/Macro"
-            }
+            "description": "The generated memory text."
           }
         }
       },
@@ -3340,8 +2668,10 @@
           "claude-3-7-sonnet",
           "claude-sonnet-4",
           "claude-sonnet-4-5",
+          "claude-sonnet-4-6",
           "claude-haiku-4-5",
-          "claude-opus-4-5"
+          "claude-opus-4-5",
+          "claude-opus-4-6"
         ]
       },
       "ModelMetadata": {
@@ -3385,6 +2715,10 @@
             "type": "string",
             "format": "date-time"
           },
+          "id": {
+            "type": ["string", "null"],
+            "description": "Optional pre-generated ID. If None, the database generates one."
+          },
           "model": {
             "$ref": "#/components/schemas/Model",
             "description": "The model used to generate the chat"
@@ -3416,29 +2750,15 @@
       },
       "PatchChatRequest": {
         "type": "object",
+        "description": "Request body for patching a chat.",
         "properties": {
-          "model": {
-            "type": ["string", "null"]
-          },
           "name": {
-            "type": ["string", "null"]
+            "type": ["string", "null"],
+            "description": "New name for the chat."
           },
           "projectId": {
-            "type": ["string", "null"]
-          }
-        }
-      },
-      "PatchChatRequestV2": {
-        "type": "object",
-        "properties": {
-          "model": {
-            "type": ["string", "null"]
-          },
-          "name": {
-            "type": ["string", "null"]
-          },
-          "projectId": {
-            "type": ["string", "null"]
+            "type": ["string", "null"],
+            "description": "New project ID for the chat. Empty string clears the project."
           },
           "sharePermission": {
             "oneOf": [
@@ -3446,30 +2766,10 @@
                 "type": "null"
               },
               {
-                "$ref": "#/components/schemas/UpdateSharePermissionRequestV2"
+                "$ref": "#/components/schemas/UpdateSharePermissionRequestV2",
+                "description": "Share permission updates."
               }
             ]
-          }
-        }
-      },
-      "PatchMacroRequest": {
-        "type": "object",
-        "properties": {
-          "color": {
-            "type": ["string", "null"]
-          },
-          "icon": {
-            "type": ["string", "null"]
-          },
-          "prompt": {
-            "type": ["string", "null"]
-          },
-          "requiredDocs": {
-            "type": ["integer", "null"],
-            "format": "int32"
-          },
-          "title": {
-            "type": ["string", "null"]
           }
         }
       },
@@ -3477,21 +2777,24 @@
         "type": "string",
         "enum": ["openai", "google", "anthropic", "googleanthropic", "xai"]
       },
+      "RejectToolCallRequest": {
+        "type": "object",
+        "description": "Request body for rejecting a pending tool call.",
+        "required": ["messageId", "toolCallId"],
+        "properties": {
+          "messageId": {
+            "type": "string",
+            "description": "The message ID containing the tool call."
+          },
+          "toolCallId": {
+            "type": "string",
+            "description": "The tool call ID to reject."
+          }
+        }
+      },
       "Role": {
         "type": "string",
         "enum": ["user", "assistant", "system"]
-      },
-      "SelectModelPayload": {
-        "type": "object",
-        "required": ["chat_id", "model"],
-        "properties": {
-          "chat_id": {
-            "type": "string"
-          },
-          "model": {
-            "type": "string"
-          }
-        }
       },
       "SendChatMessagePayload": {
         "allOf": [
@@ -3509,7 +2812,7 @@
               "attachments": {
                 "type": ["array", "null"],
                 "items": {
-                  "$ref": "#/components/schemas/ChatAttachmentWithName"
+                  "$ref": "#/components/schemas/Entity"
                 },
                 "description": "Use citation prompt"
               },
@@ -3527,7 +2830,7 @@
               },
               "stream_id": {
                 "type": "string",
-                "description": "you give me id, i give you id"
+                "description": "Stream ID for tracking the response"
               },
               "toolset": {
                 "$ref": "#/components/schemas/ToolSet",
@@ -3537,25 +2840,22 @@
           }
         ]
       },
-      "SendCompletionPayload": {
+      "SendChatMessageResponse": {
         "type": "object",
-        "required": ["prompt"],
+        "description": "Response for initiating a chat message stream",
+        "required": ["stream_id", "message_id", "chat_id"],
         "properties": {
-          "attachment_id": {
-            "type": ["string", "null"],
-            "description": "Optional attachment id for the completion"
-          },
-          "completion_id": {
-            "type": ["string", "null"],
-            "description": "Optional completion id to keep track of the completion\nif non is provided, one will be generated"
-          },
-          "prompt": {
+          "chat_id": {
             "type": "string",
-            "description": "the prompt of the completion"
+            "description": "The chat ID (may differ from request if a new chat was created)"
           },
-          "selected_text": {
-            "type": ["string", "null"],
-            "description": "The selected text for the completion,"
+          "message_id": {
+            "type": "string",
+            "description": "The message ID for the AI response"
+          },
+          "stream_id": {
+            "type": "string",
+            "description": "The stream ID that will receive the response chunks (same as message_id)"
           }
         }
       },
@@ -3595,13 +2895,40 @@
           }
         }
       },
-      "StopChatMessagePayload": {
+      "StopChatStreamError": {
         "type": "object",
-        "required": ["stream_id"],
+        "description": "Error response for the stop endpoint.",
+        "required": ["error"],
         "properties": {
+          "error": {
+            "type": "string",
+            "description": "Human-readable error message."
+          }
+        }
+      },
+      "StopChatStreamRequest": {
+        "type": "object",
+        "description": "Request body for stopping an in-flight chat stream.",
+        "required": ["chat_id", "stream_id"],
+        "properties": {
+          "chat_id": {
+            "type": "string",
+            "description": "The chat the stream belongs to. Used to verify the caller has\npermission to stop the stream."
+          },
           "stream_id": {
             "type": "string",
-            "description": "stream id"
+            "description": "The stream/message ID to stop."
+          }
+        }
+      },
+      "StopChatStreamResponse": {
+        "type": "object",
+        "description": "Response from a stop request.",
+        "required": ["stopped"],
+        "properties": {
+          "stopped": {
+            "type": "boolean",
+            "description": "`true` if a matching in-flight stream was found and cancellation was\ntriggered, `false` if the stream had already finished or was unknown."
           }
         }
       },
@@ -3648,32 +2975,6 @@
                 "type": "string"
               }
             }
-          },
-          {
-            "type": "object",
-            "required": ["stream_id", "stream_error"],
-            "properties": {
-              "stream_error": {
-                "type": "string",
-                "enum": ["unauthorized"]
-              },
-              "stream_id": {
-                "type": "string"
-              }
-            }
-          },
-          {
-            "type": "object",
-            "required": ["stream_id", "stream_error"],
-            "properties": {
-              "stream_error": {
-                "type": "string",
-                "enum": ["payment_required"]
-              },
-              "stream_id": {
-                "type": "string"
-              }
-            }
           }
         ]
       },
@@ -3686,197 +2987,34 @@
           }
         }
       },
-      "StructedOutputCompletionRequest": {
-        "type": "object",
-        "required": ["prompt", "schema", "schema_name"],
-        "properties": {
-          "prompt": {
-            "type": "string"
-          },
-          "schema": {},
-          "schema_name": {
-            "type": "string"
-          }
-        }
-      },
-      "StructedOutputCompletionResponse": {
-        "type": "object",
-        "required": ["completion"],
-        "properties": {
-          "completion": {}
-        }
-      },
-      "SuccessResponse": {
-        "type": "object",
-        "required": ["error", "data"],
-        "properties": {
-          "data": {
-            "$ref": "#/components/schemas/GenericSuccessResponse",
-            "description": "Data to be returned"
-          },
-          "error": {
-            "type": "boolean",
-            "description": "Indicates if an error occurred"
-          }
-        }
-      },
-      "ToWebSocketMessage": {
-        "oneOf": [
-          {
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/SendChatMessagePayload",
-                "description": "Initializes a new message in a chat for streaming"
-              },
-              {
-                "type": "object",
-                "required": ["type"],
-                "properties": {
-                  "type": {
-                    "type": "string",
-                    "enum": ["send_chat_message"]
-                  }
-                }
-              }
-            ],
-            "description": "Initializes a new message in a chat for streaming"
-          },
-          {
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/SendChatMessagePayload",
-                "description": "Replace user message and restream response"
-              },
-              {
-                "type": "object",
-                "required": ["type"],
-                "properties": {
-                  "type": {
-                    "type": "string",
-                    "enum": ["edit_chat_message"]
-                  }
-                }
-              }
-            ],
-            "description": "Replace user message and restream response"
-          },
-          {
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/StopChatMessagePayload",
-                "description": "Stop streaming for a given message"
-              },
-              {
-                "type": "object",
-                "required": ["type"],
-                "properties": {
-                  "type": {
-                    "type": "string",
-                    "enum": ["stop_chat_message"]
-                  }
-                }
-              }
-            ],
-            "description": "Stop streaming for a given message"
-          },
-          {
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/SelectModelPayload",
-                "description": "Select model for a given chat"
-              },
-              {
-                "type": "object",
-                "required": ["type"],
-                "properties": {
-                  "type": {
-                    "type": "string",
-                    "enum": ["select_model_for_chat"]
-                  }
-                }
-              }
-            ],
-            "description": "Select model for a given chat"
-          },
-          {
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/ExtractionStatusPayload",
-                "description": "Get extraction status for a given attachment"
-              },
-              {
-                "type": "object",
-                "required": ["type"],
-                "properties": {
-                  "type": {
-                    "type": "string",
-                    "enum": ["extraction_status"]
-                  }
-                }
-              }
-            ],
-            "description": "Get extraction status for a given attachment"
-          },
-          {
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/SendCompletionPayload",
-                "description": "pdf completion"
-              },
-              {
-                "type": "object",
-                "required": ["type"],
-                "properties": {
-                  "type": {
-                    "type": "string",
-                    "enum": ["send_completion"]
-                  }
-                }
-              }
-            ],
-            "description": "pdf completion"
-          },
-          {
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/GetSimpleCompletionStreamPayload",
-                "description": "stream a simple completion"
-              },
-              {
-                "type": "object",
-                "required": ["type"],
-                "properties": {
-                  "type": {
-                    "type": "string",
-                    "enum": ["get_simple_completion_stream"]
-                  }
-                }
-              }
-            ],
-            "description": "stream a simple completion"
-          }
-        ]
-      },
       "ToolSchema": {
         "type": "object",
+        "description": "Schema information for a single tool, serializable for API responses.",
         "required": ["name", "inputSchema", "outputSchema"],
         "properties": {
-          "inputSchema": {},
-          "name": {
-            "type": "string"
+          "inputSchema": {
+            "description": "The JSON schema for the tool's input parameters."
           },
-          "outputSchema": {}
+          "name": {
+            "type": "string",
+            "description": "The name of the tool."
+          },
+          "outputSchema": {
+            "description": "The JSON schema for the tool's output."
+          }
         }
       },
       "ToolSchemas": {
         "type": "object",
+        "description": "A collection of tool schemas, typically used for API responses.",
         "required": ["schemas"],
         "properties": {
           "schemas": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/ToolSchema"
-            }
+            },
+            "description": "The list of tool schemas."
           }
         }
       },
@@ -3960,6 +3098,43 @@
           }
         }
       },
+      "UpdateToolCallRequest": {
+        "type": "object",
+        "description": "Request body for updating a tool call's arguments.",
+        "required": ["messageId", "toolCallId", "args"],
+        "properties": {
+          "args": {
+            "description": "The new arguments for the tool call."
+          },
+          "messageId": {
+            "type": "string",
+            "description": "The message ID containing the tool call."
+          },
+          "toolCallId": {
+            "type": "string",
+            "description": "The tool call ID to update."
+          }
+        }
+      },
+      "UpdateToolResponseRequest": {
+        "type": "object",
+        "description": "Request body for updating a tool response.",
+        "required": ["messageId", "toolCallId", "response"],
+        "properties": {
+          "messageId": {
+            "type": "string",
+            "description": "The message ID containing the tool response."
+          },
+          "response": {
+            "$ref": "#/components/schemas/UserToolResponse_Value",
+            "description": "The new user tool response."
+          },
+          "toolCallId": {
+            "type": "string",
+            "description": "The tool call ID whose response should be updated."
+          }
+        }
+      },
       "UserPdfRect": {
         "type": "object",
         "description": "UserPdfRect is in UserSpace\n(0,0) top left\npercent page units\n1-based page index",
@@ -3988,233 +3163,55 @@
           }
         }
       },
-      "VerifyAttachmentsRequest": {
-        "type": "object",
-        "required": ["attachments"],
-        "properties": {
-          "attachments": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          }
-        }
-      },
-      "VerifyAttachmentsResponse": {
-        "type": "object",
-        "required": ["attachments"],
-        "properties": {
-          "attachments": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          }
-        }
-      },
-      "WebSocketError": {
+      "UserToolResponse_Value": {
         "oneOf": [
           {
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/StreamError"
-              },
-              {
-                "type": "object",
-                "required": ["error_type"],
-                "properties": {
-                  "error_type": {
-                    "type": "string",
-                    "enum": ["stream_error"]
-                  }
-                }
-              }
-            ]
+            "type": "string",
+            "description": "Tool has not yet been executed",
+            "enum": ["PendingUserExecution"]
+          },
+          {
+            "type": "string",
+            "description": "User rejected suggested tool execution",
+            "enum": ["Rejected"]
           },
           {
             "type": "object",
-            "required": ["chat_id", "message_id", "stream_id", "error_type"],
+            "description": "Tool is executed and has whatever return type the wrapped tool returns",
+            "required": ["UserAction"],
             "properties": {
-              "chat_id": {
-                "type": "string"
-              },
-              "details": {
-                "type": ["string", "null"]
-              },
-              "error_type": {
-                "type": "string",
-                "enum": ["failed_to_send_chat_message"]
-              },
-              "message_id": {
-                "type": "string"
-              },
-              "stream_id": {
-                "type": "string"
-              }
-            }
-          },
-          {
-            "type": "object",
-            "required": ["chat_id", "stream_id", "error_type"],
-            "properties": {
-              "chat_id": {
-                "type": "string"
-              },
-              "details": {
-                "type": ["string", "null"]
-              },
-              "error_type": {
-                "type": "string",
-                "enum": ["failed_to_rename_chat"]
-              },
-              "stream_id": {
-                "type": "string"
-              }
-            }
-          },
-          {
-            "type": "object",
-            "required": ["error_type"],
-            "properties": {
-              "details": {
-                "type": ["string", "null"]
-              },
-              "error_type": {
-                "type": "string",
-                "enum": ["failed_to_send_error_message"]
-              }
-            }
-          },
-          {
-            "type": "object",
-            "required": ["chat_id", "stream_id", "error_type"],
-            "properties": {
-              "chat_id": {
-                "type": "string"
-              },
-              "details": {
-                "type": ["string", "null"]
-              },
-              "error_type": {
-                "type": "string",
-                "enum": ["failed_to_store_chat"]
-              },
-              "stream_id": {
-                "type": "string"
-              }
-            }
-          },
-          {
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/GenericErrorResponse"
-              },
-              {
-                "type": "object",
-                "required": ["error_type"],
-                "properties": {
-                  "error_type": {
-                    "type": "string",
-                    "enum": ["generic"]
-                  }
-                }
-              }
-            ]
-          },
-          {
-            "type": "object",
-            "required": ["error_type"],
-            "properties": {
-              "details": {
-                "type": ["string", "null"]
-              },
-              "error_type": {
-                "type": "string",
-                "enum": ["failed_to_send_websocket_message"]
-              }
-            }
-          },
-          {
-            "type": "object",
-            "required": ["error_type"],
-            "properties": {
-              "details": {
-                "type": ["string", "null"]
-              },
-              "error_type": {
-                "type": "string",
-                "enum": ["failed_to_select_model"]
-              }
-            }
-          },
-          {
-            "type": "object",
-            "required": ["chat_id", "message_id", "stream_id", "error_type"],
-            "properties": {
-              "chat_id": {
-                "type": "string"
-              },
-              "details": {
-                "type": ["string", "null"]
-              },
-              "error_type": {
-                "type": "string",
-                "enum": ["failed_to_update_token_count"]
-              },
-              "message_id": {
-                "type": "string"
-              },
-              "stream_id": {
-                "type": "string"
-              }
-            }
-          },
-          {
-            "type": "object",
-            "required": ["attachment_id", "error_type"],
-            "properties": {
-              "attachment_id": {
-                "type": "string"
-              },
-              "error_type": {
-                "type": "string",
-                "enum": ["extraction_status_failed"]
-              }
-            }
-          },
-          {
-            "type": "object",
-            "required": ["attachment_ids", "error_type"],
-            "properties": {
-              "attachment_ids": {
-                "type": "array",
-                "items": {
-                  "type": "string"
-                }
-              },
-              "error_type": {
-                "type": "string",
-                "enum": ["attachment_permission_error"]
-              }
-            }
-          },
-          {
-            "type": "object",
-            "required": ["reason", "stream_id", "error_type"],
-            "properties": {
-              "error_type": {
-                "type": "string",
-                "enum": ["failed_to_edit_message"]
-              },
-              "reason": {
-                "type": "string"
-              },
-              "stream_id": {
-                "type": "string"
-              }
+              "UserAction": {}
             }
           }
-        ]
+        ],
+        "description": "User tools are pending until a user executes them"
+      },
+      "WebCitation": {
+        "type": "object",
+        "description": "A web citation associated with a chat message.",
+        "required": ["url", "title"],
+        "properties": {
+          "description": {
+            "type": ["string", "null"],
+            "description": "A description of the cited page."
+          },
+          "favicon_url": {
+            "type": ["string", "null"],
+            "description": "The URL of the page's favicon."
+          },
+          "image_url": {
+            "type": ["string", "null"],
+            "description": "The URL of the page's image."
+          },
+          "title": {
+            "type": "string",
+            "description": "The title of the cited page."
+          },
+          "url": {
+            "type": "string",
+            "description": "The URL of the citation."
+          }
+        }
       },
       "WithChatId": {
         "type": "object",

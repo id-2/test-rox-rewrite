@@ -1,3 +1,4 @@
+import { internalDragExceedsThreshold } from '@core/directive/internalDragState';
 import { extractFileSystemEntries } from '@core/util/dataTransfer';
 import { type Accessor, onCleanup } from 'solid-js';
 
@@ -38,11 +39,22 @@ export function fileFolderDrop(
   accessor: Accessor<FileFolderDropDirectiveOptions | undefined>
 ) {
   let dragCounter = 0;
+  let internalDragActivated = false;
 
   const handleDragOver = (e: DragEvent) => {
     if (accessor()?.disabled) return;
     e.preventDefault();
     e.stopPropagation();
+
+    // Upgrade an internal drag to active once the 20px threshold is exceeded.
+    if (
+      !internalDragActivated &&
+      e.dataTransfer?.types.includes('application/x-macro-internal') &&
+      internalDragExceedsThreshold()
+    ) {
+      internalDragActivated = true;
+      accessor()?.onDragStart?.(true);
+    }
   };
 
   const handleDragEnter = (e: DragEvent) => {
@@ -55,12 +67,19 @@ export function fileFolderDrop(
       const options = accessor();
       const items = e.dataTransfer?.items;
 
-      // Check if we're dragging an image element (no files in dataTransfer)
+      // Mark drag start call back as valid if we're dragging a file.
       const hasFiles =
         items && Array.from(items).some((item) => item.kind === 'file');
 
       if (!hasFiles) {
         const types = e.dataTransfer?.types || [];
+        // For internal image drags, wait for the 20px threshold before activating.
+        // handleDragOver will upgrade to valid once the threshold is exceeded.
+        if (types.includes('application/x-macro-internal')) {
+          internalDragActivated = false;
+          options?.onDragStart?.(false);
+          return;
+        }
         // If we have HTML data, it might be an image element
         if (types.includes('text/html')) {
           // Assume valid for now - we'll validate on drop
@@ -83,6 +102,7 @@ export function fileFolderDrop(
     dragCounter--;
 
     if (dragCounter === 0) {
+      internalDragActivated = false;
       const options = accessor();
       options?.onDragEnd?.();
     }
@@ -95,6 +115,7 @@ export function fileFolderDrop(
 
     const options = accessor();
     dragCounter = 0;
+    internalDragActivated = false;
     options?.onDragEnd?.();
     options?.onMouseUp?.(e.pageX, e.pageY);
 
@@ -127,7 +148,14 @@ export function fileFolderDrop(
       return;
     }
 
-    // If no files but we have HTML data, try to extract image URLs
+    // If no files but we have HTML data, try to extract image URLs.
+    // For internal drags, only proceed if the drag exceeded the 20px threshold.
+    if (dataTransfer.types.includes('application/x-macro-internal')) {
+      if (!internalDragExceedsThreshold()) {
+        return;
+      }
+    }
+
     const html = dataTransfer.getData('text/html');
     if (html) {
       const parser = new DOMParser();

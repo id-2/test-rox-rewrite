@@ -1,24 +1,23 @@
-use crate::api::ApiContext;
+use crate::api::context::SearchHandlerState;
 use axum::{
     Json, Router,
     http::StatusCode,
     response::{IntoResponse, Response},
     routing::post,
 };
-use email_contact_search::EmailContactSearchError;
 use model::response::ErrorResponse;
 use name_search::NameSearchError;
 use opensearch_client::error::OpensearchClientError;
 
 pub(in crate::api) mod filter;
+pub(in crate::api) mod simple_call_record;
 pub(in crate::api) mod simple_channel;
 pub(in crate::api) mod simple_chat;
 pub(in crate::api) mod simple_document;
-pub(in crate::api) mod simple_email;
 pub(in crate::api) mod simple_project;
-pub(in crate::api) mod simple_unified;
+pub mod simple_unified;
 
-pub fn router() -> Router<ApiContext> {
+pub fn router() -> Router<SearchHandlerState> {
     Router::new().route("/", post(simple_unified::handler))
 }
 
@@ -39,6 +38,9 @@ pub enum SearchError {
     /// No query or terms provided
     #[error("query or terms must be provided and at least 3 characters")]
     NoQueryOrTermsProvided,
+    /// No channel IDs provided
+    #[error("at least one channel_id must be provided")]
+    NoChannelIds,
     #[error("searching with an invalid cursor")]
     /// Searching with an invalid cursor
     InvalidCursor,
@@ -48,9 +50,6 @@ pub enum SearchError {
     /// Name search error occurred
     #[error("unable to name search")]
     NameSearch(#[from] NameSearchError),
-    /// Email contact search error occurred
-    #[error("unable to search email contacts")]
-    EmailContactSearch(#[from] EmailContactSearchError),
     /// Internal error occurred
     #[error("internal error")]
     InternalError(#[from] anyhow::Error),
@@ -63,17 +62,18 @@ impl IntoResponse for SearchError {
             SearchError::InvalidPageSize
             | SearchError::InvalidQuerySize
             | SearchError::InvalidCursor
-            | SearchError::NoQueryOrTermsProvided => StatusCode::BAD_REQUEST,
-            SearchError::Search(_)
-            | SearchError::NameSearch(_)
-            | SearchError::EmailContactSearch(_)
-            | SearchError::InternalError(_) => StatusCode::INTERNAL_SERVER_ERROR,
+            | SearchError::NoQueryOrTermsProvided
+            | SearchError::NoChannelIds => StatusCode::BAD_REQUEST,
+            SearchError::NameSearch(NameSearchError::IncompatibleCursor) => StatusCode::BAD_REQUEST,
+            SearchError::Search(_) | SearchError::NameSearch(_) | SearchError::InternalError(_) => {
+                StatusCode::INTERNAL_SERVER_ERROR
+            }
         };
 
         (
             status_code,
             Json(ErrorResponse {
-                message: self.to_string().as_str(),
+                message: self.to_string().into(),
             }),
         )
             .into_response()

@@ -4,6 +4,8 @@ use macro_user_id::user_id::MacroUserIdStr;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use crate::SoupProperty;
+
 #[derive(Debug, Doppleganger, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
 #[cfg_attr(feature = "mock", derive(PartialEq, Eq))]
@@ -15,22 +17,6 @@ pub struct SoupContact {
     pub name: Option<String>,
     pub email_address: Option<String>,
     pub sfs_photo_url: Option<String>,
-}
-
-#[derive(Debug, Doppleganger, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
-#[cfg_attr(feature = "mock", derive(PartialEq, Eq))]
-#[dg(backward = email::domain::models::EmailThreadPreviewMetadata)]
-#[serde(rename_all = "camelCase")]
-pub struct SoupEmailThreadPreviewMetadata {
-    /// if user has previously emailed any sender
-    pub known_sender: bool,
-    /// if any email contains a <table> html tag
-    pub tabular: bool,
-    /// if any email contains a calendar invite
-    pub calendar_invite: bool,
-    /// if any sender is a generic email
-    pub generic_sender: bool,
 }
 
 #[derive(Debug, Doppleganger, Serialize, Deserialize)]
@@ -83,19 +69,6 @@ pub enum SoupLabelType {
 #[derive(Debug, Doppleganger, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
 #[cfg_attr(feature = "mock", derive(PartialEq, Eq))]
-#[dg(backward = email::domain::models::AttachmentMacro)]
-#[serde(rename_all = "camelCase")]
-pub struct SoupMacroAttachment {
-    pub thread_id: Uuid,
-    pub db_id: Uuid,
-    pub message_id: Uuid,
-    pub item_id: Uuid,
-    pub item_type: String,
-}
-
-#[derive(Debug, Doppleganger, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
-#[cfg_attr(feature = "mock", derive(PartialEq, Eq))]
 #[dg(backward = email::domain::models::Attachment)]
 #[serde(rename_all = "camelCase")]
 pub struct SoupAttachment {
@@ -106,8 +79,6 @@ pub struct SoupAttachment {
     pub mime_type: Option<String>,
     pub size_bytes: Option<i64>,
     pub content_id: Option<String>,
-    #[serde(with = "chrono::serde::ts_milliseconds")]
-    #[cfg_attr(feature = "schema", schema(value_type = i64))]
     pub created_at: DateTime<Utc>,
 }
 
@@ -130,31 +101,21 @@ pub struct SoupEmailThreadPreview {
     pub sender_email: Option<String>,
     pub sender_name: Option<String>,
     pub sender_photo_url: Option<String>,
-    #[serde(with = "chrono::serde::ts_milliseconds")]
-    #[cfg_attr(feature = "schema", schema(value_type = i64))]
     pub sort_ts: DateTime<Utc>,
-    #[serde(with = "chrono::serde::ts_milliseconds")]
-    #[cfg_attr(feature = "schema", schema(value_type = i64))]
     pub created_at: DateTime<Utc>,
-    #[serde(with = "chrono::serde::ts_milliseconds")]
-    #[cfg_attr(feature = "schema", schema(value_type = i64))]
     pub updated_at: DateTime<Utc>,
-    #[serde(with = "chrono::serde::ts_milliseconds_option")]
-    #[cfg_attr(feature = "schema", schema(value_type = i64, nullable = true))]
     pub viewed_at: Option<DateTime<Utc>>,
+    pub project_id: Option<String>,
 }
 
-#[derive(Debug, Doppleganger, Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
-#[cfg_attr(feature = "mock", derive(PartialEq, Eq))]
-#[dg(backward = email::domain::models::EnrichedEmailThreadPreview)]
 #[serde(rename_all = "camelCase")]
 pub struct SoupEnrichedEmailThreadPreview {
     #[serde(flatten)]
     pub thread: SoupEmailThreadPreview,
     pub attachments: Vec<SoupAttachment>,
-    pub attachments_macro: Vec<SoupMacroAttachment>,
     pub participants: Vec<SoupContact>,
-    pub metadata: SoupEmailThreadPreviewMetadata,
     pub labels: Vec<SoupLabel>,
+    pub properties: Vec<SoupProperty>,
 }

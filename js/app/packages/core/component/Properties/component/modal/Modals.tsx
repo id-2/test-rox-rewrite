@@ -1,10 +1,11 @@
-import { DatePicker } from '@core/component/DatePicker';
-import { ScopedPortal } from '@core/component/ScopedPortal';
-import { type Component, createMemo } from 'solid-js';
+import {
+  type Component,
+  createEffect,
+  createMemo,
+  createSignal,
+} from 'solid-js';
 import { Show } from 'solid-js/web';
 import { usePropertiesContext } from '../../context/PropertiesContext';
-import type { Property } from '../../types';
-import { useModalPosition } from '../../utils/position';
 import { CreatePropertyModal } from './CreatePropertyModal';
 import { EditPropertyValueModal } from './EditPropertyValueModal';
 import { SelectPropertyModal } from './SelectPropertyModal';
@@ -15,16 +16,33 @@ export const Modals: Component = () => {
     onPropertyAdded,
     properties,
     onRefresh,
-    saveHandler,
     propertySelectorModal,
     propertyEditorModal,
-    datePickerModal,
     createPropertyModal,
     closePropertySelector,
     closePropertyEditor,
-    closeDatePicker,
     closeCreateProperty,
+    onPropertyPinned,
   } = usePropertiesContext();
+
+  const [pendingPinDefinitionId, setPendingPinDefinitionId] = createSignal<
+    string | null
+  >(null);
+
+  // Effect to pin property after it's been added and appears in the list
+  createEffect(() => {
+    const definitionId = pendingPinDefinitionId();
+    if (!definitionId || !onPropertyPinned) return;
+
+    const addedProperty = properties().find(
+      (p) => p.propertyDefinitionId === definitionId
+    );
+
+    if (addedProperty) {
+      onPropertyPinned(addedProperty.propertyId);
+      setPendingPinDefinitionId(null);
+    }
+  });
 
   const existingPropertyIds = createMemo(() => {
     return properties().map((prop) => prop.propertyDefinitionId);
@@ -35,18 +53,13 @@ export const Modals: Component = () => {
     closePropertyEditor();
   };
 
-  const handleDateSaved = async (newDate: Date, property: Property) => {
-    try {
-      await saveHandler.saveDate(property, newDate);
-      onRefresh();
-    } catch (error) {
-      console.error('Failed to save date property:', error);
+  const handlePropertyCreated = (propertyDefinitionId?: string) => {
+    if (propertyDefinitionId) {
+      onPropertyAdded([propertyDefinitionId]);
+      setPendingPinDefinitionId(propertyDefinitionId);
+    } else {
+      onPropertyAdded();
     }
-    closeDatePicker();
-  };
-
-  const handlePropertyCreated = () => {
-    onPropertyAdded();
     closeCreateProperty();
   };
 
@@ -61,47 +74,26 @@ export const Modals: Component = () => {
       </Show>
 
       <Show when={propertyEditorModal()}>
-        {(state) => {
-          const position = useModalPosition(() => state().anchor);
-
-          return (
-            <EditPropertyValueModal
-              property={state().property}
-              onClose={closePropertyEditor}
-              onSaved={handlePropertySaved}
-              position={position()}
-              entityType={entityType}
-            />
-          );
-        }}
-      </Show>
-
-      <Show when={datePickerModal()}>
-        {(state) => {
-          const property = state().property;
-          const dateValue =
-            property.value != null ? new Date(property.value) : new Date();
-          const anchor = state().anchor;
-
-          return anchor ? (
-            <ScopedPortal scope="local">
-              <DatePicker
-                value={dateValue}
-                onChange={(newDate) => handleDateSaved(newDate, property)}
-                onClose={closeDatePicker}
-                anchorRef={anchor}
-              />
-            </ScopedPortal>
-          ) : null;
-        }}
+        {(state) => (
+          <EditPropertyValueModal
+            property={state().property}
+            onClose={closePropertyEditor}
+            onSaved={handlePropertySaved}
+            anchorRef={state().anchor ?? undefined}
+            entityType={entityType}
+          />
+        )}
       </Show>
 
       <Show when={createPropertyModal()}>
-        <CreatePropertyModal
-          isOpen={true}
-          onClose={closeCreateProperty}
-          onPropertyCreated={handlePropertyCreated}
-        />
+        {(state) => (
+          <CreatePropertyModal
+            isOpen={true}
+            onClose={closeCreateProperty}
+            onPropertyCreated={handlePropertyCreated}
+            autoPinOnCreate={state().autoPinOnCreate}
+          />
+        )}
       </Show>
     </>
   );

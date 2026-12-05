@@ -1,3 +1,4 @@
+import { isTouchDevice } from '@core/mobile/isTouchDevice';
 import {
   $createAutoLinkNode,
   $createLinkNode,
@@ -371,6 +372,7 @@ function registerLinksPlugin(editor: LexicalEditor, props: LinkPluginProps) {
   };
 
   const handlePointerMove = (e: MouseEvent) => {
+    if (isTouchDevice()) return;
     const target = e.target;
     const link = getLinkFromDom(target);
     if (link === null) {

@@ -1,10 +1,33 @@
+import { isMobile } from '@core/mobile/isMobile';
 import { useContext } from 'solid-js';
 import { globalSplitManager } from '../../signal/splitLayout';
 import { SplitPanelContext } from './context';
-import type { ReferredFrom, SplitContent } from './layoutManager';
+import type {
+  OpenWithSplitOptions,
+  ReferredFrom,
+  SplitContent,
+} from './layoutManager';
 
 export function useSplitLayout() {
   const splitPanelContext = useContext(SplitPanelContext);
+
+  function openWithSplit(
+    content: SplitContent,
+    options?: OpenWithSplitOptions
+  ) {
+    const splitManager = globalSplitManager();
+    if (!splitManager) {
+      console.error('No split manager found');
+      return;
+    }
+
+    const preferNewSplit = isMobile() ? false : options?.preferNewSplit;
+
+    return splitManager.openWithSplit(content, {
+      ...options,
+      preferNewSplit,
+    });
+  }
 
   function replaceOrInsertSplit(
     content: SplitContent,
@@ -16,28 +39,11 @@ export function useSplitLayout() {
       return;
     }
 
-    const existingSplit = splitManager.getSplitByContent(
-      content.type,
-      content.id
-    );
-
-    if (existingSplit) {
-      return existingSplit;
-    }
-
-    if (splitPanelContext) {
-      splitPanelContext.handle.replace({
-        next: content,
-        referredFrom: referredFrom ?? null,
-      });
-      return splitPanelContext.handle;
-    } else {
-      return splitManager.createNewSplit({
-        content,
-        activate: true,
-        referredFrom,
-      });
-    }
+    return openWithSplit(content, {
+      referredFrom,
+      handle: splitPanelContext?.handle,
+      activate: true,
+    });
   }
 
   function replaceSplit(options: {
@@ -46,45 +52,23 @@ export function useSplitLayout() {
     referredFrom?: ReferredFrom;
   }) {
     const { content, mergeHistory, referredFrom } = options;
-    if (splitPanelContext) {
-      splitPanelContext.handle.replace({
-        next: content,
-        mergeHistory,
-        referredFrom: referredFrom ?? null,
-      });
-      return splitPanelContext.handle;
-    }
-    const splitManager = globalSplitManager();
-    if (!splitManager) {
-      console.error('No split manager found');
-      return;
-    }
 
-    const activeSplitId = splitManager.activeSplitId();
-    const activeSplit = activeSplitId && splitManager.getSplit(activeSplitId);
-    if (activeSplit) {
-      activeSplit.replace({
-        next: content,
-        mergeHistory,
-        referredFrom: referredFrom ?? null,
-      });
-      return activeSplit;
-    }
+    return openWithSplit(content, {
+      mergeHistory,
+      referredFrom,
+      handle: splitPanelContext?.handle,
+      preferNewSplit: false,
+    });
   }
 
   function insertSplit(
     content: SplitContent,
     referredFrom: ReferredFrom = null
   ) {
-    const splitManager = globalSplitManager();
-    if (!splitManager) {
-      console.error('No split manager found');
-      return;
-    }
-    return splitManager.createNewSplit({
-      content,
+    return openWithSplit(content, {
       activate: true,
       referredFrom,
+      preferNewSplit: true,
     });
   }
 
@@ -111,10 +95,11 @@ export function useSplitLayout() {
     if (!splitManager) {
       return 0;
     }
-    return splitManager.splits().length;
+    return splitManager.getVisibleSplitCount();
   }
 
   return {
+    openWithSplit,
     getSplitCount,
     replaceOrInsertSplit,
     replaceSplit,

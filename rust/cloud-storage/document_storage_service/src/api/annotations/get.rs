@@ -1,17 +1,15 @@
 use std::str::FromStr;
 
-use crate::{
-    api::context::ApiContext,
-    model::response::annotations::{AnchorResponse, ThreadResponse},
-};
+use crate::api::context::EntityAccessService;
+use crate::model::response::annotations::{AnchorResponse, ThreadResponse};
 use axum::{
     Json,
     extract::{Extension, Path, State},
     http::StatusCode,
     response::{IntoResponse, Response},
 };
+use entity_access::inbound::axum_extractors::DocumentAccessExtractor;
 use macro_db_client::annotations::get::{get_document_comments, get_pdf_anchors};
-use macro_middleware::cloud_storage::ensure_access::document::DocumentAccessExtractor;
 use model::{
     annotations::Anchor,
     document::{DocumentBasic, FileType},
@@ -42,11 +40,11 @@ pub struct Params {
             (status = 500, body=ErrorResponse),
         )
     )]
-#[axum::debug_handler(state = ApiContext)]
+#[axum::debug_handler(state = crate::api::context::ApiContext)]
 #[tracing::instrument(skip(_access, db))]
 pub async fn get_document_comments_handler(
     Path(Params { document_id }): Path<Params>,
-    _access: DocumentAccessExtractor<ViewAccessLevel>,
+    _access: DocumentAccessExtractor<ViewAccessLevel, EntityAccessService>,
     State(db): State<PgPool>,
 ) -> Result<Response, Response> {
     match get_document_comments(&db, &document_id).await {
@@ -72,7 +70,7 @@ pub async fn get_document_comments_handler(
     )]
 #[tracing::instrument(skip(_access, db))]
 pub async fn get_document_anchors_handler(
-    _access: DocumentAccessExtractor<ViewAccessLevel>,
+    _access: DocumentAccessExtractor<ViewAccessLevel, EntityAccessService>,
     Path(Params { document_id }): Path<Params>,
     State(db): State<PgPool>,
     document_context: Extension<DocumentBasic>,
@@ -92,7 +90,7 @@ pub async fn get_document_anchors_handler(
         _ => Err((
             StatusCode::METHOD_NOT_ALLOWED,
             Json(ErrorResponse {
-                message: "Unsupported file type",
+                message: "Unsupported file type".into(),
             }),
         )
             .into_response()),

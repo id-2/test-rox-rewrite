@@ -1,12 +1,32 @@
 //! Contains the domain logic for teams
 
+use std::collections::HashSet;
+
 use macro_user_id::{email::Email, lowercased::Lowercase, user_id::MacroUserIdStr};
 
 use crate::domain::model::{
-    CreateTeamError, DeleteTeamError, InviteUsersToTeamError, JoinTeamError, RemoveTeamInviteError,
-    RemoveUserFromTeamError, RevokePermissionsForTeamMembersError, Team, TeamError, TeamInvite,
-    TeamMember,
+    AcceptedTeamInvite, CreateTeamError, DeleteTeamError, InviteUsersToTeamError, JoinTeamError,
+    PatchTeamRequest, PatchTeamUserTierRequest, RemoveTeamInviteError, RemoveUserFromTeamError,
+    RestorePermissionsForTeamMembersError, RevokePermissionsForTeamMembersError, Team, TeamError,
+    TeamInvite, TeamInviteDetails, TeamMember, TeamRole, TeamUserTier, TeamWithMembers,
 };
+
+/// The TeamChannelsRepository defines a set of actions related to team channels
+pub trait TeamChannelsRepository: Clone + Send + Sync + 'static {
+    /// Adds a team member to all team channels
+    fn add_team_member_to_channels(
+        &self,
+        team_id: &uuid::Uuid,
+        user_id: &MacroUserIdStr<'_>,
+    ) -> impl Future<Output = Result<(), TeamError>> + Send;
+
+    /// Removes a team member from all team channels
+    fn remove_team_member_from_channels(
+        &self,
+        team_id: &uuid::Uuid,
+        user_id: &MacroUserIdStr<'_>,
+    ) -> impl Future<Output = Result<(), TeamError>> + Send;
+}
 
 /// The TeamRepository defines a set of actions to perform on teams data
 pub trait TeamRepository: Clone + Send + Sync + 'static {
@@ -27,6 +47,7 @@ pub trait TeamRepository: Clone + Send + Sync + 'static {
         &self,
         user_id: &MacroUserIdStr<'_>,
         team_name: &str,
+        team_user_tier: &TeamUserTier,
     ) -> impl Future<Output = Result<Team, CreateTeamError>> + Send;
 
     /// Invites users to a team.
@@ -36,15 +57,21 @@ pub trait TeamRepository: Clone + Send + Sync + 'static {
         &self,
         team_id: &uuid::Uuid,
         invited_by: &MacroUserIdStr<'_>,
-        emails: non_empty::NonEmpty<&[Email<Lowercase<'_>>]>,
+        invites: non_empty::NonEmpty<&[(Email<Lowercase<'_>>, TeamUserTier)]>,
     ) -> impl Future<Output = Result<Vec<TeamInvite<'_>>, InviteUsersToTeamError>> + Send;
+
+    /// Marks the given team invites as sent by updating their last_sent_at timestamp.
+    fn mark_invites_sent(
+        &self,
+        invite_ids: &[uuid::Uuid],
+    ) -> impl Future<Output = Result<(), TeamError>> + Send;
 
     /// Removes user from a team.
     fn remove_user_from_team(
         &self,
         team_id: &uuid::Uuid,
         user_id: &MacroUserIdStr<'_>,
-    ) -> impl Future<Output = Result<(), RemoveUserFromTeamError>> + Send;
+    ) -> impl Future<Output = Result<TeamMember<'static>, RemoveUserFromTeamError>> + Send;
 
     ///Gets a team invite by id
     fn get_team_invite_by_id(
@@ -78,12 +105,27 @@ pub trait TeamRepository: Clone + Send + Sync + 'static {
         team_id: &uuid::Uuid,
     ) -> impl Future<Output = Result<Vec<TeamMember<'_>>, TeamError>> + Send;
 
-    /// Accepts a team invite for a user
+    /// Accepts a team invite for a user.
+    ///
+    /// Returns the accepted member and a snapshot of the invite so the operation can be rolled
+    /// back if a later customer/billing side effect fails.
     fn accept_team_invite(
         &self,
         team_invite_id: &uuid::Uuid,
         user_id: &MacroUserIdStr<'_>,
-    ) -> impl Future<Output = Result<TeamMember<'static>, TeamError>> + Send;
+    ) -> impl Future<Output = Result<AcceptedTeamInvite<'static>, TeamError>> + Send;
+
+    /// Rolls back a previously accepted team invite.
+    fn rollback_accept_team_invite(
+        &self,
+        accepted_invite: &AcceptedTeamInvite<'_>,
+    ) -> impl Future<Output = Result<(), TeamError>> + Send;
+
+    /// Rolls back a previously removed team member.
+    fn rollback_remove_user_from_team(
+        &self,
+        removed_member: &TeamMember<'_>,
+    ) -> impl Future<Output = Result<(), TeamError>> + Send;
 
     /// Checks if a user is a member (not owner) of any team
     fn is_user_member_of_team(
@@ -106,6 +148,73 @@ pub trait TeamRepository: Clone + Send + Sync + 'static {
         ignore_team_ids: non_empty::NonEmpty<&[uuid::Uuid]>,
         users: non_empty::NonEmpty<&[MacroUserIdStr<'_>]>,
     ) -> impl Future<Output = Result<Vec<MacroUserIdStr<'_>>, TeamError>> + Send;
+
+    /// Gets a team by id with all its members
+    fn get_team_by_id(
+        &self,
+        team_id: &uuid::Uuid,
+    ) -> impl Future<Output = Result<TeamWithMembers, TeamError>> + Send;
+
+    /// Gets all teams for a user
+    fn get_user_teams(
+        &self,
+        user_id: &MacroUserIdStr<'_>,
+    ) -> impl Future<Output = Result<Vec<Team>, TeamError>> + Send;
+
+    /// Gets all team invites for a user (by email)
+    fn get_user_team_invites(
+        &self,
+        user_id: &MacroUserIdStr<'_>,
+    ) -> impl Future<Output = Result<Vec<TeamInviteDetails>, TeamError>> + Send;
+
+    /// Gets all invites for a team
+    fn get_team_invites(
+        &self,
+        team_id: &uuid::Uuid,
+    ) -> impl Future<Output = Result<Vec<TeamInviteDetails>, TeamError>> + Send;
+
+    /// Gets the name of a team
+    fn get_team_name(
+        &self,
+        team_id: &uuid::Uuid,
+    ) -> impl Future<Output = Result<String, TeamError>> + Send;
+
+    /// Updates a team
+    fn patch_team(
+        &self,
+        team_id: &uuid::Uuid,
+        req: &PatchTeamRequest,
+    ) -> impl Future<Output = Result<(), TeamError>> + Send;
+
+    /// Gets the role of a user in a team
+    fn get_team_role(
+        &self,
+        team_id: &uuid::Uuid,
+        user_id: &MacroUserIdStr<'_>,
+    ) -> impl Future<Output = Result<Option<TeamRole>, TeamError>> + Send;
+
+    /// Gets the team member for the team
+    fn get_team_member(
+        &self,
+        team_id: &uuid::Uuid,
+        user_id: &MacroUserIdStr<'_>,
+    ) -> impl Future<Output = Result<TeamMember<'_>, TeamError>> + Send;
+
+    /// Patches the tier of the provided user id for the team
+    fn patch_team_tier(
+        &self,
+        team_id: &uuid::Uuid,
+        user_id: &MacroUserIdStr<'_>,
+        team_tier: TeamUserTier,
+    ) -> impl Future<Output = Result<(), TeamError>> + Send;
+
+    /// Patches the role of the provided user id for the team
+    fn patch_team_user_role(
+        &self,
+        team_id: &uuid::Uuid,
+        user_id: &MacroUserIdStr<'_>,
+        team_role: TeamRole,
+    ) -> impl Future<Output = Result<(), TeamError>> + Send;
 }
 
 /// The TeamService defines a set of actions to perform on the teams
@@ -124,7 +233,7 @@ pub trait TeamService: Clone + Send + Sync + 'static {
         &self,
         team_id: &uuid::Uuid,
         invited_by: &MacroUserIdStr<'_>,
-        emails: non_empty::NonEmpty<&[Email<Lowercase<'_>>]>,
+        invites: non_empty::NonEmpty<&[(Email<Lowercase<'_>>, TeamUserTier)]>,
     ) -> impl Future<Output = Result<Vec<TeamInvite<'_>>, InviteUsersToTeamError>> + Send;
 
     /// Remove user from a team.
@@ -167,4 +276,64 @@ pub trait TeamService: Clone + Send + Sync + 'static {
         &self,
         team_id: &uuid::Uuid,
     ) -> impl Future<Output = Result<(), RevokePermissionsForTeamMembersError>> + Send;
+
+    /// Restores permissions for all team members.
+    /// This is used when a team subscription becomes active again.
+    fn restore_permissions_for_team_members(
+        &self,
+        team_id: &uuid::Uuid,
+    ) -> impl Future<Output = Result<(), RestorePermissionsForTeamMembersError>> + Send;
+
+    /// Gets a team by id with all its members
+    fn get_team(
+        &self,
+        team_id: &uuid::Uuid,
+    ) -> impl Future<Output = Result<TeamWithMembers, TeamError>> + Send;
+
+    /// Gets all teams for a user
+    fn get_user_teams(
+        &self,
+        user_id: &MacroUserIdStr<'_>,
+    ) -> impl Future<Output = Result<Vec<Team>, TeamError>> + Send;
+
+    /// Gets all team invites for the authenticated user
+    fn get_user_invites(
+        &self,
+        user_id: &MacroUserIdStr<'_>,
+    ) -> impl Future<Output = Result<Vec<TeamInviteDetails>, TeamError>> + Send;
+
+    /// Gets all invites for a team
+    fn get_team_invites(
+        &self,
+        team_id: &uuid::Uuid,
+    ) -> impl Future<Output = Result<Vec<TeamInviteDetails>, TeamError>> + Send;
+
+    /// Updates a team
+    fn patch_team(
+        &self,
+        team_id: &uuid::Uuid,
+        req: &PatchTeamRequest,
+    ) -> impl Future<Output = Result<(), TeamError>> + Send;
+
+    /// Gets the role of a user in a team
+    fn get_team_role(
+        &self,
+        team_id: &uuid::Uuid,
+        user_id: &MacroUserIdStr<'_>,
+    ) -> impl Future<Output = Result<Option<TeamRole>, TeamError>> + Send;
+
+    /// Gets the team users permissions
+    fn get_team_user_permissions(
+        &self,
+        user_id: &MacroUserIdStr<'_>,
+    ) -> impl Future<
+        Output = Result<HashSet<roles_and_permissions::domain::model::PermissionId>, TeamError>,
+    > + Send;
+
+    /// Patches the team users tier and updates the stripe subscription accordingly
+    fn patch_team_user_tier(
+        &self,
+        team_id: &uuid::Uuid,
+        request: &PatchTeamUserTierRequest,
+    ) -> impl Future<Output = Result<(), TeamError>> + Send;
 }

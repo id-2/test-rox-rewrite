@@ -1,0 +1,310 @@
+//! Domain models for the notification service.
+
+pub mod android;
+pub mod apple;
+pub mod device;
+pub mod email_notification_digest;
+pub mod mobile;
+pub mod push_notification_event;
+pub mod queue_message;
+pub mod rate_limit;
+pub mod recipient;
+pub mod request;
+/// Cryptographic URL signing and verification.
+pub mod signing;
+
+use crate::domain::models::{apple::APNSPushNotification, queue_message::EmailContent};
+use chrono::{DateTime, Utc};
+use macro_user_id::user_id::MacroUserIdStr;
+pub use mobile::{DeviceEndpoint, HashedCollapseKey, NotifCollapseKey};
+use model_entity::Entity;
+use models_pagination::{CreatedAt, CursorVal, Identify, SortOn};
+pub use rate_limit::{RateLimitConfig, RateLimitExceeded, RateLimitKey, RateLimitResult};
+pub use recipient::{ExclusionReason, FilteredRecipient, RecipientExclusion};
+pub use request::{NotificationResult, SendNotificationRequest, SendNotificationRequestBuilder};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use std::{borrow::Cow, sync::Arc};
+
+/// Notification ID paired with its APNS collapse key, for push clearing.
+#[derive(Debug, Clone)]
+pub struct NotificationIdAndCollapseKey {
+    /// The notification ID.
+    pub id: uuid::Uuid,
+    /// The APNS collapse key used to identify the push notification to clear.
+    pub apns_collapse_key: String,
+}
+
+/// A row from the `user_notification` + `notification` join query.
+///
+/// The metadata field is generic so callers can deserialize it into
+/// whatever type they need without this crate depending on the caller's models.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UserNotificationRow<T> {
+    /// The user who owns this notification.
+    pub owner_id: MacroUserIdStr<'static>,
+    /// The notification ID.
+    #[serde(rename = "id")]
+    pub notification_id: uuid::Uuid,
+    /// The notification event type string (e.g. "channel_mention").
+    /// TODO make this a new type
+    pub notification_event_type: String,
+    /// The entity the notification is about.
+    #[serde(flatten)]
+    pub entity: Entity<'static>,
+    /// Whether the notification has been sent.
+    pub sent: bool,
+    /// Whether the notification is marked as done.
+    pub done: bool,
+    /// When the notification was created.
+    pub created_at: DateTime<Utc>,
+    /// When the notification was viewed/seen.
+    pub viewed_at: Option<DateTime<Utc>>,
+    /// When the notification was last updated.
+    pub updated_at: DateTime<Utc>,
+    /// When the notification was deleted.
+    pub deleted_at: Option<DateTime<Utc>>,
+    /// Deserialized notification metadata.
+    pub notification_metadata: T,
+    /// The user who triggered the notification.
+    pub sender_id: Option<MacroUserIdStr<'static>>,
+}
+
+impl<T> UserNotificationRow<T> {
+    /// Map the inner T to some U.
+    pub fn map<F, U>(self, f: F) -> UserNotificationRow<U>
+    where
+        F: FnOnce(T) -> U,
+    {
+        let UserNotificationRow {
+            owner_id,
+            notification_id,
+            notification_event_type,
+            entity,
+            sent,
+            done,
+            created_at,
+            viewed_at,
+            updated_at,
+            deleted_at,
+            notification_metadata,
+            sender_id,
+        } = self;
+
+        UserNotificationRow {
+            owner_id,
+            notification_id,
+            notification_event_type,
+            entity,
+            sent,
+            done,
+            created_at,
+            viewed_at,
+            updated_at,
+            deleted_at,
+            notification_metadata: f(notification_metadata),
+            sender_id,
+        }
+    }
+
+    /// Map the inner T to some U, with a fallible mapping function.
+    pub fn try_map<F, U, E>(self, f: F) -> Result<UserNotificationRow<U>, E>
+    where
+        F: FnOnce(T) -> Result<U, E>,
+    {
+        let UserNotificationRow {
+            owner_id,
+            notification_id,
+            notification_event_type,
+            entity,
+            sent,
+            done,
+            created_at,
+            viewed_at,
+            updated_at,
+            deleted_at,
+            notification_metadata,
+            sender_id,
+        } = self;
+
+        Ok(UserNotificationRow {
+            owner_id,
+            notification_id,
+            notification_event_type,
+            entity,
+            sent,
+            done,
+            created_at,
+            viewed_at,
+            updated_at,
+            deleted_at,
+            notification_metadata: f(notification_metadata)?,
+            sender_id,
+        })
+    }
+
+    /// create a notification typename from this row.
+    /// This is dangerous because the compiler cannot assert that the T: Notification
+    pub(crate) fn dangerous_get_typename(&self) -> NotificationTypeName {
+        NotificationTypeName(Cow::Owned(self.notification_event_type.clone()))
+    }
+}
+
+/// newtype wrapper for the the typename of a Notification
+#[derive(Debug, Serialize, Deserialize, Clone)]
+#[serde(transparent)]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
+pub(crate) struct NotificationTypeName(Cow<'static, str>);
+
+impl NotificationTypeName {
+    pub(crate) fn new_from_notif<T: Notification>(_v: &T) -> Self {
+        NotificationTypeName(Cow::Borrowed(T::TYPE_NAME))
+    }
+}
+
+impl AsRef<str> for NotificationTypeName {
+    fn as_ref(&self) -> &str {
+        self.0.as_ref()
+    }
+}
+
+/// A notification metadata value tagged with the notification event type.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
+pub struct TaggedContent<T> {
+    pub(crate) tag: NotificationTypeName,
+    pub(crate) content: T,
+}
+
+impl<T: Notification> TaggedContent<Arc<T>> {
+    /// create a new value from a notification T
+    pub fn new_arc(val: Arc<T>) -> Self {
+        TaggedContent {
+            tag: NotificationTypeName::new_from_notif(&*val),
+            content: val,
+        }
+    }
+}
+
+impl<T: Notification> TaggedContent<T> {
+    /// create a new value from a notification T
+    pub fn new(val: T) -> Self {
+        TaggedContent {
+            tag: NotificationTypeName::new_from_notif(&val),
+            content: val,
+        }
+    }
+}
+
+impl UserNotificationRow<serde_json::Value> {
+    /// Wrap the raw JSON metadata in a [`TaggedContent`] using the row's
+    /// `notification_event_type` as the tag. This produces the adjacently-tagged
+    /// shape produced by [`UserNotificationRow::into_tagged`] +
+    /// [`UserNotificationRow::into_json`].
+    pub fn into_tagged(self) -> UserNotificationRow<TaggedContent<serde_json::Value>> {
+        let tag = self.notification_event_type.clone();
+        self.map(|v| TaggedContent {
+            tag: NotificationTypeName(Cow::Owned(tag)),
+            content: v,
+        })
+    }
+}
+
+impl TaggedContent<serde_json::Value> {
+    /// Deserialize the adjacently-tagged content directly into `T` without
+    /// an intermediate serialization roundtrip.
+    pub fn deserialize<T: DeserializeOwned>(self) -> Result<T, serde_json::Error> {
+        let val = serde_json::json!({
+            "tag": self.tag,
+            "content": self.content,
+        });
+        serde_json::from_value(val)
+    }
+}
+
+impl UserNotificationRow<TaggedContent<serde_json::Value>> {
+    /// Deserialize the adjacently-tagged metadata into a concrete type `T`.
+    pub fn deserialize_metadata<T: DeserializeOwned>(
+        self,
+    ) -> Result<UserNotificationRow<T>, serde_json::Error> {
+        self.try_map(|tagged| tagged.deserialize())
+    }
+}
+
+impl<T> Identify for UserNotificationRow<T> {
+    type Id = uuid::Uuid;
+    fn id(&self) -> Self::Id {
+        self.notification_id
+    }
+}
+
+impl<T> SortOn<CreatedAt> for UserNotificationRow<T> {
+    fn sort_on(sort: CreatedAt) -> impl FnMut(&Self) -> CursorVal<CreatedAt> {
+        move |v| {
+            let last_val = v.created_at;
+            CursorVal {
+                sort_type: sort,
+                last_val,
+            }
+        }
+    }
+}
+
+/// A notification type that a user has disabled.
+///
+/// Presence of a row means the user has opted out of this type.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DisabledNotificationType {
+    /// The user who disabled this type.
+    pub user_id: MacroUserIdStr<'static>,
+    /// The notification event type (e.g. "channel_message_send").
+    pub notification_event_type: String,
+}
+
+/// Trait that all notification types must implement.
+pub trait Notification: Serialize + DeserializeOwned + Send + Sync + 'static {
+    /// The type name of this notification.
+    const TYPE_NAME: &'static str;
+}
+
+/// Extension trait for notifications that can be delivered via email.
+pub trait NotificationExtEmail: Notification {
+    /// Convert this notification into email content.
+    fn format_email(&self) -> EmailContent;
+
+    /// The configuration for how often the notification can be triggered on a certain key.
+    fn rate_limit_config() -> RateLimitConfig;
+    /// The actual key for the rate limit bucket.
+    fn rate_limit_key(&self) -> RateLimitKey;
+}
+
+/// Extension trait for notifications that have a user-facing title and body.
+///
+/// Used for formatting push notification alerts (APNS) and notification previews.
+pub trait NotificationTitle {
+    /// Format the notification into a user-facing title.
+    fn format_title(
+        &self,
+        sender_id: Option<MacroUserIdStr<'_>>,
+    ) -> Result<String, rootcause::Report>;
+
+    /// Format the notification into a user-facing body.
+    fn format_body(
+        &self,
+        sender_id: Option<MacroUserIdStr<'_>>,
+    ) -> Result<String, rootcause::Report>;
+}
+
+/// Extension trait for notifications that can be delivered via iOS push (APNS).
+pub trait NotificationExtIos: Notification {
+    /// The custom data type included in the APNS push notification payload.
+    type NotifData: Send;
+    /// Build the collapse key for this push notification.
+    fn collapse_key(&self, entity: &Entity<'_>) -> NotifCollapseKey;
+    /// Convert this notification into an APNS push notification.
+    fn as_apns<'a>(
+        &self,
+        sender_id: Option<MacroUserIdStr<'a>>,
+        entity: &Entity<'_>,
+        notification_id: uuid::Uuid,
+    ) -> Option<APNSPushNotification<Self::NotifData>>;
+}

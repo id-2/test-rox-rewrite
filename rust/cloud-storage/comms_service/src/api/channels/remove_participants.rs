@@ -7,8 +7,6 @@ use axum_extra::extract::Cached;
 use comms_db_client::participants::remove_participant::{
     RemoveParticipantOptions, remove_participant,
 };
-use model::document_storage_service_internal::UpdateUserChannelPermissionsRequest;
-use models_permissions::share_permission::channel_share_permission::UpdateOperation;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
@@ -22,7 +20,7 @@ pub struct RemoveParticipantsRequest {
     tag = "channels",
     operation_id = "remove_participants",
     description = "removes a list of participants from the channel, user must be a participant",
-    path = "/channels/{channel_id}/participants",
+    path = "/comms/channels/{channel_id}/participants",
     params(
         ("channel_id" = String, Path, description = "channel id"),
     ),
@@ -66,23 +64,6 @@ pub async fn handler(
             )
         })?;
     }
-
-    let start = std::time::Instant::now();
-    ctx.document_storage_service_client
-        .update_user_channel_permissions(UpdateUserChannelPermissionsRequest {
-            user_ids: req.participants.clone(),
-            channel_id: channel_id.to_string(),
-            operation: UpdateOperation::Remove,
-        })
-        .await
-        .map_err(|e| {
-            tracing::error!(error=?e, "unable to remove permissions for channel items");
-            (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "unable to remove participant from channel".to_string(),
-            )
-        })?;
-    tracing::info!(elapsed=?start.elapsed(), "removed user channel permissions");
 
     Ok(StatusCode::OK)
 }

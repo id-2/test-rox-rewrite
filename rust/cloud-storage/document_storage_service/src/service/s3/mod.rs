@@ -1,3 +1,7 @@
+// S3Client is replaced by MockS3Client in test builds via automock,
+// so the real struct and all helper functions appear unused during `cargo test`.
+#![cfg_attr(test, allow(dead_code))]
+
 mod copy_document;
 mod delete;
 mod exists;
@@ -19,8 +23,6 @@ pub use S3Client as S3;
 use tokio::sync::Semaphore;
 
 use model::document::{ContentType, FileType};
-
-pub static TEMP_FILE_PREFIX: &str = "temp_files/";
 
 #[derive(Clone, Debug)]
 pub struct S3Client {

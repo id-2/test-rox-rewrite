@@ -1,15 +1,30 @@
+#![recursion_limit = "256"]
+use analytics_client::{
+    AnalyticsClient, AnalyticsClientConfig, GoogleAnalyticsConfig, MetaConfig, PostHogConfig,
+};
 use anyhow::Context;
-use comms_service_client::CommsServiceClient;
 use config::{Config, Environment};
 use document_storage_service_client::DocumentStorageServiceClient;
+use github::{
+    domain::service::{GithubLinkConfig, GithubLinkServiceImpl},
+    outbound::{
+        github_auth_client::GithubAuthImpl, github_oauth_client::GithubOauthImpl,
+        pg_github_repo::PgGithubRepo,
+    },
+};
 use macro_auth::middleware::decode_jwt::JwtValidationArgs;
 use macro_entrypoint::MacroEntrypoint;
 use macro_middleware::auth::internal_access::InternalApiSecretKey;
+use macro_service_urls::EnvExtMacroServiceUrls;
 use native_app_service::{
     domain::{models::PlatformData, service::NativeAppServiceImpl},
     outbound::DefaultBundleFetcher,
 };
-use notification_service_client::NotificationServiceClient;
+use notification::outbound::queue::SqsQueue;
+use notification::{
+    domain::service::SqsNotificationIngress, outbound::rate_limit::RedisRateLimitAdapter,
+};
+use rate_limit::domain::service::RateLimitServiceImpl;
 use roles_and_permissions::{
     domain::service::UserRolesAndPermissionsServiceImpl, outbound::pgpool::MacroDB,
 };
@@ -17,12 +32,20 @@ use secretsmanager_client::SecretManager;
 use sqlx::postgres::PgPoolOptions;
 use teams::{
     domain::team_service::TeamServiceImpl,
-    outbound::{customer_repo::CustomerRepositoryImpl, team_repo::TeamRepositoryImpl},
+    outbound::{
+        customer_repo::CustomerRepositoryImpl, team_channels_repo::TeamChannelsRepositoryImpl,
+        team_repo::TeamRepositoryImpl,
+    },
+};
+
+use referral::{
+    domain::service::ReferralServiceImpl,
+    outbound::{pg_referral_repo::PgReferralRepo, stripe_discount_client::StripeDiscountClient},
 };
 
 use crate::api::context::{
-    ApiContext, MacroApiTokenContext, MacroApiTokenIssuer, MacroApiTokenPrivateSecretKey,
-    StripeWebhookSecretKey,
+    ApiContext, MacroApiTokenContext, MacroApiTokenExpirySeconds, MacroApiTokenIssuer,
+    MacroApiTokenPrivateSecretKey, StripeWebhookSecretKey,
 };
 use std::sync::Arc;
 
@@ -31,20 +54,14 @@ mod config;
 mod generate_password;
 mod rate_limit_config;
 
-use authentication_service::service;
-
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     MacroEntrypoint::default().init();
     let env = Environment::new_or_prod();
 
-    let secretsmanager_client =
-        secretsmanager_client::SecretsManager::new(aws_sdk_secretsmanager::Client::new(
-            &aws_config::defaults(aws_config::BehaviorVersion::latest())
-                .region("us-east-1")
-                .load()
-                .await,
-        ));
+    let secretsmanager_client = secretsmanager_client::SecretsManager::new(
+        aws_sdk_secretsmanager::Client::new(&macro_aws_config::get_macro_aws_config().await),
+    );
 
     let internal_api_key = secretsmanager_client
         .get_maybe_secret_value(env, InternalApiSecretKey::new()?)
@@ -119,20 +136,11 @@ async fn main() -> anyhow::Result<()> {
             .to_string(),
     };
 
-    let stripe_price_id = match config.environment {
-        Environment::Local => config.stripe_price_id.clone(),
-        _ => secretsmanager_client
-            .get_secret_value(&config.stripe_price_id)
-            .await
-            .context("unable to get stripe price id")?
-            .to_string(),
-    };
-
-    let auth_client = service::fusionauth_client::FusionAuthClient::new(
+    let auth_client = fusionauth::FusionAuthClient::new(
+        config.fusionauth_tenant_id,
         fusionauth_api_key,
         config.fusionauth_client_id.clone(),
         fusionauth_client_secret,
-        config.fusionauth_application_id.clone(),
         config.fusionauth_base_url.clone(),
         config.fusionauth_oauth_redirect_uri.clone(),
         config.google_client_id.clone(),
@@ -140,22 +148,11 @@ async fn main() -> anyhow::Result<()> {
     );
     tracing::trace!("initialized auth client");
 
-    let comms_client = CommsServiceClient::new(
-        config.service_internal_auth_key.clone(),
-        config.comms_service_url.clone(),
-    );
-    tracing::trace!("initialized comms client");
-
     let document_storage_service_client = DocumentStorageServiceClient::new(
         config.service_internal_auth_key.clone(),
         config.document_storage_service_url.clone(),
     );
     tracing::trace!("initialized document storage service client");
-
-    let notification_service_client = NotificationServiceClient::new(
-        config.service_internal_auth_key.clone(),
-        config.notification_service_url.clone(),
-    );
 
     let macro_cache_client = macro_cache_client::MacroCache::new(config.redis_uri.as_str());
 
@@ -165,12 +162,7 @@ async fn main() -> anyhow::Result<()> {
     tracing::trace!("initialized stripe client");
 
     let ses_client = ses_client::Ses::new(
-        aws_sdk_sesv2::Client::new(
-            &aws_config::defaults(aws_config::BehaviorVersion::latest())
-                .region("us-east-1")
-                .load()
-                .await,
-        ),
+        aws_sdk_sesv2::Client::new(&macro_aws_config::get_macro_aws_config().await),
         &config.environment.to_string(),
     );
 
@@ -178,21 +170,66 @@ async fn main() -> anyhow::Result<()> {
         JwtValidationArgs::new_with_secret_manager(config.environment, &secretsmanager_client)
             .await?;
 
-    let macro_notify_client = macro_notify::MacroNotify::new(
+    let redis_client =
+        redis::Client::open(config.redis_uri.as_str()).context("failed to create redis client")?;
+    let redis_multiplexed_conn = redis_client
+        .get_multiplexed_async_connection()
+        .await
+        .context("failed to get multiplexed redis connection")?;
+
+    let ingress_queue = SqsQueue::new(
+        aws_sdk_sqs::Client::new(&macro_aws_config::get_macro_aws_config().await),
         config.notification_queue.clone(),
-        "authentication_service".to_string(),
-    )
-    .await;
-    tracing::trace!("initialized macro_notify client");
+    );
+    let notification_ingress_service = SqsNotificationIngress {
+        queue: ingress_queue,
+    };
+    tracing::trace!("initialized notification ingress service");
 
     let sqs_client = sqs_client::SQS::new(aws_sdk_sqs::Client::new(
-        &aws_config::defaults(aws_config::BehaviorVersion::latest())
-            .region("us-east-1")
-            .load()
-            .await,
+        &macro_aws_config::get_macro_aws_config().await,
     ))
-    .search_event_queue(&config.search_event_queue);
+    .search_event_queue(&config.search_event_queue)
+    .email_link_manager_queue(&config.link_manager_queue);
     tracing::trace!("initialized sqs client");
+
+    // Initialize analytics client with configured providers
+    let analytics_client = AnalyticsClient::new(AnalyticsClientConfig {
+        google_analytics: config
+            .ga_measurement_id
+            .as_ref()
+            .zip(config.ga_api_secret.as_ref())
+            .map(|(measurement_id, api_secret)| {
+                tracing::info!("configuring Google Analytics");
+                GoogleAnalyticsConfig {
+                    measurement_id: measurement_id.clone(),
+                    api_secret: api_secret.clone(),
+                }
+            }),
+        meta: config
+            .meta_pixel_id
+            .as_ref()
+            .zip(config.meta_access_token.as_ref())
+            .map(|(pixel_id, access_token)| {
+                tracing::info!("configuring Meta Conversions API");
+                MetaConfig {
+                    pixel_id: pixel_id.clone(),
+                    access_token: access_token.clone(),
+                    test_event_code: config.meta_test_event_code.clone(),
+                }
+            }),
+        posthog: config.posthog_api_key.as_ref().map(|api_key| {
+            tracing::info!("configuring PostHog");
+            PostHogConfig {
+                api_key: api_key.clone(),
+                host: config
+                    .posthog_host
+                    .clone()
+                    .unwrap_or_else(|| "https://us.i.posthog.com".to_string()),
+            }
+        }),
+    });
+    tracing::trace!("initialized analytics client");
 
     let user_roles_and_permissions_macro_db = MacroDB::new(db.clone());
 
@@ -202,44 +239,87 @@ async fn main() -> anyhow::Result<()> {
     );
 
     let teams_repo_impl = TeamRepositoryImpl::new(db.clone());
-    let customer_repo_impl = CustomerRepositoryImpl::new(stripe_client.clone(), &stripe_price_id);
+    let customer_repo_impl = CustomerRepositoryImpl::new(
+        stripe_client.clone(),
+        teams::outbound::customer_repo::StripePriceIds {
+            haiku: config.stripe_price_ids.stripe_price_id_haiku.to_string(),
+            sonnet: config.stripe_price_ids.stripe_price_id_sonnet.to_string(),
+            opus: config.stripe_price_ids.stripe_price_id_opus.to_string(),
+        },
+    );
+    let team_channels_repo_impl = TeamChannelsRepositoryImpl::new(db.clone());
+
+    let notification_ingress_service = Arc::new(notification_ingress_service);
 
     let teams_service_impl = TeamServiceImpl::new(
         teams_repo_impl,
         customer_repo_impl,
+        team_channels_repo_impl,
         user_roles_and_permissions_service.clone(),
+        notification_ingress_service.clone(),
     );
+
+    let github_link_service_impl = GithubLinkServiceImpl::new(
+        PgGithubRepo::new(db.clone()),
+        GithubOauthImpl::default(),
+        GithubAuthImpl::new(auth_client.clone(), redis_multiplexed_conn),
+        GithubLinkConfig {
+            client_id: config.github_client_id,
+            client_secret: config.github_client_secret,
+            idp_id: config.github_idp_id,
+        },
+    );
+
+    let rate_limit = RateLimitServiceImpl {
+        repo: RedisRateLimitAdapter {
+            redis: redis_client,
+        },
+    };
+    let referral_service = ReferralServiceImpl {
+        repo: PgReferralRepo::new(db.clone()),
+        discount_client: StripeDiscountClient::new(
+            stripe_client.clone(),
+            10000, /*100$ credit, in cents*/
+        ),
+        notification_ingress: notification_ingress_service.clone(),
+    };
 
     api::setup_and_serve(
         ApiContext {
             db,
+            github_link_service: Arc::new(github_link_service_impl),
             auth_client: Arc::new(auth_client),
             macro_cache_client: Arc::new(macro_cache_client),
             stripe_client: Arc::new(stripe_client),
-            comms_client: Arc::new(comms_client),
             document_storage_service_client: Arc::new(document_storage_service_client),
-            notification_service_client: Arc::new(notification_service_client),
             ses_client: Arc::new(ses_client),
-            macro_notify_client: Arc::new(macro_notify_client),
+            notification_ingress_service,
             sqs_client: Arc::new(sqs_client),
             environment: config.environment,
+            rate_limit_service: rate_limit,
             jwt_args,
             token_context: MacroApiTokenContext {
                 issuer: MacroApiTokenIssuer::new()?,
                 macro_api_token_private_key,
+                expiry_seconds: MacroApiTokenExpirySeconds::new()?
+                    .as_ref()
+                    .parse()
+                    .context("failed to parse MACRO_API_TOKEN_EXPIRY_SECONDS as usize")?,
             },
             internal_api_key,
             stripe_webhook_secret,
             user_roles_and_permissions_service: Arc::new(user_roles_and_permissions_service),
             teams_service: Arc::new(teams_service_impl),
+            referral_service: Arc::new(referral_service),
             native_app_service: Arc::new(NativeAppServiceImpl {
-                bundle_fetcher: DefaultBundleFetcher::default(),
-                environment: config.environment,
+                bundle_fetcher: DefaultBundleFetcher::new(config.environment.app()),
                 platform_data: PlatformData {
                     ios_development_team_id: IOS_DEVELOPMENT_TEAM_ID.to_string(),
                     ios_app_bundle_id: IOS_APP_BUNDLE_ID.to_string(),
                 },
             }),
+            analytics_client: Arc::new(analytics_client),
+            stripe_price_ids: config.stripe_price_ids,
         },
         config.port,
     )

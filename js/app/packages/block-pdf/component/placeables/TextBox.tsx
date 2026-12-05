@@ -10,6 +10,7 @@ import {
   PayloadMode,
 } from '@block-pdf/type/placeables';
 import { createCallback } from '@solid-primitives/rootless';
+import { cn } from '@ui';
 import { createEffect, createSignal, type JSX, type Ref } from 'solid-js';
 
 interface TextBoxProps {
@@ -71,7 +72,10 @@ export function TextBox(props: TextBoxProps) {
 
   return (
     <textarea
-      class={`p-0 overflow-hidden whitespace-pre-wrap rounded-sm ${readOnly() ? 'resize-none' : 'resize'}`}
+      class={cn(
+        'p-0 overflow-hidden whitespace-pre-wrap rounded-sm',
+        readOnly() ? 'resize-none' : 'resize'
+      )}
       style={textStyling()}
       ref={(el) => {
         if (typeof props.ref === 'function') {

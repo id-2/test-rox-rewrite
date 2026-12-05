@@ -1,0 +1,98 @@
+export type { FilterContext } from './base';
+export * from './base';
+export * from './document';
+export * from './email';
+export * from './entity';
+export * from './entity-type';
+export { ENTITY_TYPE_FILTERS } from './entity-type';
+export * from './general';
+export * from './task';
+export { TASK_PRIORITY_FILTERS, TASK_STATUS_FILTERS } from './task';
+
+import type { FilterGroupConfig } from './base';
+import {
+  DOCUMENT_CONTEXTUAL_FILTERS,
+  emailAttachmentsFilter,
+  FILE_TYPE_FILTERS,
+} from './document';
+import {
+  attachmentDocumentFilter,
+  attachmentImageFilter,
+  attachmentPdfFilter,
+  emailDraftsFilter,
+  hasAttachmentFilter,
+  hasCalendarInviteFilter,
+  noDraftsFilter,
+} from './email';
+import {
+  activeAgentFilter,
+  callsFilter,
+  channelsFilter,
+  documentOrFileFilter,
+  filesAndFolderFilter,
+  foldersFilter,
+  inFolderFilter,
+  notTaskFilter,
+} from './entity';
+import { ENTITY_TYPE_FILTERS } from './entity-type';
+import {
+  doneFilter,
+  explicitNoiseFilterDef,
+  inboxFilter,
+  noiseFilterDef,
+  notDoneFilter,
+  ownedEntityFilter,
+  readFilter,
+  sharedEntityFilter,
+  unreadFilter,
+} from './general';
+import {
+  activeTaskFilter,
+  assignedToMeFilter,
+  assigneeFilter,
+  TASK_PRIORITY_FILTERS,
+  TASK_STATUS_FILTERS,
+} from './task';
+
+export const SOUP_FILTERS = [
+  inboxFilter,
+  noiseFilterDef,
+  explicitNoiseFilterDef,
+  unreadFilter,
+  readFilter,
+  notDoneFilter,
+  doneFilter,
+  channelsFilter,
+  filesAndFolderFilter,
+  foldersFilter,
+  activeAgentFilter,
+  emailDraftsFilter,
+  noDraftsFilter,
+  hasCalendarInviteFilter,
+  hasAttachmentFilter,
+  attachmentPdfFilter,
+  attachmentImageFilter,
+  attachmentDocumentFilter,
+  sharedEntityFilter,
+  ownedEntityFilter,
+  assignedToMeFilter,
+  assigneeFilter,
+  notTaskFilter,
+  documentOrFileFilter,
+  activeTaskFilter,
+  callsFilter,
+  emailAttachmentsFilter,
+  inFolderFilter,
+  ...ENTITY_TYPE_FILTERS,
+  ...TASK_STATUS_FILTERS,
+  ...TASK_PRIORITY_FILTERS,
+  ...DOCUMENT_CONTEXTUAL_FILTERS,
+  ...FILE_TYPE_FILTERS,
+] as const;
+
+export const SOUP_FILTER_GROUPS: FilterGroupConfig[] = [
+  { id: 'focus', allowMultiple: false },
+  { id: 'entity-type', allowMultiple: true },
+];
+
+export type FilterID = (typeof SOUP_FILTERS)[number]['id'];

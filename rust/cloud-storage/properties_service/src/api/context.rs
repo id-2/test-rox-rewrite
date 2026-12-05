@@ -1,27 +1,33 @@
 use axum::extract::FromRef;
-use comms_service_client::CommsServiceClient;
-use macro_auth::middleware::decode_jwt::JwtValidationArgs;
-use macro_middleware::auth::internal_access::InternalApiSecretKey;
-use secretsmanager_client::LocalOrRemoteSecret;
+use entity_access::{domain::service::EntityAccessServiceImpl, outbound::PgAccessRepository};
+use notification::domain::service::SqsNotificationIngress;
+use notification::outbound::queue::SqsQueue;
 use sqlx::PgPool;
 use std::sync::Arc;
 
-use crate::config::Config;
 use properties::PropertiesServiceImpl;
 
+/// The concrete notification ingress service type.
+type NotificationIngressType = SqsNotificationIngress<SqsQueue>;
+
+/// Type alias for the entity access service.
+pub type EntityAccessServiceType = EntityAccessServiceImpl<PgAccessRepository>;
+
+/// Type alias for the properties service implementation used throughout the service.
+pub type PropertiesService = PropertiesServiceImpl<
+    properties::PropertiesPgRepo,
+    properties::PermissionServiceImpl<EntityAccessServiceType>,
+    properties::NotificationServiceImpl<NotificationIngressType>,
+>;
+
+/// Minimal state required by properties handlers.
+/// This can be extracted from any state that implements `FromRef<PropertiesHandlerState>`.
 #[derive(Clone, FromRef)]
-pub struct ApiContext {
+pub struct PropertiesHandlerState {
     /// Macrodb database connection (contains properties tables and permission tables)
     pub db: PgPool,
-    pub jwt_args: JwtValidationArgs,
-    pub config: Arc<Config>,
-    pub internal_auth_key: LocalOrRemoteSecret<InternalApiSecretKey>,
-    pub comms_service_client: Arc<CommsServiceClient>,
-    pub properties_service: Arc<
-        PropertiesServiceImpl<
-            properties::PropertiesPgRepo,
-            properties::PermissionServiceImpl,
-            properties::NotificationServiceImpl,
-        >,
-    >,
+    /// The properties service implementation
+    pub properties_service: Arc<PropertiesService>,
+    /// The entity access service for permission checks
+    pub entity_access_service: Arc<EntityAccessServiceType>,
 }

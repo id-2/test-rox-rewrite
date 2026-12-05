@@ -7,7 +7,13 @@ export {
   type WithCustomUserInput,
 } from './combinedRecipient';
 export { useContacts } from './contactService';
-export { useDisplayName } from './displayName';
+export {
+  type DisplayNameParts,
+  seedMockDisplayNames,
+  useDisplayName,
+  useDisplayNameParts,
+} from './displayName';
+export { useAugmentUserWithDmActivity } from './dmActivity';
 export {
   emailToMacroId,
   isMacroId,
@@ -15,11 +21,5 @@ export {
   macroIdToEmail,
   tryMacroId,
 } from './macroId';
-export {
-  useOrganization,
-  useOrganizationId,
-  useOrganizationName,
-  useOrganizationUsers,
-} from './organization';
 export type * from './types';
 export { emailToId, idToDisplayName, idToEmail } from './util';

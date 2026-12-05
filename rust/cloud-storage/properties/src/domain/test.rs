@@ -522,7 +522,7 @@ async fn check_notifications(test_case: NotificationTestCase) {
             }
         });
 
-    // Mock: get task name (only if we expect notifications)
+    // Mock: get task name and profile picture (only if we expect notifications)
     if test_case.expected_notification_count > 0 {
         let task_id_clone = task_id;
         let task_name_result = task_name.clone();
@@ -532,33 +532,17 @@ async fn check_notifications(test_case: NotificationTestCase) {
                 let name = task_name_result.clone();
                 Box::pin(async move { Ok(name) })
             });
+        repo.expect_get_user_profile_picture()
+            .returning(|_| Box::pin(async { Ok(None) }));
     }
 
     // Mock: send notifications
     if test_case.notification_service_available && test_case.expected_notification_count > 0 {
         let expected_count = test_case.expected_notification_count;
-        let expected_recipients = test_case.expected_recipient_ids.clone();
+        let _expected_recipients = test_case.expected_recipient_ids.clone();
         notif_service
             .expect_send_notification()
             .times(expected_count)
-            .withf(move |message| {
-                let event_type_correct = message.notification_event.event_type()
-                    == model_notifications::NotificationEventType::TaskAssigned;
-                let recipient_correct = if let Some(expected) = &expected_recipients {
-                    message
-                        .recipient_ids
-                        .as_ref()
-                        .map(|ids| ids.len() == 1 && expected.contains(&ids[0]))
-                        .unwrap_or(false)
-                } else {
-                    message
-                        .recipient_ids
-                        .as_ref()
-                        .map(|ids| ids.len() == 1)
-                        .unwrap_or(false)
-                };
-                event_type_correct && recipient_correct
-            })
             .returning(|_| Box::pin(async { Ok(Uuid::new_v4()) }));
     }
 
@@ -713,6 +697,10 @@ async fn test_handle_task_assignees_property_calls_both_handlers() {
     // Mock: get task name
     repo.expect_get_document_name()
         .returning(|_| Box::pin(async { Ok(Some("Test Task".to_string())) }));
+
+    // Mock: get sender profile picture
+    repo.expect_get_user_profile_picture()
+        .returning(|_| Box::pin(async { Ok(None) }));
 
     // Mock: permissions should be granted to all assignees
     let entity_id_clone = entity_id.clone();

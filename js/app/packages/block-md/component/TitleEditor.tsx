@@ -145,7 +145,8 @@ export function TitleEditor(props: { autoFocusOnMount?: boolean } = {}) {
 
   const debouncedRename = debounce(() => {
     const name = state();
-    if (canEdit()) renameMarkdownDocument(name);
+    const prevName = untrack(mdDocumentName);
+    if (canEdit()) renameMarkdownDocument(name, prevName);
   }, 500);
 
   const [state, setState] = createSignal('');
@@ -201,9 +202,12 @@ export function TitleEditor(props: { autoFocusOnMount?: boolean } = {}) {
     trimWhitespace(editor, { trailing: true });
   }
 
+  const [rootConnected, setRootConnected] = createSignal(false);
+
   const onConnect = (el: HTMLDivElement) => {
     editor.setRootElement(el);
     el.addEventListener('blur', onBlur);
+    setRootConnected(true);
     onCleanup(() => {
       cleanup();
       el.removeEventListener('blur', onBlur);
@@ -257,18 +261,9 @@ export function TitleEditor(props: { autoFocusOnMount?: boolean } = {}) {
     )
   );
 
-  // Autofocus the title if it is empty.
+  // Autofocus the title if it is empty and we didn't navigate here via J/K.
   createEffect(() => {
-    if (dataReady()) {
-      if (untrack(mdDocumentName) === '') {
-        editor.focus();
-      }
-    }
-  });
-
-  // Auto-focus on mount if enabled and title is empty.
-  createEffect(() => {
-    if (props.autoFocusOnMount && dataReady()) {
+    if (props.autoFocusOnMount && rootConnected() && dataReady()) {
       if (untrack(mdDocumentName) === '') {
         editor.focus();
       }
@@ -279,7 +274,7 @@ export function TitleEditor(props: { autoFocusOnMount?: boolean } = {}) {
     <div class="relative">
       <div
         contentEditable={canEdit() ?? false}
-        class="text-4xl font-semibold **:optical-24!"
+        class="ph-no-capture text-4xl font-semibold"
         classList={{
           'select-auto': !canEdit(),
         }}
@@ -293,7 +288,7 @@ export function TitleEditor(props: { autoFocusOnMount?: boolean } = {}) {
         useBlockBoundary={true}
       />
       <Show when={showFallback()}>
-        <div class="text-4xl font-semibold optical-32 text-ink-placeholder absolute top-0 pointer-events-none">
+        <div class="text-4xl font-semibold text-ink-placeholder absolute top-0 pointer-events-none">
           {titlePlaceholder() ?? titlePlaceholderFallback}
         </div>
       </Show>

@@ -1,9 +1,10 @@
-import { BozzyBracketInnerSibling } from '@core/component/BozzyBracket';
 import { resolveEmoji, useEmojiData } from '@core/component/Emoji/emojis';
 import { type PortalScope, ScopedPortal } from '@core/component/ScopedPortal';
 import clickOutside from '@core/directive/clickOutside';
+import { useIsKeyPressActive } from '@core/util/useIsKeyPressActive';
 import { InlineSearchNode } from '@lexical-core';
 import { debounce } from '@solid-primitives/scheduled';
+import { cn, Surface } from '@ui';
 import type { LexicalEditor } from 'lexical';
 import {
   createEffect,
@@ -21,10 +22,13 @@ import {
   REMOVE_EMOJI_SEARCH_COMMAND,
 } from '../../plugins';
 import type { MenuOperations } from '../../shared/inlineMenu';
-import { useIsKeyPressActive } from '@core/util/useIsKeyPressActive';
+import { useMenuKeyboardNavigation } from './useMenuKeyboardNavigation';
 
 false && clickOutside;
 false && floatWithSelection;
+
+// py-2 on the menu container = 8px top + 8px bottom
+const MENU_DECORATION_HEIGHT = 16;
 
 export type EmojiMenuProps = {
   menu: MenuOperations;
@@ -46,9 +50,18 @@ export function EmojiItem(props: {
   return (
     <div
       on:mouseover={() => props.setIndex(props.index)}
-      class="group flex items-center p-1"
-      classList={{ 'bg-active bracket': props.selected }}
+      class={cn('group flex items-center p-1.5 mx-1.5 rounded-xs', {
+        'bg-hover': props.selected,
+      })}
+      on:mouseup={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+      }}
       on:mousedown={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+      }}
+      on:click={(e) => {
         e.preventDefault();
         e.stopPropagation();
         props.onSelect?.();
@@ -67,7 +80,18 @@ export function EmojiItem(props: {
 export function EmojiMenu(props: EmojiMenuProps) {
   const [mountSelection, setMountSelection] = createSignal<Selection | null>();
   const [selectedIndex, setSelectedIndex] = createSignal(0);
+  const [escapeSpaceState, setEscapeSpaceState] = createSignal<
+    'start' | 'single' | null
+  >('start');
   const [virtualHandle, setVirtualHandle] = createSignal<VirtualizerHandle>();
+  const [menuAvailableHeight, setMenuAvailableHeight] = createSignal<
+    number | undefined
+  >(undefined);
+  const contentMaxHeight = () => {
+    const h = menuAvailableHeight();
+    if (h === undefined) return undefined;
+    return Math.min(200, Math.max(0, h - MENU_DECORATION_HEIGHT));
+  };
 
   const { isKeypressActive } = useIsKeyPressActive();
   const setSelectedIndexFromMouse = (index: number) => {
@@ -93,6 +117,7 @@ export function EmojiMenu(props: EmojiMenuProps) {
     if (props.menu.isOpen()) {
       setMountSelection(document.getSelection());
       setSelectedIndex(0);
+      setEscapeSpaceState('start');
     } else {
       setMountSelection(null);
     }
@@ -136,99 +161,64 @@ export function EmojiMenu(props: EmojiMenuProps) {
     );
   });
 
-  const handleKeyDown = (e: KeyboardEvent) => {
-    if (!props.menu.isOpen()) return;
-    const items = emojiOptions();
-    const selectedItem = items[selectedIndex()];
-
-    switch (e.key) {
-      case 'Escape':
-        e.preventDefault();
-        e.stopPropagation();
-        props.menu.setIsOpen(false);
-        props.editor.dispatchCommand(CLOSE_EMOJI_SEARCH_COMMAND, undefined);
-        break;
-
-      case 'ArrowDown': {
-        e.preventDefault();
-        e.stopPropagation();
-        setSelectedIndex((prev) => (prev + 1) % items.length);
-        const handle = virtualHandle();
-        if (!handle) break;
-
-        virtualHandle()?.scrollToIndex(selectedIndex() + 1, {
-          align: 'nearest',
-        });
-        break;
-      }
-
-      case 'ArrowUp': {
-        e.preventDefault();
-        e.stopPropagation();
-        setSelectedIndex((prev) => (prev - 1 + items.length) % items.length);
-        const handle = virtualHandle();
-        if (!handle) break;
-
-        virtualHandle()?.scrollToIndex(selectedIndex() - 1, {
-          align: 'nearest',
-        });
-        break;
-      }
-
-      case 'ArrowLeft':
-      case 'ArrowRight':
-        e.preventDefault();
-        break;
-
-      case 'Tab':
-        e.preventDefault();
-        e.stopPropagation();
-        if (e.shiftKey) {
-          const handle = virtualHandle();
-          if (!handle) break;
-          setSelectedIndex((prev) => (prev - 1 + items.length) % items.length);
-          const startIndex = handle.findItemIndex(handle.scrollOffset);
-          if (startIndex && startIndex === selectedIndex()) {
-            virtualHandle()?.scrollToIndex(selectedIndex() - 1, {
-              align: 'center',
-            });
-          }
-        } else {
-          setSelectedIndex((prev) => (prev + 1) % items.length);
-          const handle = virtualHandle();
-          if (!handle) break;
-          const endIndex = handle.findItemIndex(
-            handle.scrollOffset + handle.viewportSize
-          );
-          if (endIndex && endIndex === selectedIndex()) {
-            virtualHandle()?.scrollToIndex(selectedIndex() + 1, {
-              align: 'center',
-            });
-          }
-        }
-        break;
-
-      case 'Enter':
-        e.preventDefault();
-        e.stopPropagation();
-        if (selectedItem) {
-          insertEmoji(selectedItem.emoji);
-        } else {
-          props.editor.dispatchCommand(CLOSE_EMOJI_SEARCH_COMMAND, undefined);
-        }
-        break;
-    }
-  };
-
-  onMount(() => {
-    document.addEventListener('keydown', handleKeyDown, { capture: true });
-    onCleanup(() => {
-      document.removeEventListener('keydown', handleKeyDown, { capture: true });
-    });
-  });
-  const focusOut = () => {
+  const closeMenu = () => {
     props.editor.dispatchCommand(CLOSE_EMOJI_SEARCH_COMMAND, undefined);
     props.menu.setIsOpen(false);
+  };
+
+  const scrollToIndex = (index: number) => {
+    virtualHandle()?.scrollToIndex(index, { align: 'nearest' });
+  };
+
+  useMenuKeyboardNavigation({
+    isActive: () => props.menu.isOpen(),
+    onUp: () => {
+      const items = emojiOptions();
+      const newIndex = (selectedIndex() - 1 + items.length) % items.length;
+      setSelectedIndex(newIndex);
+      scrollToIndex(newIndex);
+    },
+    onDown: () => {
+      const items = emojiOptions();
+      const newIndex = (selectedIndex() + 1) % items.length;
+      setSelectedIndex(newIndex);
+      scrollToIndex(newIndex);
+    },
+    onLeft: () => {
+      // block horizontal arrows
+    },
+    onRight: () => {
+      // block horizontal arrows
+    },
+    onSelect: () => {
+      const items = emojiOptions();
+      const selectedItem = items[selectedIndex()];
+      if (selectedItem) {
+        insertEmoji(selectedItem.emoji);
+      } else {
+        closeMenu();
+      }
+    },
+    onClose: closeMenu,
+    onSpace: () => {
+      switch (escapeSpaceState()) {
+        case 'single':
+        case 'start':
+          closeMenu();
+          return true;
+        case null:
+          setEscapeSpaceState('single');
+          return false;
+      }
+      return false;
+    },
+    onOtherKey: () => {
+      setEscapeSpaceState(null);
+    },
+  });
+
+  const focusOut = () => {
+    closeMenu();
   };
   onMount(() => {
     document.addEventListener('focusout', focusOut);
@@ -257,15 +247,16 @@ export function EmojiMenu(props: EmojiMenuProps) {
             selection: untrack(mountSelection),
             reactiveOnContainer: props.editor.getRootElement(),
             useBlockBoundary: props.useBlockBoundary,
+            onAvailableHeight: setMenuAvailableHeight,
           }}
           use:clickOutside={() => {
-            props.editor.dispatchCommand(CLOSE_EMOJI_SEARCH_COMMAND, undefined);
-            props.menu.setIsOpen(false);
+            closeMenu();
           }}
+          on:touchstart={(e) => e.stopPropagation()}
           ref={menuRef}
         >
-          <div class="relative overflow-hidden ring-1 ring-edge bg-menu shadow-xl py-2">
-            <div class="flex flex-col gap-1 pl-1 w-full">
+          <Surface depth={2} active class="py-2">
+            <div class="flex flex-col gap-1 px-2 w-full">
               <Show
                 when={emojiOptions().length > 0}
                 fallback={
@@ -275,8 +266,12 @@ export function EmojiMenu(props: EmojiMenuProps) {
                 <VList
                   data={emojiOptions()}
                   ref={setVirtualHandle}
+                  class="scrollbar-hidden"
                   style={{
-                    height: '200px',
+                    height:
+                      contentMaxHeight() !== undefined
+                        ? `${contentMaxHeight()}px`
+                        : '200px',
                     'max-height': '100%',
                     width: '100%',
                   }}
@@ -298,8 +293,7 @@ export function EmojiMenu(props: EmojiMenuProps) {
                 </VList>
               </Show>
             </div>
-          </div>
-          <BozzyBracketInnerSibling animOnOpen={true} />
+          </Surface>
         </div>
       </ScopedPortal>
     </Show>

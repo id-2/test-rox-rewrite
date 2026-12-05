@@ -1,22 +1,35 @@
+import { useAnalytics } from '@app/component/analytics-context';
+import { useMaybePreviewPanel } from '@app/component/PreviewPanel';
+import { SplitToolbarLeft } from '@app/component/split-layout/components/SplitToolbar';
 import { useNavigatedFromJK } from '@app/component/useNavigatedFromJK';
 import type { SendBuilder } from '@block-chat/blockClient';
 import { TopBar } from '@block-chat/component/TopBar';
 import type { ChatData } from '@block-chat/definition';
+import { pendingLocationParamsSignal } from '@block-chat/signal/pendingLocationParams';
+import { useBlockId, useIsNestedBlock } from '@core/block';
 import { DragDropWrapper } from '@core/component/AI/component/DragDrop';
-import { useBuildChatSendRequest } from '@core/component/AI/component/input/buildRequest';
-import { useChatInput } from '@core/component/AI/component/input/useChatInput';
-import { useChatMessages } from '@core/component/AI/component/message';
+import { buildChatEditor } from '@core/component/AI/component/input/buildChatEditor';
+import type { ChatSendInput } from '@core/component/AI/component/input/buildRequest';
+import { useSendChatMessage } from '@core/component/AI/component/input/buildRequest';
+import { ChatMessages } from '@core/component/AI/component/message/ChatMessages';
+import {
+  ChatInputProvider,
+  ChatProvider,
+  useChatContext,
+  useChatInputContext,
+} from '@core/component/AI/context';
+import { useEntityDropAttachment } from '@core/component/AI/hook/useEntityDropAttachment';
+import { useGetChatAttachmentInfo } from '@core/component/AI/signal/attachment';
+import { getPendingSend } from '@core/component/AI/signal/pendingSend';
 import { registerToolHandler } from '@core/component/AI/signal/tool';
-import type {
-  CreateAndSend,
-  MessageStream,
-  Send,
-} from '@core/component/AI/types';
+import { deriveChatName } from '@core/component/AI/util/deriveName';
 import {
   getChatInputStoredState,
   type StoredStuff,
   storeChatState,
 } from '@core/component/AI/util/storage';
+import { CustomScrollbar } from '@core/component/CustomScrollbar';
+import { DEV_MODE_ENV } from '@core/constant/featureFlags';
 import { usePaywallState } from '@core/constant/PaywallState';
 import { TOKENS } from '@core/hotkey/tokens';
 import { registerScopeSignalHotkey } from '@core/hotkey/utils';
@@ -27,140 +40,202 @@ import {
 } from '@core/signal/blockElement';
 import { blockHandleSignal } from '@core/signal/load';
 import { useCanEdit } from '@core/signal/permissions';
-import { invalidateUserQuota } from '@service-auth/userQuota';
-import { cognitionWebsocketServiceClient } from '@service-cognition/client';
+import ChatDebugIcon from '@icon/regular/chat-text.svg';
+import { createRenameDssEntityMutation } from '@macro-entity';
+import { invalidateUserQuota } from '@queries/auth';
+import { cognitionApiServiceClient } from '@service-cognition/client';
 import { createCallback } from '@solid-primitives/rootless';
-import type { LexicalEditor } from 'lexical';
-import { createEffect, createSignal, Show } from 'solid-js';
-import { pendingLocationParamsSignal } from '../signal/pendingLocationParams';
+import { Button } from '@ui';
+import { ChatInput } from 'core/component/AI/component/input/ChatInput';
+import { createEffect, createSignal, getOwner, Show, Suspense } from 'solid-js';
 
 export function Chat(props: { data: ChatData }) {
+  const loadedState = getChatInputStoredState(props.data.chat.id);
+  const { showPaywall } = usePaywallState();
+
+  return (
+    <ChatInputProvider
+      initialAttachments={loadedState.attachments}
+      model={loadedState.model}
+    >
+      <ChatProvider
+        chatId={props.data.chat.id}
+        messages={props.data.chat.messages}
+        controllerOptions={{ onShowPaywall: showPaywall }}
+      >
+        <ChatInner data={props.data} loadedInputText={loadedState.input} />
+      </ChatProvider>
+    </ChatInputProvider>
+  );
+}
+
+function ChatInner(props: {
+  data: ChatData;
+  loadedInputText: string | undefined;
+}) {
+  const owner = getOwner();
+  const analytics = useAnalytics();
+  const input = useChatInputContext();
+  const chat = useChatContext();
   const canEdit = useCanEdit();
   const disabled = () => !canEdit();
   const scopeId = blockHotkeyScopeSignal.get;
   const blockElement = blockElementSignal.get;
   const { navigatedFromJK } = useNavigatedFromJK();
-  const [chatEditor, setChatEditor] = createSignal<LexicalEditor>();
+  const isPreview = !!useMaybePreviewPanel();
+  const [scrollRef, setScrollRef] = createSignal<HTMLElement>();
+  const [showStreamDebug, setShowStreamDebug] = createSignal(false);
+  const [markdownText, setMarkdownText] = createSignal(
+    props.loadedInputText ?? ''
+  );
 
-  const [stream, setStream] = createSignal<MessageStream>();
-  const cancelStream = () => {
-    const s = stream();
-    if (s) {
-      cognitionWebsocketServiceClient.stopChatMessage({
-        stream_id: s.request.stream_id,
-      });
-      s.close();
-    }
-  };
-  const {
-    ChatMessages,
-    addMessage,
-    setStream: setMessagesStream,
-  } = useChatMessages({
-    messages: props.data.chat.messages,
-    chatId: props.data.chat.id,
-    editDisabled: disabled,
-    pendingLocationParams: pendingLocationParamsSignal.get,
+  const { getAttachmentFromMention } = useGetChatAttachmentInfo();
+
+  const editor = buildChatEditor().withMentions({
+    onCreate: (mention) => {
+      analytics.track('mentions_menu_use', { itemType: 'chat' });
+      const attachment = getAttachmentFromMention(mention);
+      if (attachment) input.attachments.addAttachment(attachment);
+    },
+    block: 'chat',
+    showOpenTabs: true,
   });
+
+  // Sync isGenerating from controller phase
+  createEffect(() => {
+    input.setIsGenerating(chat.isGenerating());
+    if (chat.isGenerating()) invalidateUserQuota();
+  });
+
   const blockHandle = blockHandleSignal.get;
 
-  const loadedState = getChatInputStoredState(props.data.chat.id);
+  // Entity drag-and-drop support
+  const chatId = useBlockId();
+  const { droppable, isDraggingOver } = useEntityDropAttachment(
+    'chat-input-' + chatId,
+    input.attachments
+  );
+  false && droppable;
 
-  const {
-    ChatInput,
-    setIsGenerating,
-    attachments,
-    chatMarkdownArea,
-    model,
-    setModel,
-    uploadQueue,
-  } = useChatInput({
-    chatId: props.data.chat.id,
-    initialValue: loadedState.input,
+  registerToolHandler(() => {
+    const s = chat.stream();
+    if (!s) return undefined;
+    return { data: s.data };
   });
 
-  if (loadedState.attachments) {
-    attachments.setAttached(loadedState.attachments);
-  }
-  if (loadedState.model) {
-    setModel(loadedState.model);
-  }
+  const sendChatMessage = useSendChatMessage();
+  const renameMutation = createRenameDssEntityMutation();
 
-  registerToolHandler(stream);
-  const { showPaywall } = usePaywallState();
+  const onSend = createCallback(async (request: ChatSendInput) => {
+    const isFirstMessage = chat.messages().length === 0;
+    const optimisticId = crypto.randomUUID();
 
-  const onSend = createCallback(async (request: Send | CreateAndSend) => {
-    if (request.type === 'createAndSend') {
-      const response = await request.call();
-      if ('type' in response && response.type === 'error') {
-        if (response.paymentError) showPaywall();
-        return;
-      } else {
-        return onSend(response);
-      }
-    } else {
-      addMessage({
-        attachments: request.request.attachments ?? [],
-        content: request.request.content,
+    chat.dispatch({
+      type: 'send_started',
+      optimisticMessage: {
+        id: optimisticId,
+        content: request.content,
         role: 'user',
-        id: '',
-      });
-      const stream = request.call();
-      setMessagesStream(stream);
-      setStream(stream);
-      setIsGenerating(true);
-      invalidateUserQuota();
-      createEffect(() => {
-        if (stream.data().length > 0) {
-          invalidateUserQuota();
-        }
-      });
-      createEffect(() => {
-        if (stream.isDone()) {
-          setIsGenerating(false);
-          invalidateUserQuota();
-        }
-      });
+        attachments: request.attachments ?? [],
+      },
+    });
+
+    if (isFirstMessage) {
+      const name = deriveChatName(request.content);
+      if (name) {
+        renameMutation.mutate({
+          entity: { type: 'chat', id: chat.chatId(), name: '', ownerId: '' },
+          newName: name,
+        });
+      }
     }
+
+    const result = await sendChatMessage({
+      ...request,
+      chatId: chat.chatId(),
+    });
+
+    if ('error' in result) {
+      chat.dispatch({
+        type: 'send_failed',
+        paymentError: result.paymentError,
+      });
+      return;
+    }
+
+    chat.dispatch({ type: 'stream_connected', stream: result.stream, owner });
+    invalidateUserQuota();
   });
+
+  const onStop = async () => {
+    if (!chat.isGenerating()) return;
+    const streamId = chat.stream()?.id()?.stream_id;
+    if (!streamId) return;
+    await cognitionApiServiceClient.stopChatStream({
+      chat_id: chat.chatId(),
+      stream_id: streamId,
+    });
+  };
 
   const saveChatState = (state: StoredStuff) => {
     storeChatState(props.data.chat.id, state);
   };
 
   createEffect(() => {
-    const input = chatMarkdownArea.markdownText();
-    const attached = attachments.attached();
-    const model_ = model();
-    saveChatState({ attachments: attached, input, model: model_ });
+    const inputText = markdownText();
+    const attached = input.attachments.attached();
+    const model_ = input.model();
+    saveChatState({ attachments: attached, input: inputText, model: model_ });
   });
 
   const setPendingLocation = pendingLocationParamsSignal.set;
-  const buildChatSendRequest = useBuildChatSendRequest();
 
   createMethodRegistration(blockHandle, {
     sendMessage: async (sendRequest: SendBuilder) => {
-      const send = await buildChatSendRequest(sendRequest);
-      onSend(send);
+      onSend({
+        content: sendRequest.userRequest,
+        model: sendRequest.model ?? input.model(),
+        attachments: sendRequest.attachments ?? [],
+        toolset: { type: 'all' },
+      });
     },
     goToLocationFromParams: (params: Record<string, string>) => {
       setPendingLocation(params);
     },
   });
 
+  // Check for pending send data (e.g., from SoupChatInput) and send it
+  const pendingSend = getPendingSend();
+  if (pendingSend) {
+    onSend({
+      content: pendingSend.content,
+      model: pendingSend.model ?? input.model(),
+      attachments: pendingSend.attachments ?? [],
+      toolset: { type: 'all' },
+    });
+  }
+
   registerScopeSignalHotkey(scopeId, {
     hotkey: 'enter',
     description: 'Focus Chat Input',
     keyDownHandler: () => {
-      const editor = chatEditor();
-      if (editor) {
-        editor.focus(undefined, { defaultSelection: 'rootStart' });
-        return true;
-      }
-      return false;
+      editor.controls.focus();
+      return true;
     },
     hotkeyToken: TOKENS.block.focus,
     hide: true,
+  });
+
+  // Ctrl+C while AI is generating stops the stream.
+  registerScopeSignalHotkey(scopeId, {
+    hotkey: 'ctrl+c',
+    description: 'Stop AI response',
+    condition: () => chat.isGenerating(),
+    keyDownHandler: () => {
+      void onStop();
+      return true;
+    },
+    hotkeyToken: TOKENS.chat.stop,
   });
 
   // In preview mode, switching between Soup tabs was causing this createEffect to overflow the stack. We should figure out that root cause, this flag fixes it for now.
@@ -173,27 +248,72 @@ export function Chat(props: { data: ChatData }) {
     hasRun = true;
   });
 
+  const isNestedBlock = useIsNestedBlock();
+
   return (
     <DragDropWrapper
       class="size-full bg-panel overscroll-none overflow-hidden flex flex-col"
-      uploadQueue={uploadQueue}
+      isEntityDraggingOver={isDraggingOver}
     >
-      <TopBar />
-      <div class="size-full flex-1 min-h-0 p-2">
-        <div data-chat-scroll class="h-full min-h-0 overflow-auto">
+      <Show when={!isNestedBlock}>
+        <Suspense>
+          <TopBar />
+        </Suspense>
+      </Show>
+      <SplitToolbarLeft>
+        <Show when={DEV_MODE_ENV}>
+          <Button
+            size="icon-sm"
+            class="rounded-xs"
+            onClick={() => setShowStreamDebug((p) => !p)}
+            tooltip={
+              showStreamDebug() ? 'Hide Stream Debug' : 'Show Stream Debug'
+            }
+          >
+            <ChatDebugIcon />
+            {/*{showStreamDebug() ? 'Hide' : 'Show'} Stream Debug*/}
+          </Button>
+        </Show>
+      </SplitToolbarLeft>
+      <Show when={showStreamDebug()}>
+        <div class="px-2 py-1 bg-menu border-b border-edge text-ink font-mono text-sm">
+          <Show when={chat.stream()} fallback={<div>No active stream</div>}>
+            {(stream) => (
+              <div class="flex gap-x-4">
+                <span>chunks: {stream().data().length}</span>
+                <span>isDone: {String(stream().isDone())}</span>
+              </div>
+            )}
+          </Show>
+        </div>
+      </Show>
+      <div class="size-full flex-1 min-h-0 px-2 relative">
+        <div class="absolute inset-0 pointer-events-none" use:droppable />
+        <div
+          data-chat-scroll
+          class="h-full min-h-0 overflow-auto scrollbar-hidden"
+          ref={setScrollRef}
+        >
           <div class="mx-auto w-full max-w-3xl">
-            <ChatMessages />
+            <ChatMessages
+              editDisabled={disabled()}
+              pendingLocationParams={pendingLocationParamsSignal.get}
+            />
           </div>
         </div>
+        <CustomScrollbar scrollContainer={scrollRef} />
       </div>
       <Show when={!disabled()}>
         <div class="flex w-full justify-center pb-2 px-4">
           <div class="w-3xl">
             <ChatInput
+              editor={editor}
+              initialValue={props.loadedInputText}
+              onChange={setMarkdownText}
+              chatId={chat.chatId()}
               onSend={onSend}
-              onStop={cancelStream}
-              captureEditor={setChatEditor}
-              autoFocusOnMount={!navigatedFromJK()}
+              onStop={onStop}
+              autoFocusOnMount={!isPreview}
             />
           </div>
         </div>

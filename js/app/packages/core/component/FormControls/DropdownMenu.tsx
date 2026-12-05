@@ -1,8 +1,8 @@
-import MacroJump from '@app/component/MacroJump';
-import { useSplitPanel } from '@app/component/split-layout/layoutUtils';
 import { Popover, type PopoverRootProps } from '@kobalte/core/popover';
 import { createMutationObserver } from '@solid-primitives/mutation-observer';
+import { Button } from '@ui';
 import {
+  type ComponentProps,
   createEffect,
   createSignal,
   type JSX,
@@ -10,16 +10,12 @@ import {
   type ParentComponent,
   Show,
 } from 'solid-js';
-import { DeprecatedButton } from './DeprecatedButton';
 
-type Size = 'SM' | 'Base';
-type Theme = 'primary' | 'secondary';
 type ShadowTheme = 'Base' | 'AccentSpread';
 
 const DropdownMenu: ParentComponent<
   {
-    size?: Size;
-    theme?: Theme;
+    size?: ComponentProps<typeof Button>['size'];
     shadowTheme?: ShadowTheme;
     dropdownCutout?: number;
     shadowAccent?: boolean;
@@ -30,7 +26,6 @@ const DropdownMenu: ParentComponent<
     ref?: (ref: HTMLButtonElement) => void | HTMLButtonElement;
   } & PopoverRootProps
 > = (props) => {
-  const panelRef = useSplitPanel()?.panelRef;
   const [open, setOpen] = createSignal(props.open ?? false);
   const [triggerSize, setTriggerSize] = createSignal({ width: 0, height: 0 });
   const [popoverPosition, setPopoverPosition] = createSignal<
@@ -89,23 +84,20 @@ const DropdownMenu: ParentComponent<
   return (
     <Popover
       modal
-      layoutPosition
       open={open()}
       onOpenChange={onOpenChange}
       arrowPadding={0}
       placement="bottom-start"
       gutter={0}
       overflowPadding={0}
-      boundary={props.boundary ?? panelRef}
     >
       <Popover.Trigger
-        size={props.size}
-        active={open()}
+        size={props.size ?? 'md'}
+        variant={open() ? 'active' : 'base'}
         classList={{
-          '!block': true,
+          'block!': true,
         }}
-        as={DeprecatedButton}
-        theme={props.theme}
+        as={Button}
         ref={triggerEl}
       >
         {props.triggerLabel}
@@ -114,16 +106,16 @@ const DropdownMenu: ParentComponent<
         <Popover.Content ref={popoverContentEl}>
           <div class="pointer-events-none">
             <Show when={props.shadowTheme === 'AccentSpread'}>
-              <div class="absolute flex inset-[-4px] ">
+              <div class="absolute flex -inset-1">
                 <div class="h-full grow bg-accent/20"></div>
                 <div
-                  class="shrink-0 self-end bottom-0 h-[4px] bg-accent/20"
+                  class="shrink-0 self-end bottom-0 h-1 bg-accent/20"
                   style={{
                     width: `${triggerSize().width}px`,
                   }}
                 ></div>
                 <div
-                  class="self-end w-[4px] bg-accent/20"
+                  class="self-end w-1 bg-accent/20"
                   style={{
                     height: `calc(100% + ${triggerSize().height - 8}px)`,
                   }}
@@ -140,20 +132,20 @@ const DropdownMenu: ParentComponent<
                   '--dropdown-cutout': `${props.dropdownCutout ?? 4}px`,
                 }}
                 classList={{
-                  '-left-[var(--dropdown-cutout)] -right-[var(--dropdown-cutout)] -top-[var(--dropdown-cutout)] -bottom-[var(--dropdown-cutout)]':
+                  '-inset-(--dropdown-cutout)':
                     popoverPosition() === 'top-right',
-                  '-right-[var(--dropdown-cutout)] -top-[var(--dropdown-cutout)] -bottom-[var(--dropdown-cutout)]':
+                  '-right-(--dropdown-cutout) -inset-y-(--dropdown-cutout)':
                     popoverPosition() === 'top-left',
                 }}
               />
               <div
-                class="absolute bg-ink/20 w-full h-full left-[4px] top-[4px]"
+                class="absolute bg-ink/20 size-full left-1 top-1"
                 classList={{
-                  'translate-x-[-8px]': popoverPosition() === 'top-left',
+                  '-translate-x-2': popoverPosition() === 'top-left',
                 }}
               >
                 <div
-                  class="absolute bg-ink/20 left-0 top-0 w-[4px] bottom-0"
+                  class="absolute bg-ink/20 left-0 inset-y-0 w-1"
                   classList={{
                     'left-0': popoverPosition() === 'top-left',
                     'right-0': popoverPosition() === 'top-right',
@@ -169,14 +161,13 @@ const DropdownMenu: ParentComponent<
           <div
             class="relative bg-panel"
             classList={{
-              'border-accent border-[2px]': props.shadowAccent ?? true,
+              'border-accent border-2': props.shadowAccent ?? true,
             }}
             ref={popoverBorderEl}
           >
             {props.children}
           </div>
         </Popover.Content>
-        <MacroJump tabbableParent={() => popoverContentEl} />
       </Popover.Portal>
     </Popover>
   );

@@ -1,32 +1,28 @@
 use crate::pubsub::link_manager::context::LinkManagerContext;
-use crate::pubsub::util::fetch_link;
 use crate::util::gmail::auth::{
     fetch_gmail_access_token_from_link, fetch_token_or_delete_on_revocation,
 };
 use crate::util::sync_contacts::sync_contacts;
 use anyhow::{Context, anyhow};
-use models_email::email::service::pubsub::LinkManagerMessage;
+use models_email::email::service::pubsub::{DeletionReason, LinkManagerMessage};
 use models_email::service::cache::TokenCacheKey;
 use models_email::service::link::{Link, UserProvider};
-use models_email::service::pubsub::LinkManagerOperation;
 use sqs_client::search::SearchQueueMessage;
 use sqs_client::search::email::EmailLinkMessage;
 use sqs_worker::cleanup_message;
 
+#[tracing::instrument(skip(ctx, message), err)]
 pub async fn process_message(
     ctx: LinkManagerContext,
     message: &aws_sdk_sqs::types::Message,
 ) -> anyhow::Result<()> {
-    // Step 1: Parse the incoming message
     let notification_data = extract_message(message)?;
 
-    // Step 2: Fetch the user's link details from the database
-    let link = fetch_link(&ctx.db, notification_data.link_id).await?;
+    match notification_data {
+        LinkManagerMessage::Refresh { link_id } => {
+            let link = get_link_or_skip(&ctx, message, link_id).await?;
+            let Some(link) = link else { return Ok(()) };
 
-    // Step 3: Execute the appropriate operation
-    match notification_data.operation {
-        LinkManagerOperation::Refresh => {
-            // Access token is required for refresh - fail if we can't get it
             let gmail_access_token = fetch_token_or_delete_on_revocation(
                 &link,
                 &ctx.redis_client,
@@ -36,9 +32,13 @@ pub async fn process_message(
             .await?;
             handle_refresh(&ctx, &link, &gmail_access_token).await?;
         }
-        LinkManagerOperation::Delete => {
-            // Access token is optional for delete - we still want to clean up the database
-            // even if the user has revoked access. don't delete on revocation -> infinite loop
+        LinkManagerMessage::DeleteLink {
+            link_id,
+            deletion_reason,
+        } => {
+            let link = get_link_or_skip(&ctx, message, link_id).await?;
+            let Some(link) = link else { return Ok(()) };
+
             let gmail_access_token = fetch_gmail_access_token_from_link(
                 &link,
                 &ctx.redis_client,
@@ -46,17 +46,33 @@ pub async fn process_message(
             )
             .await
             .ok();
-            handle_delete(&ctx, &link, gmail_access_token.as_deref()).await?;
+            handle_delete(&ctx, &link, gmail_access_token.as_deref(), &deletion_reason).await?;
+        }
+        LinkManagerMessage::DeleteUser { fusionauth_user_id } => {
+            handle_delete_all_user_links(&ctx, &fusionauth_user_id).await?;
         }
     }
 
-    // Step 4: Cleanup the message from the queue
     cleanup_message(&ctx.sqs_worker, message).await?;
-
     Ok(())
 }
 
+/// Fetches a link by ID, cleaning up the message and returning `None` if not found.
+async fn get_link_or_skip(
+    ctx: &LinkManagerContext,
+    message: &aws_sdk_sqs::types::Message,
+    link_id: uuid::Uuid,
+) -> anyhow::Result<Option<Link>> {
+    let link = email_db_client::links::get::fetch_link_by_id(&ctx.db, link_id).await?;
+    if link.is_none() {
+        tracing::debug!(link_id=%link_id, "Link not found - skipping");
+        cleanup_message(&ctx.sqs_worker, message).await?;
+    }
+    Ok(link)
+}
+
 /// Handles the Refresh operation: renews Gmail watch subscription and syncs contacts.
+#[tracing::instrument(skip(ctx, gmail_access_token), fields(link = ?link), err)]
 async fn handle_refresh(
     ctx: &LinkManagerContext,
     link: &Link,
@@ -67,7 +83,7 @@ async fn handle_refresh(
     renew_gmail_watch(ctx, gmail_access_token, link)
         .await
         .inspect_err(|e| {
-            tracing::error!(error=?e, link_id=%link.id, "Failed to renew Gmail watch");
+            tracing::error!(error=?e, "Failed to renew Gmail watch");
         })
         .ok();
 
@@ -83,7 +99,6 @@ async fn handle_refresh(
     {
         tracing::error!(
             error = ?e,
-            link_id = %link.id,
             "Failed to sync contacts"
         );
     }
@@ -93,13 +108,58 @@ async fn handle_refresh(
     Ok(())
 }
 
+/// Fetches all links for a user and deletes each one via the existing delete handler.
+#[tracing::instrument(skip(ctx), err)]
+async fn handle_delete_all_user_links(
+    ctx: &LinkManagerContext,
+    fusionauth_user_id: &str,
+) -> anyhow::Result<()> {
+    let links =
+        email_db_client::links::get::fetch_links_by_fusionauth_user_id(&ctx.db, fusionauth_user_id)
+            .await
+            .context("Failed to fetch links by fusionauth_user_id")?;
+
+    if links.is_empty() {
+        tracing::info!(fusionauth_user_id, "No email links found for user");
+        return Ok(());
+    }
+
+    tracing::info!(
+        fusionauth_user_id,
+        link_count = links.len(),
+        "Deleting all email links for user"
+    );
+
+    for link in &links {
+        let gmail_access_token =
+            fetch_gmail_access_token_from_link(link, &ctx.redis_client, &ctx.auth_service_client)
+                .await
+                .ok();
+
+        if let Err(e) = handle_delete(
+            ctx,
+            link,
+            gmail_access_token.as_deref(),
+            &DeletionReason::UserDeleted,
+        )
+        .await
+        {
+            tracing::error!(error=?e, link_id=?link.id, "Failed to delete link during user cleanup");
+        }
+    }
+
+    Ok(())
+}
+
 /// notifies downstream dependencies of link deletion, and deletes link (and all data) from database
+#[tracing::instrument(skip(ctx, gmail_access_token), fields(link = ?link), err)]
 async fn handle_delete(
     ctx: &LinkManagerContext,
     link: &Link,
     gmail_access_token: Option<&str>,
+    deletion_reason: &DeletionReason,
 ) -> anyhow::Result<()> {
-    tracing::info!(link=?link, "Deleting link");
+    tracing::info!("Deleting link");
     // set sync status to false so any future inbox updates get ignored
     email_db_client::links::update::update_link_sync_status(&ctx.db, link.id, false)
         .await
@@ -109,17 +169,17 @@ async fn handle_delete(
     email_db_client::backfill::job::update::cancel_active_jobs_by_link_id(&ctx.db, link.id)
         .await
         .inspect_err(|e| {
-            tracing::error!(error=?e, link_id=?link.id, "Failed to update backfill job statuses");
+            tracing::error!(error=?e, "Failed to update backfill job statuses");
         })
         .ok();
 
     // delete cached access token, in case user re-enables within cache window
     ctx.redis_client
-        .delete_gmail_access_token(&TokenCacheKey {
-            fusion_user_id: link.fusionauth_user_id.clone(),
-            macro_id: link.macro_id.to_string(),
-            provider: UserProvider::Gmail,
-        })
+        .delete_gmail_access_token(&TokenCacheKey::new(
+            link.fusionauth_user_id.clone(),
+            link.macro_id.to_string(),
+            UserProvider::Gmail.as_str(),
+        ))
         .await
         .inspect_err(|e| {
             tracing::warn!(error=?e, "Failed to delete Gmail access token");
@@ -130,10 +190,10 @@ async fn handle_delete(
     // that we may be deleting their link in the first place)
     if let Some(token) = gmail_access_token {
         if let Err(e) = ctx.gmail_client.stop_watch(token).await {
-            tracing::warn!(error=?e, link_id=?link.id, "Gmail call to stop watch failed");
+            tracing::warn!(error=?e, "Gmail call to stop watch failed");
         }
     } else {
-        tracing::info!(link_id=?link.id, "Skipping Gmail stop_watch - no access token available");
+        tracing::debug!("Skipping Gmail stop_watch - no access token available");
     }
 
     // remove google fusionauth link with gmail inbox permissions
@@ -166,7 +226,18 @@ async fn handle_delete(
         .await
         .context("Failed to delete link in background task")?;
 
-    tracing::info!(link_id=?link.id, "Successfully deleted link");
+    // Mark the link as deleted in history table for tracking (best-effort)
+    if let Err(e) = email_db_client::links_history::update::set_deleted_at(
+        &ctx.db,
+        link.id,
+        deletion_reason.as_str(),
+    )
+    .await
+    {
+        tracing::error!(error=?e, link_id=?link.id, "Failed to set deleted_at on email link history");
+    }
+
+    tracing::info!("Successfully deleted link");
 
     Ok(())
 }

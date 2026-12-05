@@ -11,7 +11,7 @@ use crate::api::{
     context::ApiContext,
     utils::{create_access_token_cookie, create_refresh_token_cookie},
 };
-use authentication_service::service::fusionauth_client::error::FusionAuthClientError;
+use fusionauth::error::FusionAuthClientError;
 
 use model::response::{ErrorResponse, UserTokensResponse};
 
@@ -27,7 +27,7 @@ pub struct Params {
         operation_id = "passwordless_callback",
         params(
             ("code" = String, Path, description = "Code"),
-            ("email" = String, Query, description = "Email")
+            ("email" = String, Query, description = "Email"),
         ),
         responses(
             (status = 200, body = UserTokensResponse),
@@ -81,7 +81,7 @@ pub async fn handler(
                 FusionAuthClientError::IncorrectCode => (
                     StatusCode::UNAUTHORIZED,
                     Json(ErrorResponse {
-                        message: "invalid code",
+                        message: "invalid code".into(),
                     }),
                 )
                     .into_response(),

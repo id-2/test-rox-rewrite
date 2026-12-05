@@ -1,8 +1,22 @@
 use crate::{MatchType, SearchHighlight, SearchOn, SearchResponseItem};
+use chrono::{DateTime, Utc};
 use item_filters::ChannelFilters;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
+
+/// Sort key for channel content search results.
+#[derive(
+    Debug, Serialize, Deserialize, Default, Clone, Copy, PartialEq, Eq, ToSchema, JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum ChannelSortTimestamp {
+    /// Sort by message created_at DESC, message_id DESC tiebreaker.
+    #[default]
+    Message,
+    /// Sort by thread_id DESC, message_id DESC tiebreaker.
+    Thread,
+}
 
 /// A channel message match for a given channel id
 #[derive(Debug, Serialize, Deserialize, ToSchema, JsonSchema)]
@@ -17,10 +31,12 @@ pub struct ChannelSearchResult {
     pub sender_id: Option<String>,
     /// When the channel message was created
     /// This is only prsent if the search result is on the message content
-    pub created_at: Option<i64>,
+    pub created_at: Option<DateTime<Utc>>,
     /// When the channel message was last updated
     /// This is only prsent if the search result is on the message content
-    pub updated_at: Option<i64>,
+    pub updated_at: Option<DateTime<Utc>>,
+    /// When the channel message was deleted, if it has been
+    pub deleted_at: Option<DateTime<Utc>>,
     /// The highlights for the channel message
     pub highlight: SearchHighlight,
     /// The score of the result
@@ -50,10 +66,10 @@ pub struct ChannelSearchResponseItem {
 /// Metadata for a channel fetched from the database
 #[derive(Debug, Serialize, Deserialize, ToSchema, JsonSchema)]
 pub struct ChannelMetadata {
-    pub created_at: i64,
-    pub updated_at: i64,
-    pub viewed_at: Option<i64>,
-    pub interacted_at: Option<i64>,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+    pub viewed_at: Option<DateTime<Utc>>,
+    pub interacted_at: Option<DateTime<Utc>>,
 }
 
 /// ChannelSearchResponseItem object with channel metadata we fetch from macrodb. we don't store these
@@ -96,6 +112,9 @@ impl From<SearchResponseItem<ChannelSearchResult, ChannelSearchMetadata>>
 pub struct ChannelSearchResponse {
     /// List containing results from email threads
     pub results: Vec<ChannelSearchResponseItemWithMetadata>,
+    /// Base64-encoded cursor for the next page; `None` when exhausted.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next_cursor: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Debug, ToSchema, JsonSchema)]
@@ -106,10 +125,6 @@ pub struct ChannelSearchRequest {
     pub terms: Option<Vec<String>>,
     /// The match type to use when searching
     pub match_type: MatchType,
-    /// If search_on is set to NameContent, you can disable the recency filter
-    /// by setting to true.
-    #[serde(default)]
-    pub disable_recency: bool,
     /// Search filters for channels
     #[serde(flatten)]
     pub filters: Option<ChannelFilters>,
@@ -119,6 +134,9 @@ pub struct ChannelSearchRequest {
     /// If true, returns only 1 result per entity. False by default.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub collapse: Option<bool>,
+    /// Sort key for results. Defaults to `message`.
+    #[serde(default)]
+    pub sort: ChannelSortTimestamp,
 }
 
 #[derive(Debug, Serialize, Deserialize, ToSchema, JsonSchema)]
@@ -148,7 +166,7 @@ pub struct SimpleChannelSearchReponseBaseItem<T> {
 }
 
 pub type SimpleChannelSearchReponseItem =
-    SimpleChannelSearchReponseBaseItem<crate::TimestampSeconds>;
+    SimpleChannelSearchReponseBaseItem<crate::HumanReadableTimestamp>;
 
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct SimpleChannelSearchResponse {

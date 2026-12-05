@@ -1,14 +1,14 @@
+import DeleteIcon from '@icon/bold/x-bold.svg';
 import type { Component } from 'solid-js';
 import { createSignal, For, Show } from 'solid-js';
-import { usePropertiesContext } from '../../context/PropertiesContext';
 import { PROPERTY_STYLES } from '../../styles/styles';
 import { formatPropertyValue, getSelectValues } from '../../utils';
 import { PropertyValueIcon } from './PropertyValueIcon';
 import {
   AddPropertyValueButton,
   EmptyValue,
-  PropertyValueDeleteButton,
   type PropertyValueProps,
+  stubSaveHandler,
 } from './ValueComponents';
 
 /**
@@ -16,7 +16,7 @@ import {
  * Opens options modal on click
  */
 export const SelectValue: Component<PropertyValueProps> = (props) => {
-  const { saveHandler } = usePropertiesContext();
+  const saveHandler = () => props.saveHandler ?? stubSaveHandler;
   const [hoveredValue, setHoveredValue] = createSignal<string | null>(null);
   const [isSaving, setIsSaving] = createSignal(false);
 
@@ -40,7 +40,7 @@ export const SelectValue: Component<PropertyValueProps> = (props) => {
         return;
       }
 
-      await saveHandler.saveProperty(props.property, {
+      await saveHandler().saveProperty(props.property, {
         valueType,
         values: newValues.length > 0 ? newValues : null,
       });
@@ -63,7 +63,7 @@ export const SelectValue: Component<PropertyValueProps> = (props) => {
           const isHovered = () => hoveredValue() === value;
           return (
             <div
-              class="relative inline-flex max-w-[140px] shrink-0"
+              class="relative inline-flex max-w-35 shrink-0"
               onMouseEnter={() => setHoveredValue(value)}
               onMouseLeave={() => setHoveredValue(null)}
             >
@@ -81,11 +81,14 @@ export const SelectValue: Component<PropertyValueProps> = (props) => {
                 <span class="block truncate">{formatted}</span>
               </div>
               <Show when={!isReadOnly() && isHovered() && !isSaving()}>
-                <div class="absolute right-1 inset-y-0 flex items-center">
-                  <PropertyValueDeleteButton
+                <div class="absolute right-0 inset-y-0 flex items-center pr-1 pl-2 bg-linear-to-r from-transparent to-hover to-40%">
+                  <button
                     onClick={() => handleRemoveValue(value)}
                     disabled={isSaving()}
-                  />
+                    class="size-4 p-0.5 flex items-center justify-center text-ink-muted hover:text-failure-ink"
+                  >
+                    <DeleteIcon class="size-3" />
+                  </button>
                 </div>
               </Show>
             </div>

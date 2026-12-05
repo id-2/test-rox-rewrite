@@ -1,11 +1,33 @@
+use chrono::{DateTime, Utc};
 use models_opensearch::SearchEntityType;
 use opensearch_client::search::model::Highlight;
 
 use super::*;
 
+/// Build a message_states map that marks every content-match hit's
+/// channel_message_id as existing-and-active. Tests that want to exercise
+/// orphan filtering or soft-delete state should construct the map manually.
+fn active_states_for(
+    hits: &[opensearch_client::search::model::SearchHit],
+) -> HashMap<Uuid, Option<DateTime<Utc>>> {
+    hits.iter()
+        .filter_map(|hit| match &hit.goto {
+            Some(opensearch_client::search::model::SearchGotoContent::Channels(goto)) => {
+                Some((goto.channel_message_id, None))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
 #[test]
 fn test_construct_search_result_empty_input() {
-    let result = construct_search_result(vec![], HashMap::new());
+    let result = construct_search_result(
+        vec![],
+        HashMap::new(),
+        HashMap::new(),
+        ChannelSortTimestamp::Message,
+    );
     assert!(result.is_ok());
     assert_eq!(result.unwrap().len(), 0);
 }
@@ -20,8 +42,8 @@ fn test_construct_search_result_single_channel() {
             opensearch_client::search::model::SearchGotoContent::Channels(
                 opensearch_client::search::model::SearchGotoChannel {
                     channel_message_id: "11111111-1111-1111-1111-111111111111".parse().unwrap(),
-                    created_at: 1234567890,
-                    updated_at: 1234567891,
+                    created_at: DateTime::from_timestamp(1234567890, 0).unwrap(),
+                    updated_at: DateTime::from_timestamp(1234567891, 0).unwrap(),
                     thread_id: Some("22222222-2222-2222-2222-222222222222".parse().unwrap()),
                     sender_id: "user1".to_string(),
                 },
@@ -42,7 +64,14 @@ fn test_construct_search_result_single_channel() {
         create_channel_history(channel_uuid.to_string().as_str()),
     );
 
-    let result = construct_search_result(search_results, channel_histories).unwrap();
+    let states = active_states_for(&search_results);
+    let result = construct_search_result(
+        search_results,
+        channel_histories,
+        states,
+        ChannelSortTimestamp::Message,
+    )
+    .unwrap();
 
     assert_eq!(result.len(), 1);
     assert_eq!(result[0].extra.channel_id, channel_uuid);
@@ -79,8 +108,8 @@ fn test_construct_search_result_multiple_messages_same_channel() {
                 opensearch_client::search::model::SearchGotoContent::Channels(
                     opensearch_client::search::model::SearchGotoChannel {
                         channel_message_id: "11111111-1111-1111-1111-111111111111".parse().unwrap(),
-                        created_at: 1234567890,
-                        updated_at: 1234567891,
+                        created_at: DateTime::from_timestamp(1234567890, 0).unwrap(),
+                        updated_at: DateTime::from_timestamp(1234567891, 0).unwrap(),
                         thread_id: Some("22222222-2222-2222-2222-222222222222".parse().unwrap()),
                         sender_id: "user1".to_string(),
                     },
@@ -101,8 +130,8 @@ fn test_construct_search_result_multiple_messages_same_channel() {
                 opensearch_client::search::model::SearchGotoContent::Channels(
                     opensearch_client::search::model::SearchGotoChannel {
                         channel_message_id: "22222222-2222-2222-2222-222222222222".parse().unwrap(),
-                        created_at: 1234567892,
-                        updated_at: 1234567893,
+                        created_at: DateTime::from_timestamp(1234567892, 0).unwrap(),
+                        updated_at: DateTime::from_timestamp(1234567893, 0).unwrap(),
                         thread_id: Some("33333333-3333-3333-3333-333333333333".parse().unwrap()),
                         sender_id: "user2".to_string(),
                     },
@@ -124,7 +153,14 @@ fn test_construct_search_result_multiple_messages_same_channel() {
         create_channel_history(channel_uuid.to_string().as_str()),
     );
 
-    let result = construct_search_result(search_results, channel_histories).unwrap();
+    let states = active_states_for(&search_results);
+    let result = construct_search_result(
+        search_results,
+        channel_histories,
+        states,
+        ChannelSortTimestamp::Message,
+    )
+    .unwrap();
 
     assert_eq!(result.len(), 1);
     assert_eq!(result[0].extra.channel_id, channel_uuid);
@@ -161,8 +197,8 @@ fn test_construct_search_result_filters_messages_without_content() {
                 opensearch_client::search::model::SearchGotoContent::Channels(
                     opensearch_client::search::model::SearchGotoChannel {
                         channel_message_id: "11111111-1111-1111-1111-111111111111".parse().unwrap(),
-                        created_at: 1234567890,
-                        updated_at: 1234567891,
+                        created_at: DateTime::from_timestamp(1234567890, 0).unwrap(),
+                        updated_at: DateTime::from_timestamp(1234567891, 0).unwrap(),
                         thread_id: Some("22222222-2222-2222-2222-222222222222".parse().unwrap()),
                         sender_id: "user1".to_string(),
                     },
@@ -183,8 +219,8 @@ fn test_construct_search_result_filters_messages_without_content() {
                 opensearch_client::search::model::SearchGotoContent::Channels(
                     opensearch_client::search::model::SearchGotoChannel {
                         channel_message_id: "22222222-2222-2222-2222-222222222222".parse().unwrap(),
-                        created_at: 1234567892,
-                        updated_at: 1234567893,
+                        created_at: DateTime::from_timestamp(1234567892, 0).unwrap(),
+                        updated_at: DateTime::from_timestamp(1234567893, 0).unwrap(),
                         thread_id: Some("33333333-3333-3333-3333-333333333333".parse().unwrap()),
                         sender_id: "user2".to_string(),
                     },
@@ -206,18 +242,86 @@ fn test_construct_search_result_filters_messages_without_content() {
         create_channel_history(channel_uuid.to_string().as_str()),
     );
 
-    let result = construct_search_result(search_results, channel_histories).unwrap();
+    let states = active_states_for(&search_results);
+    let result = construct_search_result(
+        search_results,
+        channel_histories,
+        states,
+        ChannelSortTimestamp::Message,
+    )
+    .unwrap();
 
     assert_eq!(result.len(), 1);
     assert_eq!(result[0].extra.channel_message_search_results.len(), 2);
+    // Sorted by created_at DESC, so the newer message (2222…, 1234567892) is first.
     assert_eq!(
         result[0].extra.channel_message_search_results[0]
             .message_id
             .as_ref()
             .unwrap()
             .to_string(),
-        "11111111-1111-1111-1111-111111111111"
+        "22222222-2222-2222-2222-222222222222"
     );
+}
+
+#[test]
+fn test_construct_search_result_filters_orphans_and_propagates_deleted_at() {
+    let channel_uuid: Uuid = "550e8400-e29b-41d4-a716-446655440099".parse().unwrap();
+    let active_message_id: Uuid = "11111111-1111-1111-1111-111111111111".parse().unwrap();
+    let deleted_message_id: Uuid = "22222222-2222-2222-2222-222222222222".parse().unwrap();
+    let orphan_message_id: Uuid = "33333333-3333-3333-3333-333333333333".parse().unwrap();
+
+    let search_results = vec![
+        create_test_channel_response(
+            &channel_uuid.to_string(),
+            &active_message_id.to_string(),
+            "user1",
+            Some(vec!["active".to_string()]),
+        ),
+        create_test_channel_response(
+            &channel_uuid.to_string(),
+            &deleted_message_id.to_string(),
+            "user2",
+            Some(vec!["deleted".to_string()]),
+        ),
+        create_test_channel_response(
+            &channel_uuid.to_string(),
+            &orphan_message_id.to_string(),
+            "user3",
+            Some(vec!["orphan".to_string()]),
+        ),
+    ];
+
+    let mut channel_histories = HashMap::new();
+    channel_histories.insert(
+        channel_uuid,
+        create_channel_history(channel_uuid.to_string().as_str()),
+    );
+
+    let deleted_at = DateTime::from_timestamp(1700000000, 0).unwrap();
+    let mut states: HashMap<Uuid, Option<DateTime<Utc>>> = HashMap::new();
+    states.insert(active_message_id, None);
+    states.insert(deleted_message_id, Some(deleted_at));
+    // orphan_message_id intentionally omitted to simulate a hard-deleted row.
+
+    let result = construct_search_result(
+        search_results,
+        channel_histories,
+        states,
+        ChannelSortTimestamp::Message,
+    )
+    .unwrap();
+
+    assert_eq!(result.len(), 1);
+    let hits = &result[0].extra.channel_message_search_results;
+    assert_eq!(hits.len(), 2, "orphan hit should be filtered out");
+
+    let by_id: HashMap<Uuid, &ChannelSearchResult> =
+        hits.iter().map(|h| (h.message_id.unwrap(), h)).collect();
+
+    assert_eq!(by_id[&active_message_id].deleted_at, None);
+    assert_eq!(by_id[&deleted_message_id].deleted_at, Some(deleted_at));
+    assert!(!by_id.contains_key(&orphan_message_id));
 }
 
 fn create_test_channel_response(
@@ -233,8 +337,8 @@ fn create_test_channel_response(
             opensearch_client::search::model::SearchGotoContent::Channels(
                 opensearch_client::search::model::SearchGotoChannel {
                     channel_message_id: message_id.parse().unwrap(),
-                    created_at: 1234567890,
-                    updated_at: 1234567891,
+                    created_at: DateTime::from_timestamp(1234567890, 0).unwrap(),
+                    updated_at: DateTime::from_timestamp(1234567891, 0).unwrap(),
                     thread_id: Some("22222222-2222-2222-2222-222222222222".parse().unwrap()),
                     sender_id: sender_id.to_string(),
                 },
@@ -292,16 +396,23 @@ fn test_channel_history_timestamps() {
     )];
 
     // Call the function under test
-    let result = construct_search_result(input, channel_histories).unwrap();
+    let states = active_states_for(&input);
+    let result = construct_search_result(
+        input,
+        channel_histories,
+        states,
+        ChannelSortTimestamp::Message,
+    )
+    .unwrap();
 
     // Verify that timestamps were copied from the channel history
     assert_eq!(result.len(), 1);
     assert!(result[0].metadata.is_some());
     let metadata = result[0].metadata.as_ref().unwrap();
-    assert_eq!(metadata.created_at, now.timestamp());
-    assert_eq!(metadata.updated_at, now.timestamp());
-    assert_eq!(metadata.viewed_at, Some(now.timestamp()));
-    assert_eq!(metadata.interacted_at, Some(now.timestamp()));
+    assert_eq!(metadata.created_at, now);
+    assert_eq!(metadata.updated_at, now);
+    assert_eq!(metadata.viewed_at, Some(now));
+    assert_eq!(metadata.interacted_at, Some(now));
 }
 
 #[test]
@@ -333,7 +444,14 @@ fn test_channel_history_missing_entry() {
     channel_histories.insert(different_channel_uuid, history);
 
     // Call the function under test
-    let result = construct_search_result(input, channel_histories).unwrap();
+    let states = active_states_for(&input);
+    let result = construct_search_result(
+        input,
+        channel_histories,
+        states,
+        ChannelSortTimestamp::Message,
+    )
+    .unwrap();
 
     // Channels without history info should not be returned
     assert_eq!(result.len(), 0);
@@ -367,14 +485,21 @@ fn test_channel_history_null_viewed_at() {
     channel_histories.insert(channel_uuid, history);
 
     // Call the function under test
-    let result = construct_search_result(input, channel_histories).unwrap();
+    let states = active_states_for(&input);
+    let result = construct_search_result(
+        input,
+        channel_histories,
+        states,
+        ChannelSortTimestamp::Message,
+    )
+    .unwrap();
 
     // Verify that timestamps were copied correctly and viewed_at is None
     assert_eq!(result.len(), 1);
     assert!(result[0].metadata.is_some());
     let metadata = result[0].metadata.as_ref().unwrap();
-    assert_eq!(metadata.created_at, now.timestamp());
-    assert_eq!(metadata.updated_at, now.timestamp());
+    assert_eq!(metadata.created_at, now);
+    assert_eq!(metadata.updated_at, now);
     assert!(metadata.viewed_at.is_none());
     assert!(metadata.interacted_at.is_none());
 }
@@ -400,8 +525,8 @@ fn test_sort_stability() {
                 opensearch_client::search::model::SearchGotoContent::Channels(
                     opensearch_client::search::model::SearchGotoChannel {
                         channel_message_id: "33333333-3333-3333-3333-333333333333".parse().unwrap(),
-                        created_at: 1234567890,
-                        updated_at: 1234567891,
+                        created_at: DateTime::from_timestamp(1234567890, 0).unwrap(),
+                        updated_at: DateTime::from_timestamp(1234567891, 0).unwrap(),
                         thread_id: Some("33333333-3333-3333-3333-333333333333".parse().unwrap()),
                         sender_id: "user1".to_string(),
                     },
@@ -422,8 +547,8 @@ fn test_sort_stability() {
                 opensearch_client::search::model::SearchGotoContent::Channels(
                     opensearch_client::search::model::SearchGotoChannel {
                         channel_message_id: "11111111-1111-1111-1111-111111111111".parse().unwrap(),
-                        created_at: 1234567890,
-                        updated_at: 1234567891,
+                        created_at: DateTime::from_timestamp(1234567890, 0).unwrap(),
+                        updated_at: DateTime::from_timestamp(1234567891, 0).unwrap(),
                         thread_id: Some("11111111-1111-1111-1111-111111111111".parse().unwrap()),
                         sender_id: "user1".to_string(),
                     },
@@ -444,8 +569,8 @@ fn test_sort_stability() {
                 opensearch_client::search::model::SearchGotoContent::Channels(
                     opensearch_client::search::model::SearchGotoChannel {
                         channel_message_id: "55555555-5555-5555-5555-555555555555".parse().unwrap(),
-                        created_at: 1234567890,
-                        updated_at: 1234567891,
+                        created_at: DateTime::from_timestamp(1234567890, 0).unwrap(),
+                        updated_at: DateTime::from_timestamp(1234567891, 0).unwrap(),
                         thread_id: Some("55555555-5555-5555-5555-555555555555".parse().unwrap()),
                         sender_id: "user1".to_string(),
                     },
@@ -466,8 +591,8 @@ fn test_sort_stability() {
                 opensearch_client::search::model::SearchGotoContent::Channels(
                     opensearch_client::search::model::SearchGotoChannel {
                         channel_message_id: "22222222-2222-2222-2222-222222222222".parse().unwrap(),
-                        created_at: 1234567890,
-                        updated_at: 1234567891,
+                        created_at: DateTime::from_timestamp(1234567890, 0).unwrap(),
+                        updated_at: DateTime::from_timestamp(1234567891, 0).unwrap(),
                         thread_id: Some("22222222-2222-2222-2222-222222222222".parse().unwrap()),
                         sender_id: "user1".to_string(),
                     },
@@ -488,8 +613,8 @@ fn test_sort_stability() {
                 opensearch_client::search::model::SearchGotoContent::Channels(
                     opensearch_client::search::model::SearchGotoChannel {
                         channel_message_id: "44444444-4444-4444-4444-444444444444".parse().unwrap(),
-                        created_at: 1234567890,
-                        updated_at: 1234567891,
+                        created_at: DateTime::from_timestamp(1234567890, 0).unwrap(),
+                        updated_at: DateTime::from_timestamp(1234567891, 0).unwrap(),
                         thread_id: Some("44444444-4444-4444-4444-444444444444".parse().unwrap()),
                         sender_id: "user1".to_string(),
                     },
@@ -513,9 +638,28 @@ fn test_sort_stability() {
         );
     }
 
-    let result1 = construct_search_result(input.clone(), channel_histories.clone()).unwrap();
-    let result2 = construct_search_result(input.clone(), channel_histories.clone()).unwrap();
-    let result3 = construct_search_result(input.clone(), channel_histories.clone()).unwrap();
+    let states = active_states_for(&input);
+    let result1 = construct_search_result(
+        input.clone(),
+        channel_histories.clone(),
+        states.clone(),
+        ChannelSortTimestamp::Message,
+    )
+    .unwrap();
+    let result2 = construct_search_result(
+        input.clone(),
+        channel_histories.clone(),
+        states.clone(),
+        ChannelSortTimestamp::Message,
+    )
+    .unwrap();
+    let result3 = construct_search_result(
+        input.clone(),
+        channel_histories.clone(),
+        states,
+        ChannelSortTimestamp::Message,
+    )
+    .unwrap();
 
     assert_eq!(result1.len(), 5);
     assert_eq!(result2.len(), 5);
@@ -532,5 +676,80 @@ fn test_sort_stability() {
         ids1,
         channel_ids.to_vec(),
         "Results should preserve original search result order"
+    );
+}
+
+#[test]
+fn test_construct_search_result_breaks_created_at_ties_by_message_id() {
+    // Within a channel, content matches that share a created_at second should
+    // fall back to message_id (uuidv7) DESC so newer messages stay first.
+    let channel_uuid: Uuid = "550e8400-e29b-41d4-a716-446655440000".parse().unwrap();
+    let tied_at = DateTime::from_timestamp(1775080006, 0).unwrap();
+    let untied_later_at = DateTime::from_timestamp(1775080007, 0).unwrap();
+    let earlier_msg: Uuid = "019d4b03-62b5-772f-97ff-16a57f8f975c".parse().unwrap();
+    let later_msg: Uuid = "019d4b03-64d1-7c8b-8d5f-c879abc7c7eb".parse().unwrap();
+    let untied_msg: Uuid = "019d4b03-676b-71ef-afbb-0558420662f8".parse().unwrap();
+
+    let make_hit =
+        |msg_id: Uuid, created_at: DateTime<Utc>| opensearch_client::search::model::SearchHit {
+            entity_id: channel_uuid,
+            entity_type: SearchEntityType::Channels,
+            goto: Some(
+                opensearch_client::search::model::SearchGotoContent::Channels(
+                    opensearch_client::search::model::SearchGotoChannel {
+                        channel_message_id: msg_id,
+                        created_at,
+                        updated_at: created_at,
+                        thread_id: None,
+                        sender_id: "user1".to_string(),
+                    },
+                ),
+            ),
+            score: None,
+            highlight: Highlight {
+                content: vec!["test".to_string()],
+                ..Default::default()
+            },
+            updated_at: None,
+        };
+
+    // Pass tied messages in the "wrong" order to verify the sort actually re-orders them.
+    let search_results = vec![
+        make_hit(earlier_msg, tied_at),
+        make_hit(later_msg, tied_at),
+        make_hit(untied_msg, untied_later_at),
+    ];
+
+    let mut channel_histories = HashMap::new();
+    channel_histories.insert(
+        channel_uuid,
+        create_channel_history(&channel_uuid.to_string()),
+    );
+    let states = active_states_for(&search_results);
+
+    let result = construct_search_result(
+        search_results,
+        channel_histories,
+        states,
+        ChannelSortTimestamp::Message,
+    )
+    .unwrap();
+    let hits = &result[0].extra.channel_message_search_results;
+
+    assert_eq!(hits.len(), 3);
+    assert_eq!(
+        hits[0].message_id,
+        Some(untied_msg),
+        "newest created_at first"
+    );
+    assert_eq!(
+        hits[1].message_id,
+        Some(later_msg),
+        "tied: larger uuidv7 first"
+    );
+    assert_eq!(
+        hits[2].message_id,
+        Some(earlier_msg),
+        "tied: smaller uuidv7 last"
     );
 }

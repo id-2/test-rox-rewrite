@@ -1,16 +1,14 @@
 import './index.css';
+import '@fontsource-variable/inter';
+import '@fontsource-variable/roboto-mono';
 // SolidDevtools retains disposed memos, causes memory leak
 // import 'solid-devtools';
-
-import * as analytics from '@coparse/analytics';
 import { initializeLexical } from '@core/component/LexicalMarkdown/init';
 import { isTouchDevice } from '@core/mobile/isTouchDevice';
 import { getPlatform, isTauri } from '@core/util/platform';
 import { platformFetch } from '@core/util/platformFetch';
-import * as Observability from '@observability';
 import { ErrorBoundary, render } from 'solid-js/web';
 import { FatalError } from './component/FatalError';
-import { ReactiveFavicon } from './component/ReactiveFavicon';
 import { Root } from './component/Root';
 
 // Override global fetch with platformFetch for Tauri compatibility
@@ -29,8 +27,6 @@ if (isTauri()) {
   });
 }
 
-import './component/custom-cursor/custom-cursor';
-
 initializeLexical();
 
 const renderApp = () => {
@@ -41,7 +37,8 @@ const renderApp = () => {
     ? 'true'
     : 'false';
 
-  // Used for :focus-visible, which focus-bracket utility uses, to prevent input elements triggering :focus-visible on mouse click
+  // Track current input modality (keyboard / mouse / touch) on the document element.
+  // Used by hotkeys and other modality-aware behaviors.
   // Use capture phase to ensure we catch events even if they're stopped by handlers
   document.addEventListener(
     'keydown',
@@ -76,7 +73,6 @@ const renderApp = () => {
           )}
         >
           <Root />
-          <ReactiveFavicon />
         </ErrorBoundary>
       ),
       root
@@ -88,14 +84,17 @@ const renderApp = () => {
 
 function main() {
   console.log('App Version ', import.meta.env.__APP_VERSION__);
-  Observability.init(import.meta.env.__APP_VERSION__);
 
-  // during `vite dev` (but not dev builds), don't inject analytics garbage
+  // during `vite dev` (but not dev builds), don't inject analytics/observability
   if (!import.meta.hot) {
-    analytics.init({
-      appVersion: import.meta.env.__APP_VERSION__,
-      segmentWriteKey: import.meta.env.VITE_SEGMENT_WRITE_KEY,
-      mode: import.meta.env.MODE,
+    const scheduleIdleTask =
+      window.requestIdleCallback ?? ((cb: () => void) => setTimeout(cb, 1));
+
+    // Lazy load and init observability (Datadog) to reduce initial bundle
+    scheduleIdleTask(() => {
+      import('@observability').then((Observability) => {
+        Observability.init(import.meta.env.__APP_VERSION__);
+      });
     });
 
     // this event is emitted when dynamically loading a module fails

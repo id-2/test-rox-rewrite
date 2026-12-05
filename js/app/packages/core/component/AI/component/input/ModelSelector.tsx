@@ -1,4 +1,3 @@
-import { withAnalytics } from '@coparse/analytics';
 import {
   DEFAULT_MODEL,
   MODEL_PRETTYNAME,
@@ -6,9 +5,10 @@ import {
   Model,
 } from '@core/component/AI/constant';
 import type { TModel } from '@core/component/AI/types';
-import { DeprecatedTextButton } from '@core/component/DeprecatedTextButton';
 import { DropdownMenuContent, MenuItem } from '@core/component/Menu';
 import { DropdownMenu } from '@kobalte/core/dropdown-menu';
+import CaretDown from '@phosphor-icons/core/regular/caret-down.svg?component-solid';
+import { Button } from '@ui';
 import type { Accessor } from 'solid-js';
 import { For } from 'solid-js';
 
@@ -19,32 +19,23 @@ export type ModelSelectorProps = {
 };
 
 export function ModelSelector(props: ModelSelectorProps) {
-  const { track, TrackingEvents } = withAnalytics();
-
   const model = () => props.selectedModel ?? DEFAULT_MODEL;
 
   const setSelected = (selected: TModel) => {
     props.onSelect(selected);
-    track(TrackingEvents.CHAT.MODEL.SELECT, { model: selected });
   };
 
   return (
-    <DropdownMenu
-      onOpenChange={(open) => {
-        if (open) {
-          track(TrackingEvents.CHAT.MODEL.OPEN);
-        } else {
-          track(TrackingEvents.CHAT.MODEL.CLOSE);
-        }
-      }}
-    >
+    <DropdownMenu>
       <DropdownMenu.Trigger>
-        <DeprecatedTextButton
-          theme="clear"
-          text={MODEL_PRETTYNAME[model()]}
-          icon={MODEL_PROVIDER_ICON[model()]}
-          showChevron
-        />
+        {(() => {
+          const Icon = MODEL_PROVIDER_ICON[model()];
+          return (
+            <Button variant="ghost">
+              <Icon /> {MODEL_PRETTYNAME[model()]} <CaretDown />
+            </Button>
+          );
+        })()}
       </DropdownMenu.Trigger>
       <DropdownMenu.Portal>
         <DropdownMenuContent>

@@ -53,13 +53,22 @@ function mapToSyncStatus(status: WebsocketConnectionState): SyncSourceStatus {
   }
 }
 
-function createSyncServiceSocket(documentId: string, token: string) {
-  const URL = `${SYNC_SERVICE_WS_URL}/${documentId}/connect?token=${token}`;
+function createSyncServiceSocket(documentId: string, initialToken: string) {
+  const connectUrl = (token: string) =>
+    `${SYNC_SERVICE_WS_URL}/${documentId}/connect?token=${token}`;
+  let initialUrl: string | undefined = connectUrl(initialToken);
+  let fallbackUrl = initialUrl;
 
   /**
-   * Refetches the token if it is expired
+   * Uses the already-fetched token for the initial connect, then refetches on reconnect.
    */
   const getUrl: UrlResolver = async () => {
+    if (initialUrl) {
+      const url = initialUrl;
+      initialUrl = undefined;
+      return url;
+    }
+
     const response =
       await storageServiceClient.permissionsTokens.createPermissionToken({
         document_id: documentId,
@@ -67,12 +76,12 @@ function createSyncServiceSocket(documentId: string, token: string) {
 
     if (isChaseError(response)) {
       console.error('failed to fetch permission token', response);
-      return URL;
+      return fallbackUrl;
     }
 
-    let token = response[1].token;
-
-    return `${SYNC_SERVICE_WS_URL}/${documentId}/connect?token=${token}`;
+    const refreshedUrl = connectUrl(response[1].token);
+    fallbackUrl = refreshedUrl;
+    return refreshedUrl;
   };
 
   return new WebsocketBuilder(getUrl)
@@ -80,11 +89,12 @@ function createSyncServiceSocket(documentId: string, token: string) {
     .withBackoff(new ConstantBackoff(500))
     .withMaxRetries(20)
     .withHeartbeat({
-      interval: 1_000,
-      timeout: 1_000,
+      interval: 3_000,
+      timeout: 2_000,
       pingMessage: 'ping',
       pongMessage: 'pong',
-      maxMissedHeartbeats: 1,
+      maxMissedHeartbeats: 2,
+      autoStart: false, // Start heartbeat manually after initial sync completes
     })
     .build();
 }
@@ -126,6 +136,10 @@ export const createSyncServiceSource = async (
   }
 
   const initialSync = initialSyncResult.value;
+
+  // Start heartbeat only after initial sync completes successfully
+  // This prevents the heartbeat from closing the connection during slow initial syncs
+  ws.startHeartbeat();
 
   const eventBus = createEventBus<SyncSourceEvent>();
 
@@ -183,6 +197,11 @@ export const createSyncServiceSource = async (
   });
 
   createReconnectEffect(ws, async () => {
+    // Always restart heartbeat after reconnect, regardless of sync success/failure.
+    // This ensures the connection is monitored even if sync fails.
+    // startHeartbeat() is safe to call - it will no-op if connection closed.
+    ws.startHeartbeat();
+
     let reconnectSyncResult: Result<InitialSync, TimeoutError> =
       await ResultAsync.fromPromise(
         raceTimeout(
@@ -198,6 +217,8 @@ export const createSyncServiceSource = async (
         'Failed to reconnect to sync service',
         reconnectSyncResult.error
       );
+      // Heartbeat is already running from above, so connection remains monitored
+      // even though sync failed. The connection will eventually timeout and retry.
       return;
     }
 

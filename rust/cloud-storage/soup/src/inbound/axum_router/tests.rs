@@ -2,18 +2,19 @@ use axum::{
     Extension, Router,
     http::{Method, Request, StatusCode},
 };
-use cool_asserts::assert_matches;
+use chrono::{Duration, Utc};
 use email::domain::{
     models::{EmailErr, PreviewView, PreviewViewStandardLabel, UserProvider},
     ports::EmailService,
 };
+use entity_access::domain::models::{EntityAccessReceipt, ViewAccessLevel};
 use http_body_util::BodyExt;
-use item_filters::ast::EntityFilterAst;
+use item_filters::EntityFilters;
 use macro_user_id::{email::EmailStr, user_id::MacroUserIdStr};
 use model_user::UserContext;
 use models_pagination::{
-    Cursor, CursorVal, Frecency, FrecencyValue, Identify, PaginateOn, Query, SimpleSortMethod,
-    SortOn, TypeEraseCursor,
+    CursorVal, Frecency, FrecencyValue, Identify, PaginateOn, Query, SimpleSortMethod, SortOn,
+    TypeEraseCursor,
 };
 use serde::Serialize;
 use serde_json::json;
@@ -21,19 +22,43 @@ use std::sync::Arc;
 use tower::util::ServiceExt;
 use uuid::Uuid;
 
+use item_filters::ast::EntityFilterAst;
+
 use crate::{
     domain::{
-        models::{SoupErr, SoupQuery, SoupRequest, SoupType},
+        models::{
+            FrecencyQueryInner, IntoSoupReqAst, SimpleQueryInner, SoupErr, SoupQuery, SoupRequest,
+            SoupType,
+        },
         ports::{SoupOutput, SoupService},
     },
+    inbound::axum_router::ApiEntityFilterAst,
     inbound::axum_router::{SoupRouterState, soup_router},
 };
 
-static CURSOR: &str = "eyJpZCI6ImUzNmM5MTJlLTU2M2MtNDIxZS1iMTAzLWE0YjAwY2ZmMzBlZSIsImxpbWl0IjoxMDAsInZhbCI6eyJzb3J0X3R5cGUiOiJ1cGRhdGVkX2F0IiwibGFzdF92YWwiOiIyMDI1LTExLTA3VDE5OjEyOjU5Ljc4MFoifX0=";
+static CURSOR: &str = "eyJpZCI6ImUzNmM5MTJlLTU2M2MtNDIxZS1iMTAzLWE0YjAwY2ZmMzBlZSIsImxpbWl0IjoxMDAsInZhbCI6eyJzb3J0X3R5cGUiOiJ1cGRhdGVkX2F0IiwibGFzdF92YWwiOiIyMDI1LTExLTA3VDE5OjEyOjU5Ljc4MFoifSwiZmlsdGVyIjp7fX0=";
+
+#[derive(Debug)]
+enum MockCursorKind {
+    SimpleSort,
+    SimpleCursor,
+    FrecencySort,
+    FrecencyCursor,
+}
+
+#[derive(Debug)]
+struct MockSoupCall {
+    soup_type: SoupType,
+    email_preview_view: PreviewView,
+    link_id: Option<Uuid>,
+    cursor_kind: MockCursorKind,
+    filter: serde_json::Value,
+    expanded_filter: serde_json::Value,
+}
 
 #[derive(Clone)]
 struct MockSoup {
-    called: Arc<std::sync::Mutex<Vec<SoupRequest>>>,
+    called: Arc<std::sync::Mutex<Vec<MockSoupCall>>>,
 }
 
 impl MockSoup {
@@ -45,12 +70,35 @@ impl MockSoup {
 }
 
 impl SoupService for MockSoup {
-    async fn get_user_soup(
-        &self,
-        req: crate::domain::models::SoupRequest,
-    ) -> Result<SoupOutput, SoupErr> {
+    async fn get_user_soup<T>(&self, req: SoupRequest<T>) -> Result<SoupOutput<T>, SoupErr>
+    where
+        SoupRequest<T>: IntoSoupReqAst,
+        T: Clone + Serialize + Send,
+    {
+        let cursor_kind = match &req.cursor {
+            SoupQuery::Simple(SimpleQueryInner(Query::Sort(..))) => MockCursorKind::SimpleSort,
+            SoupQuery::Simple(SimpleQueryInner(Query::Cursor(..))) => MockCursorKind::SimpleCursor,
+            SoupQuery::Frecency(FrecencyQueryInner(Query::Sort(..))) => {
+                MockCursorKind::FrecencySort
+            }
+            SoupQuery::Frecency(FrecencyQueryInner(Query::Cursor(..))) => {
+                MockCursorKind::FrecencyCursor
+            }
+        };
+        let soup_type = req.soup_type;
+        let email_preview_view = req.email_preview_view.clone();
+        let link_id = req.link_id;
+        let filter = serde_json::to_value(req.cursor.filter()).unwrap();
+        let expanded_filter = serde_json::to_value(req.into_ast()?.cursor.filter()).unwrap();
         let mut guard = self.called.lock().unwrap();
-        guard.push(req);
+        guard.push(MockSoupCall {
+            soup_type,
+            email_preview_view,
+            link_id,
+            cursor_kind,
+            filter,
+            expanded_filter,
+        });
         Err(SoupErr::SoupDbErr(anyhow::anyhow!("Not implemented")))
     }
 }
@@ -88,6 +136,98 @@ impl EmailService for MockEmail {
             created_at: Default::default(),
             updated_at: Default::default(),
         }))
+    }
+
+    async fn get_link_by_macro_id(
+        &self,
+        _macro_id: macro_user_id::user_id::MacroUserIdStr<'_>,
+    ) -> Result<Option<email::domain::models::Link>, email::domain::models::EmailErr> {
+        Err(EmailErr::RepoErr(anyhow::anyhow!("Not implemented")))
+    }
+
+    async fn get_thread_with_messages(
+        &self,
+        _receipt: EntityAccessReceipt<ViewAccessLevel>,
+        _offset: i64,
+        _limit: i64,
+    ) -> Result<Option<email::domain::models::Thread>, EmailErr> {
+        Err(EmailErr::RepoErr(anyhow::anyhow!("Not implemented")))
+    }
+
+    async fn get_thread_parsed(
+        &self,
+        _receipt: EntityAccessReceipt<ViewAccessLevel>,
+        _offset: i64,
+        _limit: i64,
+    ) -> Result<Option<email::domain::models::ParsedThread>, EmailErr> {
+        Err(EmailErr::RepoErr(anyhow::anyhow!("Not implemented")))
+    }
+
+    async fn create_draft(
+        &self,
+        _link: &email::domain::models::Link,
+        _input: email::domain::models::CreateDraftInput,
+    ) -> Result<email::domain::models::CreatedDraft, EmailErr> {
+        Err(EmailErr::RepoErr(anyhow::anyhow!("Not implemented")))
+    }
+
+    async fn send_message(
+        &self,
+        _link: &email::domain::models::Link,
+        _input: email::domain::models::CreateDraftInput,
+    ) -> Result<email::domain::models::CreatedDraft, EmailErr> {
+        Err(EmailErr::RepoErr(anyhow::anyhow!("Not implemented")))
+    }
+
+    async fn list_labels(
+        &self,
+        _link: &email::domain::models::Link,
+    ) -> Result<Vec<email::domain::models::LinkLabel>, EmailErr> {
+        Err(EmailErr::RepoErr(anyhow::anyhow!("Not implemented")))
+    }
+
+    async fn update_thread_labels(
+        &self,
+        _access_token: &str,
+        _link: &email::domain::models::Link,
+        _thread_id: uuid::Uuid,
+        _label_id: uuid::Uuid,
+        _add: bool,
+    ) -> Result<email::domain::models::UpdateThreadLabelsResult, EmailErr> {
+        Err(EmailErr::RepoErr(anyhow::anyhow!("Not implemented")))
+    }
+
+    async fn update_thread_project(
+        &self,
+        _thread_receipt: EntityAccessReceipt<entity_access::domain::models::EditAccessLevel>,
+        _project_receipt: Option<
+            EntityAccessReceipt<entity_access::domain::models::EditAccessLevel>,
+        >,
+    ) -> Result<Option<String>, EmailErr> {
+        Err(EmailErr::RepoErr(anyhow::anyhow!("Not implemented")))
+    }
+
+    async fn upsert_email_filter(
+        &self,
+        _link: &email::domain::models::Link,
+        _input: email::domain::models::UpsertEmailFilterInput,
+    ) -> Result<email::domain::models::EmailFilter, EmailErr> {
+        Err(EmailErr::RepoErr(anyhow::anyhow!("Not implemented")))
+    }
+
+    async fn delete_email_filter(
+        &self,
+        _link: &email::domain::models::Link,
+        _filter_id: Uuid,
+    ) -> Result<bool, EmailErr> {
+        Err(EmailErr::RepoErr(anyhow::anyhow!("Not implemented")))
+    }
+
+    async fn list_email_filters(
+        &self,
+        _link: &email::domain::models::Link,
+    ) -> Result<Vec<email::domain::models::EmailFilter>, EmailErr> {
+        Err(EmailErr::RepoErr(anyhow::anyhow!("Not implemented")))
     }
 }
 
@@ -152,6 +292,98 @@ impl EmailService for MockEmailLinkResult {
     ) -> Result<Option<email::domain::models::Link>, email::domain::models::EmailErr> {
         (self.get_link_result)()
     }
+
+    async fn get_link_by_macro_id(
+        &self,
+        _macro_id: macro_user_id::user_id::MacroUserIdStr<'_>,
+    ) -> Result<Option<email::domain::models::Link>, email::domain::models::EmailErr> {
+        Err(EmailErr::RepoErr(anyhow::anyhow!("Not implemented")))
+    }
+
+    async fn get_thread_with_messages(
+        &self,
+        _receipt: EntityAccessReceipt<ViewAccessLevel>,
+        _offset: i64,
+        _limit: i64,
+    ) -> Result<Option<email::domain::models::Thread>, EmailErr> {
+        Err(EmailErr::RepoErr(anyhow::anyhow!("Not implemented")))
+    }
+
+    async fn get_thread_parsed(
+        &self,
+        _receipt: EntityAccessReceipt<ViewAccessLevel>,
+        _offset: i64,
+        _limit: i64,
+    ) -> Result<Option<email::domain::models::ParsedThread>, EmailErr> {
+        Err(EmailErr::RepoErr(anyhow::anyhow!("Not implemented")))
+    }
+
+    async fn create_draft(
+        &self,
+        _link: &email::domain::models::Link,
+        _input: email::domain::models::CreateDraftInput,
+    ) -> Result<email::domain::models::CreatedDraft, EmailErr> {
+        Err(EmailErr::RepoErr(anyhow::anyhow!("Not implemented")))
+    }
+
+    async fn send_message(
+        &self,
+        _link: &email::domain::models::Link,
+        _input: email::domain::models::CreateDraftInput,
+    ) -> Result<email::domain::models::CreatedDraft, EmailErr> {
+        Err(EmailErr::RepoErr(anyhow::anyhow!("Not implemented")))
+    }
+
+    async fn list_labels(
+        &self,
+        _link: &email::domain::models::Link,
+    ) -> Result<Vec<email::domain::models::LinkLabel>, EmailErr> {
+        Err(EmailErr::RepoErr(anyhow::anyhow!("Not implemented")))
+    }
+
+    async fn update_thread_labels(
+        &self,
+        _access_token: &str,
+        _link: &email::domain::models::Link,
+        _thread_id: uuid::Uuid,
+        _label_id: uuid::Uuid,
+        _add: bool,
+    ) -> Result<email::domain::models::UpdateThreadLabelsResult, EmailErr> {
+        Err(EmailErr::RepoErr(anyhow::anyhow!("Not implemented")))
+    }
+
+    async fn update_thread_project(
+        &self,
+        _thread_receipt: EntityAccessReceipt<entity_access::domain::models::EditAccessLevel>,
+        _project_receipt: Option<
+            EntityAccessReceipt<entity_access::domain::models::EditAccessLevel>,
+        >,
+    ) -> Result<Option<String>, EmailErr> {
+        Err(EmailErr::RepoErr(anyhow::anyhow!("Not implemented")))
+    }
+
+    async fn upsert_email_filter(
+        &self,
+        _link: &email::domain::models::Link,
+        _input: email::domain::models::UpsertEmailFilterInput,
+    ) -> Result<email::domain::models::EmailFilter, EmailErr> {
+        Err(EmailErr::RepoErr(anyhow::anyhow!("Not implemented")))
+    }
+
+    async fn delete_email_filter(
+        &self,
+        _link: &email::domain::models::Link,
+        _filter_id: Uuid,
+    ) -> Result<bool, EmailErr> {
+        Err(EmailErr::RepoErr(anyhow::anyhow!("Not implemented")))
+    }
+
+    async fn list_email_filters(
+        &self,
+        _link: &email::domain::models::Link,
+    ) -> Result<Vec<email::domain::models::EmailFilter>, EmailErr> {
+        Err(EmailErr::RepoErr(anyhow::anyhow!("Not implemented")))
+    }
 }
 
 #[tokio::test]
@@ -181,7 +413,7 @@ async fn it_calls_soup_with_missing_link() {
     let guard = inner_counter.lock().unwrap();
 
     assert_eq!(guard.len(), 1);
-    assert_matches!(guard.first().unwrap(), SoupRequest { link_id: None, .. })
+    assert!(guard.first().unwrap().link_id.is_none())
 }
 
 #[tokio::test]
@@ -248,17 +480,11 @@ async fn it_loads_email_all_view() {
 
     let guard = inner_counter.lock().unwrap();
     let arg = guard.first().unwrap();
-    assert_matches!(
-        arg,
-        SoupRequest {
-            soup_type: SoupType::Expanded,
-            limit: _,
-            cursor: _,
-            user: _,
-            email_preview_view: PreviewView::StandardLabel(PreviewViewStandardLabel::All),
-            link_id: _
-        }
-    )
+    assert!(matches!(arg.soup_type, SoupType::Expanded));
+    assert_eq!(
+        arg.email_preview_view,
+        PreviewView::StandardLabel(PreviewViewStandardLabel::All)
+    );
 }
 
 #[tokio::test]
@@ -294,17 +520,11 @@ async fn it_loads_email_sent_view() {
 
     let guard = inner_counter.lock().unwrap();
     let arg = guard.first().unwrap();
-    assert_matches!(
-        arg,
-        SoupRequest {
-            soup_type: SoupType::Expanded,
-            limit: _,
-            cursor: _,
-            user: _,
-            email_preview_view: PreviewView::StandardLabel(PreviewViewStandardLabel::Sent),
-            link_id: _
-        }
-    )
+    assert!(matches!(arg.soup_type, SoupType::Expanded));
+    assert_eq!(
+        arg.email_preview_view,
+        PreviewView::StandardLabel(PreviewViewStandardLabel::Sent)
+    );
 }
 
 #[tokio::test]
@@ -342,17 +562,8 @@ async fn it_parses_file_assoc_filters() {
 
     let guard = inner_counter.lock().unwrap();
     let arg = guard.first().unwrap();
-    assert_matches!(
-        arg,
-        SoupRequest {
-            soup_type: SoupType::Expanded,
-            limit: _,
-            cursor: SoupQuery::Simple(Query::Sort(SimpleSortMethod::ViewedAt, Some(_filters))),
-            user: _,
-            email_preview_view: _,
-            link_id: _
-        }
-    )
+    assert!(matches!(arg.soup_type, SoupType::Expanded));
+    assert!(matches!(arg.cursor_kind, MockCursorKind::SimpleSort));
 }
 
 #[tokio::test]
@@ -393,6 +604,8 @@ async fn cursor_with_assoc_works() {
         guard.pop().unwrap()
     };
 
+    let filter: EntityFilters = serde_json::from_value(arg.filter).unwrap();
+
     #[derive(Serialize)]
     struct Data(usize, Uuid);
 
@@ -417,7 +630,7 @@ async fn cursor_with_assoc_works() {
     let res = (0..1000)
         .map(|x| Data(x, Uuid::new_v4()))
         .paginate_on(100, Frecency)
-        .filter_on(arg.cursor.filter().cloned())
+        .filter_on(filter)
         .into_page();
 
     let cursor = res.type_erase().next_cursor.unwrap();
@@ -447,16 +660,7 @@ async fn cursor_with_assoc_works() {
     let _res = router.oneshot(request2).await.unwrap();
     let guard2 = inner_counter.lock().unwrap();
     let req = guard2.first().unwrap();
-    assert_matches!(
-        req,
-        SoupRequest {
-            cursor: SoupQuery::Frecency(Query::Cursor(Cursor {
-                filter: Some(_f),
-                ..
-            })),
-            ..
-        }
-    )
+    assert!(matches!(req.cursor_kind, MockCursorKind::FrecencyCursor));
 }
 
 #[tokio::test]
@@ -497,6 +701,8 @@ async fn cursor_with_all_works() {
         guard.pop().unwrap()
     };
 
+    let filter: EntityFilters = serde_json::from_value(arg.filter).unwrap();
+
     #[derive(Serialize)]
     struct Data(usize, Uuid);
 
@@ -521,7 +727,7 @@ async fn cursor_with_all_works() {
     let res = (0..1000)
         .map(|x| Data(x, Uuid::new_v4()))
         .paginate_on(100, Frecency)
-        .filter_on(arg.cursor.filter().cloned())
+        .filter_on(filter)
         .into_page();
 
     let cursor = res.type_erase().next_cursor.unwrap();
@@ -551,16 +757,7 @@ async fn cursor_with_all_works() {
     let _res = router.oneshot(request2).await.unwrap();
     let guard2 = inner_counter.lock().unwrap();
     let req = guard2.first().unwrap();
-    assert_matches!(
-        req,
-        SoupRequest {
-            cursor: SoupQuery::Frecency(Query::Cursor(Cursor {
-                filter: Some(_f),
-                ..
-            })),
-            ..
-        }
-    )
+    assert!(matches!(req.cursor_kind, MockCursorKind::FrecencyCursor));
 }
 
 #[tokio::test]
@@ -603,21 +800,483 @@ async fn it_parses_channel_filters() {
         guard.pop().unwrap()
     };
 
-    assert_matches!(
-        arg,
-        SoupRequest {
-            cursor: SoupQuery::Simple(Query::Sort(
-                _,
-                Some(EntityFilterAst {
-                    document_filter: None,
-                    project_filter: None,
-                    chat_filter: None,
-                    email_filter: None,
-                    channel_filter: Some(_),
-                    ..
-                }),
-            )),
-            ..
+    let filter: EntityFilters = serde_json::from_value(arg.filter).unwrap();
+    assert!(!filter.channel_filters.channel_ids.is_empty());
+}
+
+#[tokio::test]
+async fn it_parses_notification_and_task_filters() {
+    let soup = MockSoup::new();
+    let inner_counter = soup.called.clone();
+    let router: Router = soup_router(SoupRouterState::new(
+        soup,
+        MockEmailLinkResult {
+            get_link_result: Arc::new(|| Ok(None)),
+        },
+    ))
+    .layer(Extension(UserContext {
+        user_id: "macro|test@example.com".to_string(),
+        fusion_user_id: "1234".to_string(),
+        permissions: None,
+        organization_id: None,
+    }));
+
+    let request = Request::builder()
+        .uri("/soup")
+        .method(Method::POST)
+        .header("content-type", "application/json")
+        .body(axum::body::Body::from(
+            serde_json::to_vec(&serde_json::json!({
+                "document_filters": {
+                    "notification_filters": { "done": false, "seen": false },
+                    "task_filters": { "include_cbm_atm_nc": true }
+                },
+                "chat_filters": {
+                    "notification_filters": { "done": false, "seen": false }
+                },
+                "project_filters": {
+                    "notification_filters": { "done": false, "seen": false }
+                },
+                "channel_filters": {
+                    "notification_filters": { "done": false, "seen": false }
+                }
+            }))
+            .unwrap(),
+        ))
+        .unwrap();
+
+    let _res = router.oneshot(request).await.unwrap();
+
+    let arg = {
+        let mut guard = inner_counter.lock().unwrap();
+        guard.pop().unwrap()
+    };
+
+    let filter: EntityFilters = serde_json::from_value(arg.filter).unwrap();
+    assert_eq!(
+        filter.document_filters.notification_filters.done,
+        Some(false)
+    );
+    assert_eq!(
+        filter.document_filters.notification_filters.seen,
+        Some(false)
+    );
+    assert_eq!(
+        filter.document_filters.task_filters.include_cbm_atm_nc,
+        Some(true)
+    );
+    assert_eq!(filter.chat_filters.notification_filters.done, Some(false));
+    assert_eq!(filter.chat_filters.notification_filters.seen, Some(false));
+    assert_eq!(
+        filter.project_filters.notification_filters.done,
+        Some(false)
+    );
+    assert_eq!(
+        filter.project_filters.notification_filters.seen,
+        Some(false)
+    );
+    assert_eq!(
+        filter.channel_filters.notification_filters.done,
+        Some(false)
+    );
+    assert_eq!(
+        filter.channel_filters.notification_filters.seen,
+        Some(false)
+    );
+}
+
+#[tokio::test]
+async fn it_can_filter_chat_owners() {
+    let json = r#"{
+"channel_filters": {
+"channel_ids": [
+"00000000-0000-0000-0000-000000000000"
+]
+},
+"document_filters": {
+"document_ids": [
+"00000000-0000-0000-0000-000000000000"
+]
+},
+"email_filters": {
+"recipients": [
+"00000000-0000-0000-0000-000000000000"
+]
+},
+"project_filters": {
+"project_ids": [
+"00000000-0000-0000-0000-000000000000"
+]
+},
+"chat_filters": {
+"owners": [
+"macro|rahul@macro.com"
+]
+},
+"emailView": "all",
+"limit": 100,
+"sort_method": "updated_at"
+}"#;
+
+    let soup = MockSoup::new();
+    let inner_counter = soup.called.clone();
+    let router: Router = soup_router(SoupRouterState::new(
+        soup,
+        MockEmailLinkResult {
+            get_link_result: Arc::new(|| Ok(None)),
+        },
+    ))
+    .layer(Extension(UserContext {
+        user_id: "macro|test@example.com".to_string(),
+        fusion_user_id: "1234".to_string(),
+        permissions: None,
+        organization_id: None,
+    }));
+
+    let request = Request::builder()
+        .uri("/soup")
+        .method(Method::POST)
+        .header("content-type", "application/json")
+        .body(axum::body::Body::from(json))
+        .unwrap();
+
+    let _res = router.oneshot(request).await.unwrap();
+
+    let arg = {
+        let mut guard = inner_counter.lock().unwrap();
+        guard.pop().unwrap()
+    };
+
+    let filter: EntityFilters = serde_json::from_value(arg.filter).unwrap();
+    assert_eq!(
+        filter.chat_filters.owners,
+        vec!["macro|rahul@macro.com".to_string()]
+    );
+}
+
+#[tokio::test]
+async fn ast_endpoint_expands_file_assoc_pdf() {
+    let soup = MockSoup::new();
+    let inner_counter = soup.called.clone();
+    let router: Router = soup_router(SoupRouterState::new(
+        soup,
+        MockEmailLinkResult {
+            get_link_result: Arc::new(|| Ok(None)),
+        },
+    ))
+    .layer(Extension(UserContext {
+        user_id: "macro|test@example.com".to_string(),
+        fusion_user_id: "1234".to_string(),
+        permissions: None,
+        organization_id: None,
+    }));
+
+    let request = Request::builder()
+        .uri("/soup/ast")
+        .method(Method::POST)
+        .header("content-type", "application/json")
+        .body(axum::body::Body::from(
+            serde_json::to_vec(&json!({
+                "df": { "l": { "fa": "assoc:pdf" } }
+            }))
+            .unwrap(),
+        ))
+        .unwrap();
+
+    let _res = router.oneshot(request).await.unwrap();
+
+    let arg = {
+        let mut guard = inner_counter.lock().unwrap();
+        guard
+            .pop()
+            .expect("SoupService::handle should have been called")
+    };
+
+    let filter: EntityFilterAst = serde_json::from_value(arg.expanded_filter).unwrap();
+    let doc_tree = filter
+        .document_filter
+        .expect("document_filter should be set");
+    let doc_json = serde_json::to_value(doc_tree.as_ref()).unwrap();
+    assert_eq!(doc_json, json!({ "l": { "ft": "pdf" } }));
+}
+
+#[tokio::test]
+async fn ast_endpoint_passes_through_plain_document_literal() {
+    let soup = MockSoup::new();
+    let inner_counter = soup.called.clone();
+    let router: Router = soup_router(SoupRouterState::new(
+        soup,
+        MockEmailLinkResult {
+            get_link_result: Arc::new(|| Ok(None)),
+        },
+    ))
+    .layer(Extension(UserContext {
+        user_id: "macro|test@example.com".to_string(),
+        fusion_user_id: "1234".to_string(),
+        permissions: None,
+        organization_id: None,
+    }));
+
+    let doc_id = Uuid::new_v4();
+    let request = Request::builder()
+        .uri("/soup/ast")
+        .method(Method::POST)
+        .header("content-type", "application/json")
+        .body(axum::body::Body::from(
+            serde_json::to_vec(&json!({
+                "df": { "l": { "id": doc_id.to_string() } }
+            }))
+            .unwrap(),
+        ))
+        .unwrap();
+
+    let _res = router.oneshot(request).await.unwrap();
+
+    let arg = {
+        let mut guard = inner_counter.lock().unwrap();
+        guard
+            .pop()
+            .expect("SoupService::handle should have been called")
+    };
+
+    let filter: EntityFilterAst = serde_json::from_value(arg.expanded_filter).unwrap();
+    let doc_tree = filter
+        .document_filter
+        .expect("document_filter should be set");
+    let doc_json = serde_json::to_value(doc_tree.as_ref()).unwrap();
+    assert_eq!(doc_json, json!({ "l": { "id": doc_id.to_string() } }));
+}
+
+#[tokio::test]
+async fn ast_endpoint_expands_file_assoc_image_to_or_tree() {
+    let soup = MockSoup::new();
+    let inner_counter = soup.called.clone();
+    let router: Router = soup_router(SoupRouterState::new(
+        soup,
+        MockEmailLinkResult {
+            get_link_result: Arc::new(|| Ok(None)),
+        },
+    ))
+    .layer(Extension(UserContext {
+        user_id: "macro|test@example.com".to_string(),
+        fusion_user_id: "1234".to_string(),
+        permissions: None,
+        organization_id: None,
+    }));
+
+    let request = Request::builder()
+        .uri("/soup/ast")
+        .method(Method::POST)
+        .header("content-type", "application/json")
+        .body(axum::body::Body::from(
+            serde_json::to_vec(&json!({
+                "df": { "l": { "fa": "assoc:image" } }
+            }))
+            .unwrap(),
+        ))
+        .unwrap();
+
+    let _res = router.oneshot(request).await.unwrap();
+
+    let arg = {
+        let mut guard = inner_counter.lock().unwrap();
+        guard
+            .pop()
+            .expect("SoupService::handle should have been called")
+    };
+
+    let filter: EntityFilterAst = serde_json::from_value(arg.expanded_filter).unwrap();
+    let doc_tree = filter
+        .document_filter
+        .expect("document_filter should be set");
+
+    // collect all file type strings from the expanded OR-tree
+    fn collect_file_types(
+        expr: &filter_ast::Expr<item_filters::ast::document::DocumentLiteral>,
+        out: &mut Vec<String>,
+    ) {
+        match expr {
+            filter_ast::Expr::Or(a, b) => {
+                collect_file_types(a, out);
+                collect_file_types(b, out);
+            }
+            filter_ast::Expr::Literal(item_filters::ast::document::DocumentLiteral::FileType(
+                ft,
+            )) => {
+                out.push(
+                    serde_json::to_value(ft)
+                        .unwrap()
+                        .as_str()
+                        .unwrap()
+                        .to_string(),
+                );
+            }
+            other => panic!("unexpected node in expanded image tree: {other:?}"),
         }
-    )
+    }
+
+    let mut actual: Vec<String> = Vec::new();
+    collect_file_types(doc_tree.as_ref(), &mut actual);
+    actual.sort();
+
+    let mut expected: Vec<String> = item_filters::ast::document::resolve_file_types("assoc:image")
+        .into_iter()
+        .map(|ft| {
+            serde_json::to_value(ft)
+                .unwrap()
+                .as_str()
+                .unwrap()
+                .to_string()
+        })
+        .collect();
+    expected.sort();
+
+    assert_eq!(actual, expected);
+    assert!(
+        actual.len() > 1,
+        "image association should expand to multiple file types"
+    );
+}
+
+#[tokio::test]
+async fn it_can_expand_assoc_ast() {
+    let js = json!({
+        "df": {
+            "&": [
+                {
+                    "l": {
+                        "fa": "assoc:code"
+                    }
+                },
+                {
+                    "!": {
+                        "l": {
+                            "dst": "task"
+                        }
+                    }
+                }
+            ]
+        },
+        "ef": {
+            "l": {
+                "ThreadId": "00000000-0000-0000-0000-000000000000"
+            }
+        },
+        "chanf": {
+            "l": {
+                "ChannelId": "00000000-0000-0000-0000-000000000000"
+            }
+        },
+        "cf": {
+            "l": {
+                "cid": "00000000-0000-0000-0000-000000000000"
+            }
+        },
+        "pf": {
+            "l": {
+                "pid": "00000000-0000-0000-0000-000000000000"
+            }
+        },
+        "callf": {
+            "l": {
+                "ChannelId": "00000000-0000-0000-0000-000000000000"
+            }
+        },
+        "limit": 100,
+        "sort_method": "updated_at"
+    });
+
+    let soup = MockSoup::new();
+    let inner_counter = soup.called.clone();
+    let router: Router = soup_router(SoupRouterState::new(
+        soup.clone(),
+        MockEmailLinkResult {
+            get_link_result: Arc::new(|| Ok(None)),
+        },
+    ))
+    .layer(Extension(UserContext {
+        user_id: "macro|test@example.com".to_string(),
+        fusion_user_id: "1234".to_string(),
+        permissions: None,
+        organization_id: None,
+    }));
+
+    let request = Request::builder()
+        .uri("/soup/ast")
+        .method(Method::POST)
+        .header("content-type", "application/json")
+        .body(axum::body::Body::from(serde_json::to_vec(&js).unwrap()))
+        .unwrap();
+
+    let _res = router.oneshot(request).await.unwrap();
+
+    {
+        let mut guard = inner_counter.lock().unwrap();
+        guard
+            .pop()
+            .expect("SoupService::handle should have been called");
+    }
+
+    let filter: ApiEntityFilterAst = serde_json::from_value(js.clone()).unwrap();
+
+    #[derive(Serialize)]
+    struct Data(chrono::DateTime<Utc>, Uuid);
+
+    impl Identify for Data {
+        type Id = Uuid;
+
+        fn id(&self) -> Uuid {
+            self.1
+        }
+    }
+
+    impl SortOn<SimpleSortMethod> for Data {
+        fn sort_on(
+            sort_type: SimpleSortMethod,
+        ) -> impl FnMut(&Self) -> CursorVal<SimpleSortMethod> {
+            move |v| CursorVal {
+                sort_type,
+                last_val: v.0,
+            }
+        }
+    }
+
+    let now = Utc::now();
+    let res = (0..1000)
+        .map(|x| Data(now - Duration::seconds(x), Uuid::new_v4()))
+        .paginate_on(100, SimpleSortMethod::UpdatedAt)
+        .filter_on(filter)
+        .into_page();
+
+    let cursor = res.type_erase().next_cursor.unwrap();
+
+    let request2 = Request::builder()
+        .uri(format!("/soup/ast?cursor={cursor}"))
+        .method(Method::POST)
+        .header("content-type", "application/json")
+        .body(axum::body::Body::from(
+            serde_json::to_vec(&serde_json::json!({})).unwrap(),
+        ))
+        .unwrap();
+
+    let router: Router = soup_router(SoupRouterState::new(
+        soup,
+        MockEmailLinkResult {
+            get_link_result: Arc::new(|| Ok(None)),
+        },
+    ))
+    .layer(Extension(UserContext {
+        user_id: "macro|test@example.com".to_string(),
+        fusion_user_id: "1234".to_string(),
+        permissions: None,
+        organization_id: None,
+    }));
+
+    let _res = router.oneshot(request2).await.unwrap();
+
+    let guard = inner_counter.lock().unwrap();
+    let req = guard
+        .first()
+        .expect("SoupService::handle should have been called with next cursor");
+    assert!(matches!(req.cursor_kind, MockCursorKind::SimpleCursor));
 }

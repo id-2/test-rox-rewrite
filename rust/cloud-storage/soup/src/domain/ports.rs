@@ -1,10 +1,10 @@
 use crate::domain::models::{
-    AdvancedSortParams, FrecencySoupItem, SimpleSortRequest, SoupErr, SoupRequest,
+    AdvancedSortParams, FrecencySoupItem, IntoSoupReqAst, SimpleSortRequest, SoupErr, SoupRequest,
 };
 use either::Either;
-use item_filters::ast::EntityFilterAst;
 use models_pagination::{Frecency, PaginatedCursor, SimpleSortMethod};
 use models_soup::item::SoupItem;
+use serde::Serialize;
 
 #[cfg_attr(test, mockall::automock(type Err = anyhow::Error;))]
 pub trait SoupRepo: Send + Sync + 'static {
@@ -28,6 +28,12 @@ pub trait SoupRepo: Send + Sync + 'static {
         &self,
         req: AdvancedSortParams<'a>,
     ) -> impl Future<Output = Result<Vec<SoupItem>, Self::Err>> + Send;
+
+    /// Populates properties for a slice of SoupItems.
+    fn populate_properties(
+        &self,
+        items: &mut [SoupItem],
+    ) -> impl Future<Output = Result<(), Self::Err>> + Send;
 }
 
 /// type alias which represents the posible outputs of soup
@@ -36,14 +42,17 @@ pub trait SoupRepo: Send + Sync + 'static {
 /// 1. The id type is [String] (this should be changed to uuid)
 /// 1. The sort method is [Either] [SimpleSortMethod] or [Frecency]
 /// 1. The filter type is an [Option] [EntityFilterAst]
-pub type SoupOutput = Either<
-    PaginatedCursor<FrecencySoupItem, String, SimpleSortMethod, Option<EntityFilterAst>>,
-    PaginatedCursor<FrecencySoupItem, String, Frecency, Option<EntityFilterAst>>,
+pub type SoupOutput<T> = Either<
+    PaginatedCursor<FrecencySoupItem, String, SimpleSortMethod, T>,
+    PaginatedCursor<FrecencySoupItem, String, Frecency, T>,
 >;
 
 pub trait SoupService: Send + Sync + 'static {
-    fn get_user_soup(
+    fn get_user_soup<T>(
         &self,
-        req: SoupRequest,
-    ) -> impl Future<Output = Result<SoupOutput, SoupErr>> + Send;
+        req: SoupRequest<T>,
+    ) -> impl Future<Output = Result<SoupOutput<T>, SoupErr>> + Send
+    where
+        SoupRequest<T>: IntoSoupReqAst,
+        T: Clone + Serialize + Send;
 }

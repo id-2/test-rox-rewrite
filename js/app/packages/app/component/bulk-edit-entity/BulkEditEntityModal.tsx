@@ -1,6 +1,6 @@
 import { createControlledOpenSignal } from '@core/util/createControlledOpenSignal';
-import { Dialog } from '@kobalte/core/dialog';
-import type { EntityData } from '@macro-entity';
+import type { EntityData } from '@entity';
+import { Dialog, Surface } from '@ui';
 import {
   type Accessor,
   createSignal,
@@ -12,39 +12,6 @@ import { BulkDeleteView } from './BulkDeleteView';
 import { BulkMoveToProjectView } from './BulkMoveToProjectView';
 import { BulkRenameEntitiesView } from './BulkRenameEntitiesView';
 
-export const BulkEditEntityModalTitle = (props: { title: string }) => {
-  return <h2 class="text-xl mb-4">{props.title}</h2>;
-};
-
-export const BulkEditEntityModalActionFooter = (props: {
-  onCancel: () => void;
-  onConfirm: () => void;
-  confirmText: string;
-  isDisabled?: boolean;
-}) => {
-  return (
-    <div class="flex w-full justify-end items-stretch tex-sm gap-1">
-      <button
-        class="py-1 px-3 text-sm border-edge-muted border bg-panel"
-        onClick={props.onCancel}
-      >
-        Cancel
-      </button>
-      <button
-        class="uppercase py-1 px-3 text-sm font-semibold border"
-        classList={{
-          'text-accent bg-accent/10 border-accent/20': !props.isDisabled,
-          'text-ink-disabled bg-egde/10 border-edge-muted': props.isDisabled,
-        }}
-        onClick={props.onConfirm}
-        disabled={props.isDisabled}
-      >
-        {props.confirmText}
-      </button>
-    </div>
-  );
-};
-
 const BulkEditEntityModalContent = (props: {
   isOpen: Accessor<boolean>;
   setIsOpen: Setter<boolean>;
@@ -52,6 +19,7 @@ const BulkEditEntityModalContent = (props: {
   entities: EntityData[];
   onFinish?: () => void;
   onCancel?: () => void;
+  onError?: (error: unknown) => void;
 }) => {
   const handleFinish = () => {
     props.setIsOpen(false);
@@ -60,6 +28,9 @@ const BulkEditEntityModalContent = (props: {
   const handleCancel = () => {
     props.setIsOpen(false);
     props.onCancel?.();
+  };
+  const handleError = (error: unknown) => {
+    props.onError?.(error);
   };
 
   return (
@@ -71,40 +42,36 @@ const BulkEditEntityModalContent = (props: {
         }
         props.setIsOpen(open);
       }}
-      modal={true}
     >
-      <Dialog.Portal>
-        <Dialog.Overlay class="fixed inset-0 z-modal bg-modal-overlay" />
-        <div class="fixed inset-0 z-modal">
-          <Dialog.Content>
-            <div class="pointer-events-auto max-w-xl bg-menu border border-edge-muted w-lg h-fit p-2 mt-[25vh] mx-auto">
-              <div class="w-full my-1">
-                <Show when={props.view === 'rename'}>
-                  <BulkRenameEntitiesView
-                    entities={props.entities}
-                    onFinish={handleFinish}
-                    onCancel={handleCancel}
-                  />
-                </Show>
-                <Show when={props.view === 'moveToProject'}>
-                  <BulkMoveToProjectView
-                    entities={props.entities}
-                    onFinish={handleFinish}
-                    onCancel={handleCancel}
-                  />
-                </Show>
-                <Show when={props.view === 'delete'}>
-                  <BulkDeleteView
-                    entities={props.entities}
-                    onFinish={handleFinish}
-                    onCancel={handleCancel}
-                  />
-                </Show>
-              </div>
-            </div>
-          </Dialog.Content>
+      <Surface depth={2} active>
+        <div class="*:max-h-[75vh]">
+          <div class="flex flex-col text-ink">
+            <Show when={props.view === 'rename'}>
+              <BulkRenameEntitiesView
+                entities={props.entities}
+                onFinish={handleFinish}
+                onCancel={handleCancel}
+                onError={handleError}
+              />
+            </Show>
+            <Show when={props.view === 'moveToProject'}>
+              <BulkMoveToProjectView
+                entities={props.entities}
+                onFinish={handleFinish}
+                onCancel={handleCancel}
+                onError={handleError}
+              />
+            </Show>
+            <Show when={props.view === 'delete'}>
+              <BulkDeleteView
+                entities={props.entities}
+                onFinish={handleFinish}
+                onCancel={handleCancel}
+              />
+            </Show>
+          </div>
         </div>
-      </Dialog.Portal>
+      </Surface>
     </Dialog>
   );
 };
@@ -136,14 +103,18 @@ const [globalModalProps, setGlobalModalProps] = createSignal<{
   entities: EntityData[];
   onFinish?: () => void;
   onCancel?: () => void;
+  onError?: (error: unknown) => void;
 } | null>(null);
-const [modalOpen, setModalOpen] = createControlledOpenSignal();
+const [modalOpen, setModalOpen] = createControlledOpenSignal(false, {
+  id: 'entity-edit',
+});
 
 export const openBulkEditModal = (props: {
   view: 'rename' | 'moveToProject' | 'delete';
   entities: EntityData[];
   onFinish?: () => void;
   onCancel?: () => void;
+  onError?: (error: unknown) => void;
 }) => {
   setModalOpen(true);
   setGlobalModalProps(props);
@@ -168,6 +139,10 @@ export const GlobalBulkEditEntityModal = () => {
     }
   };
 
+  const handleError = (error: unknown) => {
+    globalModalProps()?.onError?.(error);
+  };
+
   return (
     <Show when={modalProps()}>
       {(props) => (
@@ -178,6 +153,7 @@ export const GlobalBulkEditEntityModal = () => {
           entities={props().entities}
           onFinish={handleFinish}
           onCancel={handleCancel}
+          onError={handleError}
         />
       )}
     </Show>

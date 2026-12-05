@@ -44,7 +44,7 @@ impl ExtendedClient for AnthropicClient {
     type ResponseExtension = AnthropicResponseExtension;
     async fn chat_stream(
         &self,
-        request: async_openai::types::CreateChatCompletionRequest,
+        request: async_openai::types::chat::CreateChatCompletionRequest,
     ) -> anyhow::Result<super::traits::ExtendedOpenAIStream<Self::ResponseExtension>, AiError> {
         Ok(Box::pin(
             self.inner
@@ -83,6 +83,26 @@ impl ExtendedClient for AnthropicClient {
                     id,
                     json,
                     name: "web_fetch".into(),
+                }))
+            }
+            AnthropicResponseExtension::BashCodeExecutionToolResponse(response) => {
+                let id = response.tool_use_id.clone();
+                let json = serde_json::to_value(&response).ok()?;
+
+                Some(StreamPart::ToolResponse(ToolResponse::Json {
+                    id,
+                    json,
+                    name: "bash_code_execution".into(),
+                }))
+            }
+            AnthropicResponseExtension::TextEditorCodeExecutionToolResponse(response) => {
+                let id = response.tool_use_id.clone();
+                let json = serde_json::to_value(&response).ok()?;
+
+                Some(StreamPart::ToolResponse(ToolResponse::Json {
+                    id,
+                    json,
+                    name: "text_editor_code_execution".into(),
                 }))
             }
         }

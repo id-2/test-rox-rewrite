@@ -1,23 +1,21 @@
-import { structuredOutputCompletion } from '@core/client/structuredOutput';
 import {
   DEFAULT_MODEL,
   MODEL_PRETTYNAME,
   MODEL_PROVIDER_ICON,
 } from '@core/component/AI/constant/model';
 import { replaceCitations } from '@core/component/LexicalMarkdown/citationsUtils';
-import { createFromMarkdownText } from '@core/util/md';
+import { createMarkdownFile } from '@core/util/create';
 import CheckIcon from '@phosphor-icons/core/bold/check-bold.svg?component-solid';
 import ClipboardIcon from '@phosphor-icons/core/bold/clipboard-bold.svg?component-solid';
 import NotesIcon from '@phosphor-icons/core/bold/file-md-bold.svg?component-solid';
 import LoadingIcon from '@phosphor-icons/core/bold/spinner-gap-bold.svg?component-solid';
-import type { ChatMessageContent } from '@service-cognition/generated/schemas/chatMessageContent';
+import { generateTitle } from '@service-cognition/client';
 import type { ChatMessageWithAttachments } from '@service-cognition/generated/schemas/chatMessageWithAttachments';
-import type { Model } from '@service-cognition/generated/schemas/model';
 import { createCallback } from '@solid-primitives/rootless';
 import { useSplitLayout } from 'app/component/split-layout/layout';
-import type { Component } from 'solid-js';
 import { createSignal, Match, Show, Switch } from 'solid-js';
 import { Dynamic } from 'solid-js/web';
+import { extractMessageText } from './AssistantMessage';
 
 type AssistantActionProps = {
   message: ChatMessageWithAttachments;
@@ -25,38 +23,12 @@ type AssistantActionProps = {
 
 export function AssistantMessageActionAndMetadata(props: AssistantActionProps) {
   const modelName = () => {
-    const prettyName: string | undefined =
-      MODEL_PRETTYNAME[props.message?.model as Model];
-    if (!prettyName) return MODEL_PRETTYNAME[DEFAULT_MODEL];
-    return prettyName;
+    return MODEL_PRETTYNAME[DEFAULT_MODEL];
   };
 
   const modelIcon = () => {
-    const icon: Component | undefined =
-      MODEL_PROVIDER_ICON[props.message?.model as Model];
-    if (!icon) return MODEL_PROVIDER_ICON[DEFAULT_MODEL];
-    return icon;
+    return MODEL_PROVIDER_ICON[DEFAULT_MODEL];
   };
-
-  function extractMessageText(content: ChatMessageContent) {
-    if (typeof content === 'string') {
-      return content;
-    } else if (Array.isArray(content)) {
-      return content
-        .map((part) => {
-          if (part.type === 'text') {
-            return part.text;
-          } else if (part.type === 'toolCall') {
-            // TODO - handle tool call
-            return '';
-          }
-        })
-        .join('\n');
-    } else {
-      // TODO - handle tool response
-      return '';
-    }
-  }
 
   const handleCopy = async () => {
     const text = extractMessageText(props.message.content);
@@ -93,24 +65,15 @@ export function AssistantMessageActionAndMetadata(props: AssistantActionProps) {
       extractMessageText(props.message.content)
     );
 
-    const title: string | undefined = await generateTitleForMarkdown(
-      content.replace(/\[\[.*?\]\]/g, '')
-    );
+    const title = await generateTitle(content.replace(/\[\[.*?\]\]/g, ''));
 
-    const maybeDoc = await createFromMarkdownText({
-      markdown: content,
+    const documentId = await createMarkdownFile({
+      content,
       title: title ?? `AI Message`,
-      preserveNewLines: false,
     });
 
-    if ('error' in maybeDoc) {
-      console.error('Error opening AI message in Notes', maybeDoc.error);
-      setIsLoading(false);
-      return;
-    }
-
-    const documentId = maybeDoc.documentId;
     if (!documentId) {
+      console.error('Error opening AI message in Notes');
       setIsLoading(false);
       return;
     }
@@ -122,43 +85,8 @@ export function AssistantMessageActionAndMetadata(props: AssistantActionProps) {
     setIsLoading(false);
   });
 
-  async function generateTitleForMarkdown(markdownText: string) {
-    try {
-      const schema = {
-        type: 'object',
-        properties: {
-          title: {
-            type: 'string',
-            description:
-              'A concise and informative title that describes the following markdown text',
-          },
-        },
-        required: ['title'],
-        additionalProperties: false,
-      };
-
-      const result = await structuredOutputCompletion(
-        `Generate a concise and informative title that describes the following markdown text:\n\n${markdownText}`,
-        schema,
-        'markdown_title_generator'
-      );
-
-      if (
-        typeof result === 'object' &&
-        result !== null &&
-        'title' in result &&
-        typeof result.title === 'string'
-      ) {
-        return result.title;
-      }
-    } catch (e) {
-      console.error(e);
-    }
-    return undefined;
-  }
-
   return (
-    <div class="flex flex-row w-full justify-start items-center h-[32px] px-2 space-x-2">
+    <div class="flex flex-row w-full justify-start items-center h-8 px-2 space-x-2">
       <div class="flex flex-row space-x-2 items-center text-xs text-ink-muted">
         <Dynamic component={modelIcon()} width={12} height={12} />
         <p>{modelName()}</p>
@@ -169,11 +97,11 @@ export function AssistantMessageActionAndMetadata(props: AssistantActionProps) {
               class="flex flex-row items-center space-x-1 hover:bg-hover hover-transition-bg rounded-md p-1 text-xs font-sans"
               onClick={handleEditInMarkdown}
             >
-              <NotesIcon class="w-3 h-3 text-note" />
+              <NotesIcon class="size-3 text-note" />
             </button>
           </Match>
           <Match when={isLoading()}>
-            <LoadingIcon class="w-3 h-3 animate-spin" />
+            <LoadingIcon class="size-3 animate-spin" />
           </Match>
         </Switch>
         <div class="w-fit">
@@ -183,9 +111,9 @@ export function AssistantMessageActionAndMetadata(props: AssistantActionProps) {
           >
             <Show
               when={!copied()}
-              fallback={<CheckIcon class="w-3 h-3 text-success" />}
+              fallback={<CheckIcon class="size-3 text-success" />}
             >
-              <ClipboardIcon class="w-3 h-3" />
+              <ClipboardIcon class="size-3" />
             </Show>
             <p>{copied() ? 'Copied!' : 'Copy'}</p>
           </button>

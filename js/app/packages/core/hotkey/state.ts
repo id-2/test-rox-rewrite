@@ -10,7 +10,6 @@ const initialTree = new Map<string, ScopeNode>([
     {
       scopeId: 'global',
       type: 'dom',
-      element: document.body,
       childScopeIds: [],
       hotkeyCommands: new Map(),
       unkeyedCommands: [],
@@ -34,6 +33,10 @@ export function setActiveScope(
 export const [pressedKeys, setPressedKeys] = createSignal<Set<string>>(
   new Set()
 );
+
+export const clearPressedKeys = () => {
+  setPressedKeys(new Set<string>());
+};
 
 export const [executedTokens, setExecutedTokens] = makePersisted(
   createSignal<string[]>([]),

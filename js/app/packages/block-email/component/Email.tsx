@@ -1,30 +1,39 @@
+import { EmailCompose } from '@block-email/component/compose/Compose';
 import {
   EmailProvider,
   useEmailContext,
 } from '@block-email/component/EmailContext';
+import { EmailInput } from '@block-email/component/EmailInput';
+import { CustomScrollbar } from '@core/component/CustomScrollbar';
 import { FloatingInputLoader } from '@core/component/FloatingInputLoader';
+import { useUserContext } from '@core/context/user';
 import { TOKENS } from '@core/hotkey/tokens';
 import { registerScopeSignalHotkey } from '@core/hotkey/utils';
+import { isMobile } from '@core/mobile/isMobile';
 import {
   blockElementSignal,
   blockHotkeyScopeSignal,
 } from '@core/signal/blockElement';
-import type { MessageWithBodyReplyless } from '@service-email/generated/schemas';
+import type { ApiMessage } from '@service-email/generated/schemas';
 import { createCallback } from '@solid-primitives/rootless';
 import {
   type Accessor,
   createEffect,
   createMemo,
+  createSignal,
+  Match,
   onMount,
   Show,
+  Switch,
   untrack,
 } from 'solid-js';
 import { isScrollingToMessage } from '../signal/scrollState';
 import { registerEmailHotkeys } from '../util/emailHotkeys';
 import { scrollToMessage } from '../util/scrollToMessage';
+import { BottomReplyButtons } from './BottomReplyButtons';
 import { EmailFormContextProvider } from './EmailFormContext';
-import { EmailInput } from './EmailInput';
 import { MessageList } from './MessageList';
+import { ModalsProvider } from './ModalsProvider';
 import { TopBar } from './TopBar';
 
 const TARGET_MESSAGE_HIGHLIGHT_MS = 800;
@@ -32,7 +41,7 @@ const SCROLL_ANIMATION_MS = 1000;
 const SCROLL_AFTER_SEND_DELAY_MS = 100;
 
 type EmailViewProps = {
-  title: Accessor<string>;
+  title: string;
   threadId: Accessor<string>;
 };
 
@@ -51,6 +60,13 @@ function EmailContent(props: EmailViewProps) {
   const blockElement = blockElementSignal.get;
 
   const context = useEmailContext();
+  const { isLoading: isUserLoading } = useUserContext();
+
+  const [isScrolled, setIsScrolled] = createSignal(false);
+
+  const handleScrollPositionChange = (scrollFromTop: number) => {
+    setIsScrolled(scrollFromTop > 1);
+  };
 
   /**
    * Waits for the query to finish fetching
@@ -77,7 +93,7 @@ function EmailContent(props: EmailViewProps) {
 
       // Check if message exists in current batch
       const messageExists = messages.some(
-        (m: MessageWithBodyReplyless) => m.db_id === targetMessageId
+        (m: ApiMessage) => m.db_id === targetMessageId
       );
 
       if (messageExists) return true;
@@ -194,7 +210,9 @@ function EmailContent(props: EmailViewProps) {
       // Check if there is an unread message
       if (lastUnreadMessageId_) {
         setTimeout(() =>
-          performScrollToMessage(lastUnreadMessageId_!, { behavior: 'instant' })
+          performScrollToMessage(lastUnreadMessageId_!, {
+            behavior: 'instant',
+          })
         );
         context.messages.setFocused(lastUnreadMessageId_!);
       } else {
@@ -303,8 +321,10 @@ function EmailContent(props: EmailViewProps) {
   const navigateToNextMessage = () => navigateMessage('next');
 
   onMount(() => {
-    registerEmailHotkeys(scopeId(), context.thread, {
-      archiveThread: context.archiveThread,
+    registerEmailHotkeys(scopeId(), {
+      blockSender: context.blockSender,
+      markSenderSignal: context.markSenderSignal,
+      markSenderNoise: context.markSenderNoise,
       navigateToPreviousMessage,
       navigateToNextMessage,
     });
@@ -393,60 +413,168 @@ function EmailContent(props: EmailViewProps) {
     hide: true,
   });
 
+  // On thread change: collapse the bottom reply, then re-evaluate auto-open
+  // for the current thread's last message. Single effect to avoid an
+  // ordering race between separate "reset on thread change" and "auto-open
+  // on draft" effects (Solid runs effects in declaration order on first
+  // mount, which can let the reset clobber the auto-open if both data
+  // sources are synchronously available).
+  let prevThreadId: string | undefined;
+  createEffect(() => {
+    const tid = props.threadId();
+    if (prevThreadId !== tid) {
+      prevThreadId = tid;
+      context.messages.setBottomReplyOpen(false);
+    }
+    const filtered = context.messages.list();
+    const lastMessage = filtered.at(-1);
+    if (!lastMessage?.db_id) return;
+    if (context.drafts.getDraftForMessage(lastMessage.db_id)) {
+      context.messages.setBottomReplyOpen(true);
+    }
+  });
+
+  const emailReplyInfo = createMemo(() => {
+    const filtered = context.messages.list();
+
+    // If there are non draft messages in this thread, the bottom input will
+    // be for sending a reply to the last message
+    if (filtered.length !== 0) {
+      const lastMessage = filtered.at(-1);
+      if (!lastMessage || !lastMessage.db_id) return;
+      return {
+        replyingTo: lastMessage,
+        draft: context.drafts.getDraftForMessage(lastMessage.db_id),
+      };
+    }
+
+    // Otherwise, if the other messages in the thread are drafts,
+    // the bottom input will be for editing and sending the latest/last draft
+    const unfiltered = context.messages.unfiltered();
+
+    if (unfiltered.length === 0) return;
+
+    const latest = unfiltered.at(-1);
+
+    if (!latest || !latest.is_draft) return;
+
+    return { replyingTo: undefined, draft: latest };
+  });
+
   return (
-    <EmailFormContextProvider
-      formOptions={{
-        getMessageByID: (id) =>
-          context.messages.list().find((m) => m.db_id === id),
-        getDraftForMessageReply: context.drafts.getDraftForMessage,
-        onRecipientsChange: context.onRecipientsChange,
-      }}
-    >
-      <div class="w-full h-full bg-panel select-none overscroll-none overflow-hidden flex flex-col">
-        <TopBar id={props.threadId()} title={props.title()} />
-        <div
-          class="w-full flex-1 flex flex-col items-center overflow-hidden"
-          ref={context.registerMessagesContainer}
-        >
-          <MessageList
-            initialLoadComplete={context.initialLoadComplete()}
-            title={props.title()}
-          />
-        </div>
-        <Show
-          when={
-            context.permissions().isOwner &&
-            context.drafts.initialDraftsSettled() &&
-            context.messages.list().at(-1)
-          }
-        >
-          {(lastMessage) => {
-            return (
-              <div class="shrink-0 w-full px-4 pb-2">
-                <div class="relative w-full flex flex-row justify-center bg-panel macro-message-width mx-auto">
-                  <FloatingInputLoader
-                    isLoading={context.query.isFetching}
-                    loadingText="Loading messages"
+    <ModalsProvider subject={props.title}>
+      <Show when={!isUserLoading()}>
+        <Switch>
+          <Match
+            when={
+              emailReplyInfo()?.replyingTo == null &&
+              emailReplyInfo()?.draft?.db_id != null &&
+              emailReplyInfo()?.draft
+            }
+          >
+            {(draft) => <EmailCompose draftID={draft().db_id!} />}
+          </Match>
+
+          <Match when={true}>
+            <EmailFormContextProvider
+              formOptions={{
+                getMessageByID: (id) =>
+                  context.messages.unfiltered().find((m) => m.db_id === id),
+                getDraftForMessageReply: context.drafts.getDraftForMessage,
+                onRecipientsChange: context.onRecipientsChange,
+              }}
+            >
+              <div class="size-full bg-panel select-none overscroll-none overflow-hidden flex flex-col">
+                <TopBar
+                  id={props.threadId()}
+                  title={props.title}
+                  isDraft={
+                    emailReplyInfo()?.replyingTo == null &&
+                    emailReplyInfo()?.draft !== null
+                  }
+                />
+                <div
+                  class="w-full flex-1 flex flex-col items-center overflow-hidden"
+                  ref={context.registerMessagesContainer}
+                >
+                  <Show when={!isMobile()}>
+                    <div class="shrink-0 w-full flex justify-center">
+                      <div
+                        class="macro-message-width macro-message-padding w-full border-b"
+                        classList={{
+                          'border-edge-muted': isScrolled(),
+                          'border-transparent': !isScrolled(),
+                        }}
+                      >
+                        <h1 class="ph-no-capture text-3xl font-semibold text-ink pt-3 pb-2">
+                          {props.title}
+                        </h1>
+                      </div>
+                    </div>
+                  </Show>
+                  <MessageList
+                    initialLoadComplete={context.initialLoadComplete()}
+                    onScrollPositionChange={handleScrollPositionChange}
+                    title={props.title}
                   />
-                  <EmailInput
-                    replyingTo={lastMessage}
-                    draft={
-                      lastMessage().db_id
-                        ? context.drafts.getDraftForMessage(
-                            lastMessage().db_id!
-                          )
-                        : undefined
-                    }
-                    markdownDomRef={(el) => {
-                      markdownDomRef = el;
-                    }}
+                  <CustomScrollbar
+                    reverse
+                    scrollContainer={context.messagesListRef}
                   />
                 </div>
+                <Show
+                  when={
+                    context.permissions().isOwner &&
+                    context.drafts.initialDraftsSettled() &&
+                    emailReplyInfo()
+                  }
+                >
+                  {(info) => (
+                    <div class="shrink-0 w-full pb-2">
+                      <div class="relative w-full flex flex-row justify-center bg-panel macro-message-width macro-message-padding mx-auto">
+                        <FloatingInputLoader
+                          isLoading={context.query.isFetching}
+                          loadingText="Loading messages"
+                        />
+                        <Show
+                          when={
+                            context.messages.bottomReplyOpen() ||
+                            info().replyingTo == null
+                          }
+                          fallback={
+                            <Show when={info().replyingTo}>
+                              {(lastMessage) => (
+                                <BottomReplyButtons
+                                  lastMessage={lastMessage()}
+                                />
+                              )}
+                            </Show>
+                          }
+                        >
+                          <EmailInput
+                            replyingTo={() => info().replyingTo}
+                            draft={info().draft}
+                            setShowReply={(v) => {
+                              const next =
+                                typeof v === 'function'
+                                  ? v(context.messages.bottomReplyOpen())
+                                  : v;
+                              context.messages.setBottomReplyOpen(next);
+                            }}
+                            markdownDomRef={(el) => {
+                              markdownDomRef = el;
+                            }}
+                          />
+                        </Show>
+                      </div>
+                    </div>
+                  )}
+                </Show>
               </div>
-            );
-          }}
-        </Show>
-      </div>
-    </EmailFormContextProvider>
+            </EmailFormContextProvider>
+          </Match>
+        </Switch>
+      </Show>
+    </ModalsProvider>
   );
 }

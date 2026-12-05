@@ -1,3 +1,4 @@
+import { useAnalytics } from '@app/component/analytics-context';
 import { PDFPopup } from '@block-pdf/component/PDFPopup';
 import {
   disableOverlayClickSignal,
@@ -25,13 +26,13 @@ import { useCreateHighlightCommentAtSelection } from '@block-pdf/store/comments/
 import { useCreatePlaceable } from '@block-pdf/store/placeables';
 import { PayloadMode, type PayloadType } from '@block-pdf/type/placeables';
 import { getHighlightsFromSelection } from '@block-pdf/util/pdfjsUtils';
-import { withAnalytics } from '@coparse/analytics';
 import { useIsAuthenticated } from '@core/auth';
 import { createBlockSignal, useBlockId, useIsNestedBlock } from '@core/block';
 import type { Completion } from '@core/client/completion';
 import { openLoginModal } from '@core/component/TopBar/LoginButton';
 import { blockElementSignal } from '@core/signal/blockElement';
 import { useCanComment, useIsDocumentOwner } from '@core/signal/permissions';
+import { cn } from '@ui';
 import { detect } from 'detect-browser';
 import type { PageViewport } from 'pdfjs-dist';
 import type { PDFPageView } from 'pdfjs-dist/web/pdf_viewer';
@@ -86,8 +87,6 @@ export interface IPageOverlayProps {
   pageViewDiv: PDFPageView['div'];
 }
 
-const { track, TrackingEvents } = withAnalytics();
-
 export interface IHighlightObj {
   left: number;
   top: number;
@@ -111,6 +110,8 @@ export const PDFPopupCompletionSignal = createBlockSignal<
 
 // This is where all the page-specifc overlays should reside, like placeables, etc.
 export function PageOverlay(props: IPageOverlayProps) {
+  const analytics = useAnalytics();
+
   const isNestedBlock = useIsNestedBlock();
   let pageOverlayRef!: HTMLDivElement;
   const pageViewDivProp = () => props.pageViewDiv;
@@ -183,7 +184,7 @@ export function PageOverlay(props: IPageOverlayProps) {
         element: targetNode,
         pageWidth: getRootViewer()?.pageDimensions(pageIndex, true)?.width ?? 0,
       });
-      track(TrackingEvents.BLOCKPDF.DEFINITION.OPEN);
+      analytics.track('block_pdf_definition_open');
     } else if (secID) {
       // display section popup
       e.stopPropagation();
@@ -195,7 +196,7 @@ export function PageOverlay(props: IPageOverlayProps) {
         idToSectionMap,
       });
 
-      track(TrackingEvents.BLOCKPDF.SECTION.OPEN);
+      analytics.track('block_pdf_section_open');
 
       getPopupViewer()?.scrollTo({ pageNumber: page + 1, yPos: y });
       if (!isPopup) getRootViewer()?.showPopupAt(tgt as HTMLElement);
@@ -451,7 +452,7 @@ export function PageOverlay(props: IPageOverlayProps) {
   return (
     <div
       ref={pageOverlayRef}
-      class={`pageOverlayInner ${disableOverlayClick() ? 'noClickOverlay' : ''}`}
+      class={cn('pageOverlayInner', disableOverlayClick() && 'noClickOverlay')}
       on:click={(e) => {
         if (mode() !== PayloadMode.NoMode) {
           createPlaceable(e);

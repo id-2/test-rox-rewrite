@@ -1,12 +1,12 @@
 import './block.css';
 
+import { useBlockEntityCommands } from '@app/component/next-soup/actions';
 import {
   type LocationBlockParams,
   locationChangedSignal,
   pendingLocationParamsSignal,
 } from '@block-pdf/signal/location';
 import { showTabBarSignal } from '@block-pdf/signal/placeables';
-import { withAnalytics } from '@coparse/analytics';
 import { useIsNestedBlock } from '@core/block';
 import { DocumentBlockContainer } from '@core/component/DocumentBlockContainer';
 import { blockHandleSignal, blockMetadataSignal } from '@core/signal/load';
@@ -44,10 +44,9 @@ import {
 } from '../type/coParse';
 import { preprocess } from '../websocket/preprocess';
 import { Document } from './Document';
+import { ModalsProvider } from './ModalsProvider';
 import { Tabs } from './Tabs';
 import { TopBar } from './TopBar';
-
-const { track, TrackingEvents } = withAnalytics();
 
 function onKeyPress(e: KeyboardEvent) {
   if (
@@ -66,6 +65,7 @@ function onKeyPress(e: KeyboardEvent) {
 }
 
 export default function BlockPdf() {
+  useBlockEntityCommands();
   const isNestedBlock = useIsNestedBlock();
   const showTabBar = showTabBarSignal.get;
 
@@ -81,12 +81,6 @@ export default function BlockPdf() {
 
     setPdfDocumentProxy(blockData.documentProxy);
     setPdfViewLocation(isNestedBlock ? undefined : blockData.viewLocation);
-
-    if (
-      window.location.pathname !== '/app' &&
-      window.location.pathname !== '/app/'
-    )
-      track(TrackingEvents.BLOCKPDF.OPEN);
 
     const modificationData = blockData.documentMetadata.modificationData;
     if (!modificationData) return;
@@ -190,30 +184,30 @@ export default function BlockPdf() {
   return (
     <DocumentBlockContainer>
       <div
-        class="w-full h-full bg-panel select-none overscroll-none overflow-hidden flex flex-col"
+        class="size-full bg-panel select-none overscroll-none overflow-hidden flex flex-col"
         onContextMenu={(e) => e.preventDefault()}
         data-tut="App"
       >
-        <Show when={!isNestedBlock}>
-          <TopBar />
-          <Show when={showTabBar()}>
-            <div class="flex px-2 justify-between min-h-11 items-center gap-2">
-              <div
-                class={`overflow-x-auto overflow-y-hidden grow customScrollbar w-0`}
-              >
-                <Tabs />
+        <ModalsProvider>
+          <Show when={!isNestedBlock}>
+            <TopBar />
+            <Show when={showTabBar()}>
+              <div class="flex px-2 justify-between min-h-11 items-center gap-2">
+                <div class="overflow-x-auto overflow-y-hidden grow customScrollbar w-0">
+                  <Tabs />
+                </div>
               </div>
-            </div>
+            </Show>
           </Show>
-        </Show>
-        <div
-          class="flex h-full w-full relative justify-end overflow-visible z-main-view-layout"
-          id="main-view"
-        >
-          {/* {ENABLE_VIEWER_SIDE_PANEL && <ViewerNavStack />} */}
-          <Document />
-          {/* <CustomCursor /> */}
-        </div>
+          <div
+            class="flex size-full relative justify-end overflow-visible z-main-view-layout"
+            id="main-view"
+          >
+            {/* {ENABLE_VIEWER_SIDE_PANEL && <ViewerNavStack />} */}
+            <Document />
+            {/* <CustomCursor /> */}
+          </div>
+        </ModalsProvider>
       </div>
     </DocumentBlockContainer>
   );

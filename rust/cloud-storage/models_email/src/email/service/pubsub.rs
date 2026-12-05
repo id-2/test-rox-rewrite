@@ -36,24 +36,45 @@ pub enum FailureReason {
     OutdatedHistoryId,
     AttachmentParsingFailed,
     DSSUploadFailed,
+    InvalidData,
 }
 
-/// The message we send from the email_refresh_handler lambda to the service via SQS to refresh
-/// a user's inbox subscription
-#[derive(Debug, Serialize, Deserialize)]
-pub struct LinkManagerMessage {
-    pub link_id: Uuid,
-    pub operation: LinkManagerOperation,
+/// The reason a link was deleted, stored in the email_links_history table.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+pub enum DeletionReason {
+    Unused,
+    Inactive,
+    ManuallyDisabled,
+    UserDeleted,
+    AccessRevoked,
 }
 
-/// The operations that can be performed by the LinkManager.
+impl DeletionReason {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            DeletionReason::Unused => "Unused",
+            DeletionReason::Inactive => "Inactive",
+            DeletionReason::ManuallyDisabled => "ManuallyDisabled",
+            DeletionReason::UserDeleted => "UserDeleted",
+            DeletionReason::AccessRevoked => "AccessRevoked",
+        }
+    }
+}
+
+/// The message sent to the link manager SQS queue.
 #[derive(Debug, Serialize, Deserialize)]
-pub enum LinkManagerOperation {
+#[serde(tag = "operation")]
+pub enum LinkManagerMessage {
     /// Triggers a contact sync and refreshes the Gmail watch subscription to continue receiving
     /// inbox notifications for the user.
-    Refresh,
-    /// Delete the link from the database.
-    Delete,
+    Refresh { link_id: Uuid },
+    /// Delete a single link from the database.
+    DeleteLink {
+        link_id: Uuid,
+        deletion_reason: DeletionReason,
+    },
+    /// Delete all links for a user, identified by fusionauth_user_id.
+    DeleteUser { fusionauth_user_id: String },
 }
 
 /// The message we send from the email_scheduled_handler lambda to the service via SQS to trigger

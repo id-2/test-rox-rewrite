@@ -1,12 +1,15 @@
 import { useGlobalNotificationSource } from '@app/component/GlobalAppState';
-import { useSplitPanelOrThrow } from '@app/component/split-layout/layoutUtils';
+import { makeMarkDoneAction } from '@app/component/next-soup/actions';
+import { useMaybeSoup } from '@app/component/next-soup/soup-context';
 import { URL_PARAMS } from '@block-email/constants';
+import { convertContactInfoToEmailRecipient } from '@block-email/util/recipientConversion';
 import {
   getPermissions,
   hasPermissions,
   Permissions,
 } from '@core/component/SharePermissions';
 import { toast } from '@core/component/Toast/Toast';
+import { useEmail, useUserId } from '@core/context/user';
 import { createMethodRegistration } from '@core/orchestrator';
 import { blockHandleSignal } from '@core/signal/load';
 import {
@@ -15,18 +18,20 @@ import {
   type WithCustomUserInput,
 } from '@core/user';
 import { whenSettled } from '@core/util/whenSettled';
+import { createEffectOnEntityTypeNotification } from '@notifications';
+import { queryClient } from '@queries/client';
+import { emailKeys } from '@queries/email/keys';
 import {
-  createEffectOnEntityTypeNotification,
-  isNewEmail,
-} from '@notifications';
-import {
+  blockSenderWithToast,
+  markSenderNoiseWithToast,
+  markSenderSignalWithToast,
   useArchiveThreadMutation,
   useThreadQuery,
 } from '@queries/email/thread';
 import type {
-  APIThread,
+  ApiMessage,
+  ApiThread,
   ContactInfo,
-  MessageWithBodyReplyless,
 } from '@service-email/generated/schemas';
 import { useSearchParams } from '@solidjs/router';
 import {
@@ -36,12 +41,24 @@ import {
   createMemo,
   createSignal,
   type FlowProps,
+  onCleanup,
   Suspense,
   untrack,
   useContext,
 } from 'solid-js';
 import { createStore } from 'solid-js/store';
 
+/**
+ * Tracks thread IDs that had a draft saved since the last query fetch.
+ * When the EmailProvider unmounts, threads in this set have their query
+ * cache cleared so the next visit fetches fresh data (with the draft).
+ * This avoids touching the active query during draft save, which would
+ * trigger Suspense DOM detach and reset scroll position.
+ */
+const draftSavedThreadIds = new Set<string>();
+export function markThreadDraftSaved(threadId: string) {
+  draftSavedThreadIds.add(threadId);
+}
 export type EmailRecipient = WithCustomUserInput<'user' | 'contact'>;
 
 export type EmailContextValues = {
@@ -54,16 +71,14 @@ export type EmailContextValues = {
   onRecipientsChange: (items: EmailRecipient[]) => void;
 
   drafts: {
-    getDraftForMessage: (
-      messageDbID: string
-    ) => MessageWithBodyReplyless | undefined;
+    getDraftForMessage: (messageDbID: string) => ApiMessage | undefined;
     deleteDraftForMessage: (messageDbID: string) => void;
     initialDraftsSettled: Accessor<boolean>;
   };
 
   messages: {
-    unfiltered: Accessor<MessageWithBodyReplyless[]>;
-    list: Accessor<MessageWithBodyReplyless[]>;
+    unfiltered: Accessor<ApiMessage[]>;
+    list: Accessor<ApiMessage[]>;
     targetMessageID: Accessor<string | undefined>;
     setTargetMessageID: (id: string | undefined) => void;
     focusedID: Accessor<string | undefined>;
@@ -73,8 +88,10 @@ export type EmailContextValues = {
     isBodyExpanded: (id: string) => boolean;
     replyingToMessageId: Accessor<string | undefined>;
     setReplyingToMessageId: (id: string | undefined) => void;
+    bottomReplyOpen: Accessor<boolean>;
+    setBottomReplyOpen: (open: boolean) => void;
   };
-  thread: Accessor<APIThread | undefined>;
+  thread: Accessor<ApiThread | undefined>;
   permissions: Accessor<{
     type: Permissions;
     isOwner: boolean;
@@ -88,6 +105,9 @@ export type EmailContextValues = {
   };
 
   archiveThread: () => boolean;
+  blockSender: () => boolean;
+  markSenderSignal: () => boolean;
+  markSenderNoise: () => boolean;
   initialLoadComplete: Accessor<boolean>;
   onInitialDataLoad: (callback: () => boolean) => void;
 };
@@ -101,8 +121,25 @@ export function EmailProvider(props: FlowProps<{ threadID: string }>) {
       select(data) {
         const messages = data.pages.flatMap((t) => t.messages);
 
+        // Sort all messages by recency
+        messages.sort((a, b) => {
+          if (a.internal_date_ts && b.internal_date_ts) {
+            return (
+              new Date(a.internal_date_ts).getTime() -
+              new Date(b.internal_date_ts).getTime()
+            );
+          }
+          // Below is fallback for when internal_date_ts is not set
+          else if (a.sent_at && b.sent_at) {
+            return (
+              new Date(a.sent_at).getTime() - new Date(b.sent_at).getTime()
+            );
+          }
+          return 0;
+        });
+
         const filtered = [];
-        const messageDraftMap: Record<string, MessageWithBodyReplyless> = {};
+        const messageDraftMap: Record<string, ApiMessage> = {};
 
         for (const message of messages) {
           if (!message.is_draft) {
@@ -121,22 +158,6 @@ export function EmailProvider(props: FlowProps<{ threadID: string }>) {
           messageDraftMap[replyingToId] = message;
         }
 
-        filtered.sort((a, b) => {
-          if (a.internal_date_ts && b.internal_date_ts) {
-            return (
-              new Date(a.internal_date_ts).getTime() -
-              new Date(b.internal_date_ts).getTime()
-            );
-          }
-          // Below is fallback for when internal_date_ts is not set
-          else if (a.sent_at && b.sent_at) {
-            return (
-              new Date(a.sent_at).getTime() - new Date(b.sent_at).getTime()
-            );
-          }
-          return 0;
-        });
-
         return {
           ...data.pages[0],
           messages: messages,
@@ -153,9 +174,9 @@ export function EmailProvider(props: FlowProps<{ threadID: string }>) {
     notificationSource,
     'email',
     (notification) => {
-      if (!isNewEmail(notification)) return;
-      const notificationThreadId = notification.notificationMetadata.threadId;
-      if (notificationThreadId === threadQuery.data?.db_id) {
+      const meta = notification.notification_metadata;
+      if (meta.tag !== 'new_email') return;
+      if (meta.content.threadId === threadQuery.data?.db_id) {
         threadQuery.refetch();
       }
     }
@@ -163,6 +184,7 @@ export function EmailProvider(props: FlowProps<{ threadID: string }>) {
 
   const [focusedMessageId, setFocusedMessageId] = createSignal<string>();
   const [replyingToMessageId, setReplyingToMessageId] = createSignal<string>();
+  const [bottomReplyOpen, setBottomReplyOpen] = createSignal(false);
   const [expandedMessageBodyIds, setExpandedMessageBodyIds] = createStore<
     Record<string, boolean>
   >({});
@@ -196,7 +218,7 @@ export function EmailProvider(props: FlowProps<{ threadID: string }>) {
   });
 
   const [messageDraftMap, setMessageDraftMap] = createStore<
-    Record<string, MessageWithBodyReplyless | undefined>
+    Record<string, ApiMessage | undefined>
   >({});
 
   const deleteDraftForMessage = (messageID: string) => {
@@ -250,7 +272,12 @@ export function EmailProvider(props: FlowProps<{ threadID: string }>) {
     const optionsMap = new Map<string, EmailRecipient>();
 
     for (const contact of contacts()) {
-      const mapped = recipientEntityMapper('user')(contact);
+      const mapped = recipientEntityMapper('contact')({
+        type: 'extracted',
+        email: contact.email,
+        id: contact.id,
+        name: contact.name,
+      });
       optionsMap.set(mapped.data.email, mapped);
     }
 
@@ -275,11 +302,7 @@ export function EmailProvider(props: FlowProps<{ threadID: string }>) {
       });
 
       for (const value of seen.values()) {
-        const mapped = recipientEntityMapper('contact')({
-          ...value,
-          type: 'extracted',
-          id: value.email,
-        });
+        const mapped = convertContactInfoToEmailRecipient(value);
         optionsMap.set(mapped.data.email, mapped);
       }
     }
@@ -292,12 +315,14 @@ export function EmailProvider(props: FlowProps<{ threadID: string }>) {
     return Array.from(optionsMap.values());
   };
 
-  const {
-    soupContext: {
-      entitiesSignal: [entities],
-      actionRegistry,
-    },
-  } = useSplitPanelOrThrow();
+  const soup = useMaybeSoup();
+
+  const userId = useUserId();
+
+  const markAsDoneAction = makeMarkDoneAction({
+    notificationSource: () => notificationSource,
+    userId,
+  });
 
   const archiveMutation = useArchiveThreadMutation({
     onError: () => {
@@ -317,12 +342,14 @@ export function EmailProvider(props: FlowProps<{ threadID: string }>) {
 
     if (!props) return false;
 
-    const selectedEntity = entities()?.find(
-      (entity) => entity.id === thread.db_id
-    );
+    const selectedRow = soup?.items.get(thread.db_id);
 
-    if (selectedEntity) {
-      actionRegistry.execute('mark_as_done', selectedEntity);
+    if (selectedRow) {
+      if (soup) {
+        markAsDoneAction.executeWithSoup([selectedRow.original], soup);
+      } else {
+        markAsDoneAction.execute([selectedRow.original]);
+      }
     } else {
       archiveMutation.mutate({
         threadId: thread.db_id,
@@ -330,6 +357,51 @@ export function EmailProvider(props: FlowProps<{ threadID: string }>) {
       });
     }
 
+    return true;
+  };
+
+  const currentUserEmail = useEmail();
+
+  const blockSender = () => {
+    const thread = threadQuery.data;
+    if (!thread?.messages?.length) return false;
+
+    const userEmail = currentUserEmail()?.toLowerCase();
+    const senderEmail = thread.messages.find(
+      (m) =>
+        m.from?.email &&
+        (!userEmail || m.from.email.toLowerCase() !== userEmail)
+    )?.from?.email;
+
+    if (!senderEmail) return false;
+
+    blockSenderWithToast(senderEmail);
+    return true;
+  };
+
+  const getSenderEmail = (): string | undefined => {
+    const thread = threadQuery.data;
+    if (!thread?.messages?.length) return undefined;
+
+    const userEmail = currentUserEmail()?.toLowerCase();
+    return thread.messages.find(
+      (m) =>
+        m.from?.email &&
+        (!userEmail || m.from.email.toLowerCase() !== userEmail)
+    )?.from?.email;
+  };
+
+  const markSenderSignal = () => {
+    const senderEmail = getSenderEmail();
+    if (!senderEmail) return false;
+    markSenderSignalWithToast(senderEmail);
+    return true;
+  };
+
+  const markSenderNoise = () => {
+    const senderEmail = getSenderEmail();
+    if (!senderEmail) return false;
+    markSenderNoiseWithToast(senderEmail);
     return true;
   };
 
@@ -398,6 +470,49 @@ export function EmailProvider(props: FlowProps<{ threadID: string }>) {
     });
   };
 
+  const onExpandMessageBody = (messageID: string, expanded: boolean) => {
+    const listContainer = messagesListRef();
+
+    const lastScrollPosition = listContainer?.scrollTop;
+    const lastScrollHeight = listContainer?.scrollHeight;
+
+    setExpandedMessageBodyIds(messageID, expanded);
+
+    if (
+      !listContainer ||
+      lastScrollPosition == null ||
+      lastScrollHeight == null
+    )
+      return;
+
+    // Maintain the scroll position when expansion changes
+    queueMicrotask(() => {
+      const lastPos = lastScrollHeight + lastScrollPosition;
+      const currentPos = listContainer.scrollHeight + listContainer.scrollTop;
+
+      // List is reversed, we need a negative value to maintain scroll
+      // position
+      const diff = lastPos - currentPos;
+
+      messagesListRef()?.scrollBy({ top: diff });
+    });
+  };
+
+  // When the provider unmounts (user navigates away), clear the thread query
+  // cache if a draft was saved during this session. This ensures the next visit
+  // fetches fresh data from the server (which includes the saved draft).
+  // We can't invalidate/refetch while mounted because any query state change
+  // triggers SolidQuery's createClientSubscriber → Resource.refetch() → Suspense
+  // DOM detach, which resets scroll position.
+  onCleanup(() => {
+    if (draftSavedThreadIds.has(props.threadID)) {
+      draftSavedThreadIds.delete(props.threadID);
+      queryClient.removeQueries({
+        queryKey: emailKeys.threadMessages(props.threadID).queryKey,
+      });
+    }
+  });
+
   return (
     <Suspense>
       <EmailContext.Provider
@@ -408,12 +523,16 @@ export function EmailProvider(props: FlowProps<{ threadID: string }>) {
           recipientOptions: createMemo(getRecipientOptions),
           onRecipientsChange,
           archiveThread,
+          blockSender,
+          markSenderSignal,
+          markSenderNoise,
           messagesContainerRef,
           messagesListRef,
           query: {
             hasMore: () => threadQuery.hasNextPage ?? false,
             fetchNextPage: threadQuery.fetchNextPage,
-            isFetching: () => threadQuery.isFetching,
+            isFetching: () =>
+              threadQuery.isLoading || threadQuery.isFetchingNextPage,
             refetch: threadQuery.refetch,
           },
           drafts: {
@@ -429,11 +548,12 @@ export function EmailProvider(props: FlowProps<{ threadID: string }>) {
             list: createMemo(() => threadQuery.data?.filtered ?? []),
             unfiltered: createMemo(() => threadQuery.data?.messages ?? []),
             expandedBodyIds: expandedMessageBodyIds,
-            setExpandedBodyId: (id: string, expanded: boolean) =>
-              setExpandedMessageBodyIds(id, expanded),
+            setExpandedBodyId: onExpandMessageBody,
             isBodyExpanded: (id: string) => expandedMessageBodyIds[id] ?? false,
             replyingToMessageId,
             setReplyingToMessageId,
+            bottomReplyOpen,
+            setBottomReplyOpen,
           },
           permissions: createMemo(() => {
             const perms = getPermissions(threadQuery.data?.access_level);
@@ -458,4 +578,8 @@ export function useEmailContext() {
     throw new Error('useEmailContext must be used within an EmailProvider');
   }
   return ctx;
+}
+
+export function useMaybeEmailContext() {
+  return useContext(EmailContext);
 }

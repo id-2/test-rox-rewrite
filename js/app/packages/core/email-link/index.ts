@@ -1,3 +1,4 @@
+import { ROUTER_BASE_CONCAT } from '@app/constants/routerBase';
 import { updateUserAuth } from '@core/auth';
 import {
   authenticateWithEmailPermissions,
@@ -5,10 +6,10 @@ import {
 } from '@core/auth/channel';
 import { openEmailAuthPopup } from '@core/auth/email';
 import { isErr } from '@core/util/maybeResult';
+import { invalidateUserInfo } from '@queries/auth/user-info';
 import { invalidateEmailLinks, useEmailLinksQuery } from '@queries/email/link';
 import { emailClient } from '@service-email/client';
 import type { ListLinksResponse } from '@service-email/generated/schemas';
-import { updateUserInfo } from '@service-gql/client';
 import type { UseQueryResult } from '@tanstack/solid-query';
 import { err, okAsync, ResultAsync } from 'neverthrow';
 import { createMemo, createSignal } from 'solid-js';
@@ -115,10 +116,24 @@ function disconnectEmail(): ResultAsync<void, 'failed-to-disconnect'> {
 function connectEmail(): ResultAsync<void, TimeoutError> {
   openEmailAuthPopup({
     idpName: 'google_gmail',
-    returnPath: '/app/login/popup/success',
+    returnPath: `${ROUTER_BASE_CONCAT}login/popup/success`,
   });
 
   return authenticateWithEmailPermissions();
+}
+
+/**
+ * Initializes email syncing, starts polling, and invalidates relevant queries.
+ * Unlike useEmailLinks().initEmailLink, this does not require SolidJS context.
+ */
+export function initAndStartEmailSync() {
+  const invalidations = async () => {
+    invalidateEmailLinks();
+    await updateUserAuth();
+    await invalidateUserInfo();
+  };
+
+  return initEmailLink().map(startEmailPolling).map(invalidations);
 }
 
 /**
@@ -128,7 +143,7 @@ export function useEmailLinks() {
   const invalidations = async () => {
     invalidateEmailLinks();
     await updateUserAuth();
-    await updateUserInfo();
+    await invalidateUserInfo();
   };
 
   const query = useEmailLinksQuery();

@@ -1,0 +1,50 @@
+import Spinner from '@phosphor-icons/core/bold/spinner-gap-bold.svg?component-solid';
+import { Button, cn, Panel } from '@ui';
+import { type Accessor, type JSX, Show } from 'solid-js';
+
+export function AttachmentSection(props: {
+  contentClass?: string;
+  children: JSX.Element;
+  action?: JSX.Element;
+  class?: string;
+  label: string;
+}) {
+  return (
+    <Panel depth={2} class={cn('h-auto', props.class)}>
+      <Panel.Header class="justify-between">
+        <h3 class="text-sm font-medium text-ink">{props.label}</h3>
+        <div class="shrink-0">{props.action}</div>
+      </Panel.Header>
+      <Panel.Body class={cn('p-3', props.contentClass)}>
+        {props.children}
+      </Panel.Body>
+    </Panel>
+  );
+}
+
+export function LoadMoreButton(props: {
+  onLoadMore: () => void;
+  isFetching: Accessor<boolean>;
+}) {
+  return (
+    <Button
+      variant="ghost"
+      size="sm"
+      class="w-full"
+      onClick={() => props.onLoadMore()}
+      disabled={props.isFetching()}
+    >
+      <Show
+        when={!props.isFetching()}
+        fallback={
+          <>
+            <Spinner class="size-3.5 animate-spin" />
+            Loading...
+          </>
+        }
+      >
+        Load more
+      </Show>
+    </Button>
+  );
+}

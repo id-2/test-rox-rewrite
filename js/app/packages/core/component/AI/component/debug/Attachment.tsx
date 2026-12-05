@@ -1,17 +1,9 @@
-import type {
-  Attachment,
-  CreateAndSend,
-  MessageStream,
-  Model,
-  Send,
-} from '@core/component/AI/types';
-import { DeprecatedTextButton } from '@core/component/DeprecatedTextButton';
+import type { Attachment, Model } from '@core/component/AI/types';
 import { isErr } from '@core/util/maybeResult';
-import { getMacroApiToken } from '@service-auth/fetch';
-import {
-  cognitionApiServiceClient,
-  cognitionWebsocketServiceClient,
-} from '@service-cognition/client';
+import { cognitionApiServiceClient } from '@service-cognition/client';
+import type { ChatMessageStream } from '@service-connection/stream';
+import { subscribe } from '@service-connection/stream';
+import { Button } from '@ui';
 import type { Accessor, JSXElement } from 'solid-js';
 import { createEffect, createSignal, For, Match, Show, Switch } from 'solid-js';
 import { Dynamic } from 'solid-js/web';
@@ -110,19 +102,19 @@ export default function DebugAttachments() {
   }
 
   const sendAll = () => {
-    sends.forEach((send: () => void) => send());
+    sends.forEach((send: () => void) => {
+      send();
+    });
   };
 
   return (
-    <div class="h-full w-full overflow-auto py-2">
-      <div class="flex flex-1 justify-center w-full ">
+    <div class="size-full overflow-auto py-2">
+      <div class="flex flex-1 justify-center w-full">
         <div class="w-4/5 grid grid-cols-2 border border-accent divide-accent divide-y divide-x">
           <Item>
-            <DeprecatedTextButton
-              theme="accent"
-              text="Send All"
-              onClick={sendAll}
-            />
+            <Button variant="active" onClick={sendAll}>
+              Send All
+            </Button>
           </Item>
           <For each={components}>
             {(component) => <Dynamic component={component} />}
@@ -139,32 +131,32 @@ type SimpleRequest = {
   model: Model;
 };
 
-async function request(simple: SimpleRequest): Promise<CreateAndSend> {
-  const token = await getMacroApiToken();
+type SendResult = { type: 'ok'; stream: ChatMessageStream } | { type: 'error' };
+
+async function sendRequest(simple: SimpleRequest): Promise<SendResult> {
+  const response = await cognitionApiServiceClient.sendStreamChatMessage({
+    content: simple.userRequest,
+    model: simple.model,
+    attachments: simple.attachments.length > 0 ? simple.attachments : undefined,
+  });
+  if (isErr(response)) {
+    return { type: 'error' };
+  }
+  const [, { stream_id, chat_id }] = response;
+  const connectionStream = subscribe('chat', chat_id, stream_id);
+  if (!connectionStream) {
+    return { type: 'error' };
+  }
   return {
-    type: 'createAndSend',
-    request: {},
-    call: async () => {
-      const createResponse = await cognitionApiServiceClient.createChat({});
-      if (isErr(createResponse)) {
-        return { type: 'error' };
-      }
-      const [, { id: chatId }] = createResponse;
-      const request: Send['request'] = {
-        chat_id: chatId,
-        content: simple.userRequest,
-        model: simple.model,
-        token: token,
-        attachments: simple.attachments,
-      };
-      const send: Send = {
-        type: 'send',
-        chat_id: chatId,
-        request: request,
-        call: (): MessageStream =>
-          cognitionWebsocketServiceClient.sendStreamChatMessage(request),
-      };
-      return send;
+    type: 'ok',
+    stream: {
+      data: connectionStream.data,
+      isDone: connectionStream.isDone,
+      id: () => ({
+        stream_id,
+        entity_id: chat_id,
+        entity_type: 'chat',
+      }),
     },
   };
 }
@@ -173,14 +165,10 @@ function useDebugChatRequest(args: { request: SimpleRequest; label: string }): {
   sendRequest: () => void;
   Debugger: () => JSXElement;
 } {
-  const r = () => {
-    return request(args.request);
-  };
   const [send, setSend] = createSignal(0);
   const component = () => (
     <RequestDebugger
       label={args.label}
-      request={r}
       simpleRequest={args.request}
       go={send}
     />
@@ -193,26 +181,23 @@ function useDebugChatRequest(args: { request: SimpleRequest; label: string }): {
 
 function RequestDebugger(props: {
   label: string;
-  request: () => Promise<CreateAndSend>;
   simpleRequest: SimpleRequest;
   go: Accessor<number>;
 }) {
   const [chatCreated, setCreated] = createSignal(false);
-  const [stream, setStream] = createSignal<MessageStream>();
+  const [stream, setStream] = createSignal<ChatMessageStream>();
 
   const makeRequest = async () => {
     setCreated(false);
     setStream();
 
-    const request = await props.request();
-    const sendRequest = await request.call();
-    if ('type' in sendRequest && sendRequest.type === 'error') {
+    const result = await sendRequest(props.simpleRequest);
+    if (result.type === 'error') {
       return;
     }
 
-    const stream = sendRequest.call();
     setCreated(true);
-    setStream(stream);
+    setStream(result.stream);
   };
 
   createEffect(() => {
@@ -220,14 +205,15 @@ function RequestDebugger(props: {
   });
 
   return (
-    <Item label={props.label} col class="max-h-[600px] overflow-y-auto">
-      <DeprecatedTextButton
-        text="Send"
-        theme="accent"
+    <Item label={props.label} col class="max-h-150 overflow-y-auto">
+      <Button
+        variant="active"
         onClick={() => {
           makeRequest();
         }}
-      />
+      >
+        Send
+      </Button>
       <div class="border border-edge font-mono p-2">
         <div class="text-accent italic">{props.simpleRequest.userRequest}</div>
         <div>

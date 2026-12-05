@@ -1,11 +1,10 @@
 import { useGlobalBlockOrchestrator } from '@app/component/GlobalAppState';
 import { useSplitLayout } from '@app/component/split-layout/layout';
-import { withAnalytics } from '@coparse/analytics';
-import { TrackingEvents } from '@coparse/analytics/src/types/TrackingEvents';
-import { useChannelsContext } from '@core/component/ChannelsProvider';
+import { URL_PARAMS as CHANNEL_PARAMS } from '@block-channel/constants';
 import { toast } from '@core/component/Toast/Toast';
-import { refetchContacts } from '@core/user/contactService';
+import { invalidateContacts } from '@core/user/contactService';
 import { isErr } from '@core/util/maybeResult';
+import { invalidateListChannels } from '@queries/channel/channels';
 import { commsServiceClient, type IdResponse } from '@service-comms/client';
 import type {
   NewAttachment,
@@ -35,8 +34,6 @@ export type SendToChannelArgs = SendContent & {
 };
 
 export function useSendMessageToPeople() {
-  const { track } = withAnalytics();
-  const channelsContext = useChannelsContext();
   const { replaceSplit } = useSplitLayout();
   const orchestrator = useGlobalBlockOrchestrator();
 
@@ -64,8 +61,8 @@ export function useSendMessageToPeople() {
 
     const messageResponse = message.at(1) as IdResponse;
 
-    channelsContext.refetchChannels();
-    refetchContacts();
+    invalidateListChannels();
+    invalidateContacts();
 
     const navigateToChannel = async () => {
       replaceSplit({
@@ -77,7 +74,7 @@ export function useSendMessageToPeople() {
       });
       const handle = await orchestrator.getBlockHandle(channelId);
       await handle?.goToLocationFromParams({
-        message_id: messageResponse.id,
+        [CHANNEL_PARAMS.message]: messageResponse.id,
       });
     };
 
@@ -104,13 +101,6 @@ export function useSendMessageToPeople() {
       return;
     }
 
-    if (result?.at(1)?.action === 'create') {
-      track(TrackingEvents.BLOCKCHANNEL.CHANNEL.CREATE);
-    }
-
-    track(TrackingEvents.BLOCKCHANNEL.MESSAGE.SEND, {
-      fromNewMessageModal: true,
-    });
     return sendAndNavigateToChannel(
       result[1].channel_id,
       args.content,
@@ -121,9 +111,6 @@ export function useSendMessageToPeople() {
   }
 
   async function sendToChannel(args: SendToChannelArgs) {
-    track(TrackingEvents.BLOCKCHANNEL.MESSAGE.SEND, {
-      fromNewMessageModal: true,
-    });
     return sendAndNavigateToChannel(
       args.channelId,
       args.content,

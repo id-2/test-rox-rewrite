@@ -4,6 +4,7 @@ import {
 } from '@block-pdf/store/comments/commentStore';
 import { createBlockSignal } from '@core/block';
 import { createCallback } from '@solid-primitives/rootless';
+import { cn } from '@ui';
 import {
   createMemo,
   type JSX,
@@ -260,7 +261,10 @@ export function UserHighlight(props: VoidProps<IHighlightObj>) {
   return (
     <div
       ref={highlightRef}
-      class={`absolute ${props.threadId ? 'z-placeable' : 'z-user-highlight'}`}
+      class={cn(
+        'absolute',
+        props.threadId ? 'z-placeable' : 'z-user-highlight'
+      )}
       style={{
         left: `${props.left}px`,
         top: `${props.top}px`,
@@ -271,7 +275,7 @@ export function UserHighlight(props: VoidProps<IHighlightObj>) {
       data-highlight-id={props.highlightId}
     >
       <div
-        class="relative top-0 left-0 w-full h-full cursor-default"
+        class="relative top-0 left-0 size-full cursor-default"
         style={{
           'background-color': Color.toRgbaString(alphaColor()),
           outline:
@@ -283,7 +287,10 @@ export function UserHighlight(props: VoidProps<IHighlightObj>) {
       >
         <div
           ref={textRef}
-          class={`absolute inset-0 overflow-hidden whitespace-pre-wrap opacity-0 pointer-events-none ${props.isActive ? 'select-text' : 'select-none'}`}
+          class={cn(
+            'absolute inset-0 overflow-hidden whitespace-pre-wrap opacity-0 pointer-events-none',
+            props.isActive ? 'select-text' : 'select-none'
+          )}
         />
       </div>
     </div>

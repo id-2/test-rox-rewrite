@@ -172,6 +172,9 @@ export class ConvertService extends pulumi.ComponentResource {
         imagePath: BASE_PATH,
         dockerfile: 'Dockerfile.convert_service',
         platform,
+        buildArgs: {
+          SERVICE_NAME: 'convert_service',
+        },
         tags: this.tags,
       },
       { parent: this }
@@ -236,7 +239,7 @@ export class ConvertService extends pulumi.ComponentResource {
                   Name: 'datadog',
                   Host: 'http-intake.logs.us5.datadoghq.com',
                   apikey: DATADOG_API_KEY,
-                  dd_service: `convert-service-${stack}`,
+                  dd_service: 'convert-service',
                   dd_source: 'fargate',
                   dd_tags: `project:cloudstorage, env:${stack}`,
                   provider: 'ecs',
