@@ -14,7 +14,7 @@ jobs:
     outputs:
       should_run: ${{ steps.filter.outputs.should_run }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - uses: dorny/paths-filter@v3
         id: filter
         with:
@@ -33,7 +33,7 @@ jobs:
       RUSTDOCFLAGS: "-Dwarnings"
       SQLX_OFFLINE: true
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - uses: ./.github/actions/setup-rust
       - name: fmt
         run: |
@@ -59,8 +59,13 @@ jobs:
           - 5432:5432
         # needed because the postgres container does not provide a healthcheck
         options: --health-cmd pg_isready --health-interval 10s --health-timeout 5s --health-retries 5
+      redis:
+        image: redis:7
+        ports:
+          - 6379:6379
+        options: --health-cmd "redis-cli ping" --health-interval 10s --health-timeout 5s --health-retries 5
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - uses: ./.github/actions/setup-rust
       - uses: actions/cache@v4
         with:
@@ -74,9 +79,9 @@ jobs:
             ${{ runner.os }}-cargo-
       - name: install dependencies
         run: |
-          command -v just || cargo install just
-          command -v sqlx || cargo install sqlx-cli
-          command -v cargo-nextest || cargo install cargo-nextest
+          command -v just || cargo install just --locked
+          command -v sqlx || cargo install sqlx-cli --locked
+          command -v cargo-nextest || cargo install cargo-nextest --locked
       - name: prepare tests
         run: |
           just rust/cloud-storage/setup_test_envs
@@ -104,9 +109,10 @@ jobs:
       deleted_item_poller: ${{ steps.changes.outputs.deleted_item_poller }}
       email_refresh_handler: ${{ steps.changes.outputs.email_refresh_handler }}
       email_scheduled_handler: ${{ steps.changes.outputs.email_scheduled_handler }}
+      email_sfs_delete_handler: ${{ steps.changes.outputs.email_sfs_delete_handler }}
       user_link_cleanup_handler: ${{ steps.changes.outputs.user_link_cleanup_handler }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - uses: whutchinson98/diff-checker-action@v1.0.2
         id: changes
         with:
@@ -125,6 +131,7 @@ jobs:
             deleted_item_poller: ./rust/cloud-storage/deleted_item_poller/*
             email_refresh_handler: ./rust/cloud-storage/email_refresh_handler/*
             email_scheduled_handler: ./rust/cloud-storage/email_scheduled_handler/*
+            email_sfs_delete_handler: ./rust/cloud-storage/email_sfs_delete_handler/*
             user_link_cleanup_handler: ./rust/cloud-storage/user_link_cleanup_handler/*
             lambda_aggregate_frecency: ./rust/cloud-storage/lambda_aggregate_frecency/*
 
@@ -150,6 +157,7 @@ jobs:
           - service: deleted_item_poller
           - service: email_refresh_handler
           - service: email_scheduled_handler
+          - service: email_sfs_delete_handler
           - service: user_link_cleanup_handler
     steps:
       - name: setup env var
@@ -157,7 +165,7 @@ jobs:
         run: |
           echo "Check for ${{ matrix.service }}"
           echo "SHOULD_RUN=${{ needs.diff-check.outputs[matrix.service] }}" >> $GITHUB_ENV
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         if: env.SHOULD_RUN == 'true'
       - name: check if lambda is built
         if: env.SHOULD_RUN == 'true'
@@ -169,11 +177,28 @@ jobs:
             exit 1
           fi
 
+  check-no-bootstrap-deletions:
+    needs: path-check
+    if: needs.path-check.outputs.should_run == 'true' && github.event.pull_request.draft == false
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - name: check for deleted bootstrap.zip files
+        run: |
+          git fetch origin ${{ github.base_ref }}
+          DELETED=$(git diff --name-only --diff-filter=D origin/${{ github.base_ref }} HEAD | grep "bootstrap\.zip" || true)
+          if [ -n "$DELETED" ]; then
+            echo "❌ bootstrap.zip files should never be deleted. The following bootstrap.zip files were removed in this PR:"
+            echo "$DELETED"
+            exit 1
+          fi
+          echo "✅ No bootstrap.zip files were deleted"
+
   # Collector job that always runs - use this as the required status check
   status-check:
     name: Cloud Storage Status Check
     if: always()
-    needs: [path-check, check, test, diff-check, check-lambdas]
+    needs: [path-check, check, test, diff-check, check-lambdas, check-no-bootstrap-deletions]
     runs-on: ubuntu-latest
     steps:
       - name: Check job results
@@ -183,13 +208,15 @@ jobs:
           echo "test: ${{ needs.test.result }}"
           echo "diff-check: ${{ needs.diff-check.result }}"
           echo "check-lambdas: ${{ needs.check-lambdas.result }}"
+          echo "check-no-bootstrap-deletions: ${{ needs.check-no-bootstrap-deletions.result }}"
 
           # Fail if any job failed (skipped and success are both OK)
           if [[ "${{ needs.path-check.result }}" == "failure" ]] || \
              [[ "${{ needs.check.result }}" == "failure" ]] || \
              [[ "${{ needs.test.result }}" == "failure" ]] || \
              [[ "${{ needs.diff-check.result }}" == "failure" ]] || \
-             [[ "${{ needs.check-lambdas.result }}" == "failure" ]]; then
+             [[ "${{ needs.check-lambdas.result }}" == "failure" ]] || \
+             [[ "${{ needs.check-no-bootstrap-deletions.result }}" == "failure" ]]; then
             echo "❌ One or more jobs failed"
             exit 1
           fi

@@ -1,4 +1,5 @@
 import { useSplitNavigationHandler } from '@core/util/useSplitNavigationHandler';
+import { openInNewSplitForMention } from '@core/util/openInNewSplit';
 import BuildingIcon from '@icon/regular/buildings.svg';
 import UserIcon from '@icon/regular/user.svg';
 import type { ContactMentionDecoratorProps } from '@lexical-core';
@@ -18,7 +19,7 @@ export function ContactMention(props: ContactMentionDecoratorProps) {
   const editor = lexicalWrapper?.editor;
   const selection = () => lexicalWrapper?.selection;
 
-  const { replaceOrInsertSplit, insertSplit } = useSplitLayout()!;
+  const { openWithSplit } = useSplitLayout()!;
 
   const [popupOpen, setPopupOpen] = createSignal(false);
   let mentionRef!: HTMLSpanElement;
@@ -32,17 +33,11 @@ export function ContactMention(props: ContactMentionDecoratorProps) {
   const openContact = (e: MouseEvent | KeyboardEvent | null) => {
     // The contactId is the email or @domain
     const contactId = encodeURIComponent(props.emailOrDomain);
-    if (e?.altKey) {
-      insertSplit({
-        type: 'contact',
-        id: contactId,
-      });
-    } else {
-      replaceOrInsertSplit({
-        type: 'contact',
-        id: contactId,
-      });
-    }
+    const inNewSplit = openInNewSplitForMention(e?.shiftKey, e != null);
+    openWithSplit(
+      { type: 'contact', id: contactId },
+      { preferNewSplit: inNewSplit }
+    );
   };
 
   const displayName = () => {

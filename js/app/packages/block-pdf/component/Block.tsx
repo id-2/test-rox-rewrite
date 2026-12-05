@@ -9,6 +9,7 @@ import { showTabBarSignal } from '@block-pdf/signal/placeables';
 import { withAnalytics } from '@coparse/analytics';
 import { useIsNestedBlock } from '@core/block';
 import { DocumentBlockContainer } from '@core/component/DocumentBlockContainer';
+import { useBlockEntityCommands } from '@app/component/next-soup/actions';
 import { blockHandleSignal, blockMetadataSignal } from '@core/signal/load';
 import { createCallback } from '@solid-primitives/rootless';
 import { debounce, leading } from '@solid-primitives/scheduled';
@@ -44,6 +45,7 @@ import {
 } from '../type/coParse';
 import { preprocess } from '../websocket/preprocess';
 import { Document } from './Document';
+import { ModalsProvider } from './ModalsProvider';
 import { Tabs } from './Tabs';
 import { TopBar } from './TopBar';
 
@@ -66,6 +68,7 @@ function onKeyPress(e: KeyboardEvent) {
 }
 
 export default function BlockPdf() {
+  useBlockEntityCommands();
   const isNestedBlock = useIsNestedBlock();
   const showTabBar = showTabBarSignal.get;
 
@@ -194,26 +197,28 @@ export default function BlockPdf() {
         onContextMenu={(e) => e.preventDefault()}
         data-tut="App"
       >
-        <Show when={!isNestedBlock}>
-          <TopBar />
-          <Show when={showTabBar()}>
-            <div class="flex px-2 justify-between min-h-11 items-center gap-2">
-              <div
-                class={`overflow-x-auto overflow-y-hidden grow customScrollbar w-0`}
-              >
-                <Tabs />
+        <ModalsProvider>
+          <Show when={!isNestedBlock}>
+            <TopBar />
+            <Show when={showTabBar()}>
+              <div class="flex px-2 justify-between min-h-11 items-center gap-2">
+                <div
+                  class={`overflow-x-auto overflow-y-hidden grow customScrollbar w-0`}
+                >
+                  <Tabs />
+                </div>
               </div>
-            </div>
+            </Show>
           </Show>
-        </Show>
-        <div
-          class="flex h-full w-full relative justify-end overflow-visible z-main-view-layout"
-          id="main-view"
-        >
-          {/* {ENABLE_VIEWER_SIDE_PANEL && <ViewerNavStack />} */}
-          <Document />
-          {/* <CustomCursor /> */}
-        </div>
+          <div
+            class="flex h-full w-full relative justify-end overflow-visible z-main-view-layout"
+            id="main-view"
+          >
+            {/* {ENABLE_VIEWER_SIDE_PANEL && <ViewerNavStack />} */}
+            <Document />
+            {/* <CustomCursor /> */}
+          </div>
+        </ModalsProvider>
       </div>
     </DocumentBlockContainer>
   );

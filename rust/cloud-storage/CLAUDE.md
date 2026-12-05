@@ -41,8 +41,7 @@ from the cloud-storage folder.
 The system uses multiple databases:
 
 - **MacroDB**: Main PostgreSQL database for documents, users, projects, Communication data (messages, channels,
-  participants), Email threads, messages, and metadata
-- **NotificationDB**: Notification preferences and history
+  participants), Email threads, messages, metadata, and notification preferences/history
 - **ContactsDB**: User connections and contacts
 
 External storage includes S3 for document files, Redis for caching, OpenSearch for search indexing, and DynamoDB for
@@ -50,18 +49,11 @@ connection tracking.
 
 ### MacroDB Schema Changes
 
-The schema for MacroDB is defined in `macro-api/database/schema.prisma` Prisma schema file.
-After making changes to the schema, run `just create-migration` from the `macro-api/database` folder to generate a
-migration file.
-You will need to supply a name for the migration as an argument to the command. This will apply the migration to the
-locally running database.
-Afterwards, run `just setup_macrodb` in `macro-api/cloud-storage` and `just prepare_db` in
-`macro-api/cloud-storage/macro_db_client`
-to update the .sqlx and migrations directory for Rust macro_db_client.
+DB migration files are located in `rust/cloud-storage/macro_db_client`. Use the `/dump-schema` skill to dump the current Postgres schema for reference.
 If you are still getting migration errors after running `just setup_macrodb`, you may need to run `just force_drop_db`
 in `macro-api/cloud-storage/macro_db_client` to drop the database and re-create it
-with `just setup_macrodb` in `macro-api/cloud-storage`. Remember that when you are reading the database columsn, the
-names are camelCased and not snake_cased (refer to the `schema.prisma` file for the actual column names).
+with `just setup_macrodb` in `macro-api/cloud-storage`. Remember that when you are reading the database columns, the
+names are camelCased and not snake_cased (use `/dump-schema` or check the migration files for actual column names).
 So you need to cast as the snake_cased version of the column name when reading from the database. E.g.
 `SELECT "userId" as "user_id" FROM "UserInsights"`.
 Any time you make changes to the SQL code in rust, you need to run `just prepare_db` in
@@ -91,12 +83,17 @@ just initialize_dbs          # Initialize all databases
 just test                    # Run tests
 ```
 
+### Pre Commit
+```bash
+cargo fmt                   # format
+just clippy                 # extra lints / best practices
+```
+
 ### Database Management
 
 ```bash
 just setup_macrodb           # Setup main database
 just setup_commsdb           # Setup communications database
-just setup_notificationdb   # Setup notifications database
 just setup_emaildb           # Setup email database
 just setup_contactsdb        # Setup contacts database
 ```
@@ -252,6 +249,8 @@ The migration included comprehensive indexes:
 
 - Add `#![deny(missing_docs)]` to `lib.rs` in new crates to enforce documentation on all public items
 - This ensures all public functions, structs, enums, and modules have documentation comments
+- Do not use `ignore` to except code blocks from doc tests unless explicitely directed
+
 
 ### Test File Organization
 
@@ -261,15 +260,18 @@ Place tests in a separate `test.rs` file within the same module directory, rathe
 - Implementation: `foo/mod.rs` or `foo.rs`
 - Tests: `foo/test.rs`
 
+Note: You do NOT need to convert a file module (`foo.rs`) into a directory module (`foo/mod.rs`) to add tests.
+Rust supports `foo.rs` alongside a `foo/` directory — just create `foo/test.rs` and it works as a submodule of `foo.rs`.
+
 **Example structure:**
 ```
 src/
+  user.rs       # Contains: mod test;  (with #[cfg(test)]) + implementation
   user/
-    mod.rs      # Contains: mod test;  (with #[cfg(test)])
     test.rs     # Contains: use super::*; and test functions
 ```
 
-**In `mod.rs`:**
+**In `user.rs`:**
 ```rust
 #[cfg(test)]
 mod test;
@@ -291,9 +293,10 @@ This keeps implementation files focused and makes tests easier to locate and mai
 
 ### Tracing
 
-- Include `err` when adding the `tracing::instrument` attribute to functions. Never include `level = "info"`.
+- Include `err` when adding the `tracing::instrument` attribute to functions that return `Result`. Do not include `err` on functions that return `Option`, `()`, or other non-`Result` types. Never include `level = "info"`.
 - When including an error with a log, include it like so: `tracing::error!(error=?e, "error msg");`
 don't inject it directly into the error message.
+- Prefer using `.inspect_err` instead of `if let Err(e)` in order to do logging.
 
 ## Development Memories
 

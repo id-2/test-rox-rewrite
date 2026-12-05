@@ -21,6 +21,7 @@ import {
   createEffect,
   createMemo,
   createSignal,
+  on,
   onCleanup,
   onMount,
   Show,
@@ -244,14 +245,16 @@ export function MarkdownImage(props: ImageDecoratorProps) {
   });
 
   const debouncedScale = debouncedDependent(scale, 60);
-  createEffect(() => {
-    editor()?.update(() => {
-      const node = $getNodeByKey(props.key);
-      if (node && $isImageNode(node)) {
-        node.setScale(debouncedScale(), false);
-      }
-    });
-  });
+  createEffect(
+    on(debouncedScale, (value) => {
+      editor()?.update(() => {
+        const node = $getNodeByKey(props.key);
+        if (node && $isImageNode(node)) {
+          node.setScale(value, false);
+        }
+      });
+    })
+  );
 
   const debouncedSetHover = debounce((state: boolean) => {
     setImageHover(state);
@@ -291,33 +294,29 @@ export function MarkdownImage(props: ImageDecoratorProps) {
           setImageHover(false);
         }}
       >
-        <Show
-          when={
-            state() === 'ok' &&
-            editor()?.isEditable() &&
-            !props.constrainedWidth &&
-            !props.constrainedHeight
-          }
-        >
+        <Show when={state() === 'ok' && editor()?.isEditable()}>
           <ResizeHandle
             scale={scale}
             setScale={setScale}
             side="left"
-            imageDims={imageDims}
+            imageDims={effectiveDims}
             containerRef={containerRef}
           />
           <ResizeHandle
             scale={scale}
             setScale={setScale}
             side="right"
-            imageDims={imageDims}
+            imageDims={effectiveDims}
             containerRef={containerRef}
           />
         </Show>
         <img
           crossorigin="anonymous"
           class="h-full object-contain"
-          draggable={false}
+          draggable={true}
+          onDragStart={(e) => {
+            e.dataTransfer?.setData('application/x-macro-internal', '1');
+          }}
           classList={{
             invisible: state() === 'loading' || state() === 'error',
           }}
@@ -338,7 +337,7 @@ export function MarkdownImage(props: ImageDecoratorProps) {
         </Show>
 
         <Show when={state() === 'loading'}>
-          <div class="absolute top-0 left-0 w-full h-full flex flex-col justify-center items-center gap-2 text-ink-extra-muted">
+          <div class="absolute top-0 left-0 w-full h-full flex flex-col justify-center items-center gap-2 text-ink-extra-muted bg-hover/50">
             <Spinner />
           </div>
         </Show>

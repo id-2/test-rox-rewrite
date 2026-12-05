@@ -7,8 +7,12 @@
 import type {
   AddDraftAttachmentRequest,
   AddDraftAttachmentResponse,
+  AddForwardedAttachmentRequest,
+  AddForwardedAttachmentResponse,
   ApiPaginatedThreadCursor,
   ArchiveThreadRequest,
+  BlockSenderRequest,
+  BlockSenderResponse,
   CancelBackfillParams,
   CreateDraftRequest,
   CreateDraftResponse,
@@ -20,10 +24,13 @@ import type {
   GetAttachmentDocumentIDResponse,
   GetAttachmentResponse,
   GetBackfillJobResponse,
+  GetScheduledMessagesParams,
+  GetScheduledResponse,
   GetThreadMessagesHandlerParams,
   GetThreadParams,
   GetThreadResponse,
   InitResponse,
+  ListBlockedResponse,
   ListContactsResponse,
   ListLabelsResponse,
   ListLinksParams,
@@ -36,6 +43,12 @@ import type {
   SendMessageResponse,
   UpdateLabelBatchRequest,
   UpdateLabelBatchResponse,
+  UpdateThreadLabelRequest,
+  UpdateThreadLabelsResponse,
+  UpdateThreadProjectRequest,
+  UpdateThreadProjectResponse,
+  UpsertScheduledRequest,
+  UpsertScheduledResponse,
 } from './schemas';
 
 /**
@@ -427,6 +440,197 @@ export const listContacts = async (
 };
 
 /**
+ * @summary Block a sender by creating a Gmail filter that sends their emails to trash.
+ */
+export type blockSenderResponse201 = {
+  data: BlockSenderResponse;
+  status: 201;
+};
+
+export type blockSenderResponse400 = {
+  data: ErrorResponse;
+  status: 400;
+};
+
+export type blockSenderResponse401 = {
+  data: ErrorResponse;
+  status: 401;
+};
+
+export type blockSenderResponse409 = {
+  data: ErrorResponse;
+  status: 409;
+};
+
+export type blockSenderResponse500 = {
+  data: ErrorResponse;
+  status: 500;
+};
+
+export type blockSenderResponseSuccess = blockSenderResponse201 & {
+  headers: Headers;
+};
+export type blockSenderResponseError = (
+  | blockSenderResponse400
+  | blockSenderResponse401
+  | blockSenderResponse409
+  | blockSenderResponse500
+) & {
+  headers: Headers;
+};
+
+export type blockSenderResponse =
+  | blockSenderResponseSuccess
+  | blockSenderResponseError;
+
+export const getBlockSenderUrl = () => {
+  return `/email/contacts/block`;
+};
+
+export const blockSender = async (
+  blockSenderRequest: BlockSenderRequest,
+  options?: RequestInit
+): Promise<blockSenderResponse> => {
+  const res = await fetch(getBlockSenderUrl(), {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(blockSenderRequest),
+  });
+
+  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
+
+  const data: blockSenderResponse['data'] = body ? JSON.parse(body) : {};
+  return {
+    data,
+    status: res.status,
+    headers: res.headers,
+  } as blockSenderResponse;
+};
+
+/**
+ * @summary Unblock a sender by removing their block filter from Gmail.
+ */
+export type unblockSenderResponse204 = {
+  data: void;
+  status: 204;
+};
+
+export type unblockSenderResponse400 = {
+  data: ErrorResponse;
+  status: 400;
+};
+
+export type unblockSenderResponse401 = {
+  data: ErrorResponse;
+  status: 401;
+};
+
+export type unblockSenderResponse404 = {
+  data: ErrorResponse;
+  status: 404;
+};
+
+export type unblockSenderResponse500 = {
+  data: ErrorResponse;
+  status: 500;
+};
+
+export type unblockSenderResponseSuccess = unblockSenderResponse204 & {
+  headers: Headers;
+};
+export type unblockSenderResponseError = (
+  | unblockSenderResponse400
+  | unblockSenderResponse401
+  | unblockSenderResponse404
+  | unblockSenderResponse500
+) & {
+  headers: Headers;
+};
+
+export type unblockSenderResponse =
+  | unblockSenderResponseSuccess
+  | unblockSenderResponseError;
+
+export const getUnblockSenderUrl = (emailAddress: string) => {
+  return `/email/contacts/block/${emailAddress}`;
+};
+
+export const unblockSender = async (
+  emailAddress: string,
+  options?: RequestInit
+): Promise<unblockSenderResponse> => {
+  const res = await fetch(getUnblockSenderUrl(emailAddress), {
+    ...options,
+    method: 'DELETE',
+  });
+
+  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
+
+  const data: unblockSenderResponse['data'] = body ? JSON.parse(body) : {};
+  return {
+    data,
+    status: res.status,
+    headers: res.headers,
+  } as unblockSenderResponse;
+};
+
+/**
+ * @summary List all blocked senders for the authenticated user.
+ */
+export type listBlockedSendersResponse200 = {
+  data: ListBlockedResponse;
+  status: 200;
+};
+
+export type listBlockedSendersResponse401 = {
+  data: ErrorResponse;
+  status: 401;
+};
+
+export type listBlockedSendersResponse500 = {
+  data: ErrorResponse;
+  status: 500;
+};
+
+export type listBlockedSendersResponseSuccess =
+  listBlockedSendersResponse200 & {
+    headers: Headers;
+  };
+export type listBlockedSendersResponseError = (
+  | listBlockedSendersResponse401
+  | listBlockedSendersResponse500
+) & {
+  headers: Headers;
+};
+
+export type listBlockedSendersResponse =
+  | listBlockedSendersResponseSuccess
+  | listBlockedSendersResponseError;
+
+export const getListBlockedSendersUrl = () => {
+  return `/email/contacts/blocked`;
+};
+
+export const listBlockedSenders = async (
+  options?: RequestInit
+): Promise<listBlockedSendersResponse> => {
+  const res = await fetch(getListBlockedSendersUrl(), {
+    ...options,
+    method: 'GET',
+  });
+
+  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
+
+  const data: listBlockedSendersResponse['data'] = body ? JSON.parse(body) : {};
+  return {
+    data,
+    status: res.status,
+    headers: res.headers,
+  } as listBlockedSendersResponse;
+};
+
+/**
  * @summary Create a draft.
  */
 export type createDraftResponse201 = {
@@ -439,9 +643,9 @@ export type createDraftResponse400 = {
   status: 400;
 };
 
-export type createDraftResponse401 = {
+export type createDraftResponse404 = {
   data: ErrorResponse;
-  status: 401;
+  status: 404;
 };
 
 export type createDraftResponse500 = {
@@ -454,7 +658,7 @@ export type createDraftResponseSuccess = createDraftResponse201 & {
 };
 export type createDraftResponseError = (
   | createDraftResponse400
-  | createDraftResponse401
+  | createDraftResponse404
   | createDraftResponse500
 ) & {
   headers: Headers;
@@ -487,6 +691,221 @@ export const createDraft = async (
     status: res.status,
     headers: res.headers,
   } as createDraftResponse;
+};
+
+/**
+ * @summary List scheduled drafts.
+ */
+export type getScheduledMessagesResponse200 = {
+  data: GetScheduledResponse;
+  status: 200;
+};
+
+export type getScheduledMessagesResponse400 = {
+  data: ErrorResponse;
+  status: 400;
+};
+
+export type getScheduledMessagesResponse401 = {
+  data: ErrorResponse;
+  status: 401;
+};
+
+export type getScheduledMessagesResponse500 = {
+  data: ErrorResponse;
+  status: 500;
+};
+
+export type getScheduledMessagesResponseSuccess =
+  getScheduledMessagesResponse200 & {
+    headers: Headers;
+  };
+export type getScheduledMessagesResponseError = (
+  | getScheduledMessagesResponse400
+  | getScheduledMessagesResponse401
+  | getScheduledMessagesResponse500
+) & {
+  headers: Headers;
+};
+
+export type getScheduledMessagesResponse =
+  | getScheduledMessagesResponseSuccess
+  | getScheduledMessagesResponseError;
+
+export const getGetScheduledMessagesUrl = (
+  params?: GetScheduledMessagesParams
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/email/drafts/scheduled?${stringifiedParams}`
+    : `/email/drafts/scheduled`;
+};
+
+export const getScheduledMessages = async (
+  params?: GetScheduledMessagesParams,
+  options?: RequestInit
+): Promise<getScheduledMessagesResponse> => {
+  const res = await fetch(getGetScheduledMessagesUrl(params), {
+    ...options,
+    method: 'GET',
+  });
+
+  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
+
+  const data: getScheduledMessagesResponse['data'] = body
+    ? JSON.parse(body)
+    : {};
+  return {
+    data,
+    status: res.status,
+    headers: res.headers,
+  } as getScheduledMessagesResponse;
+};
+
+/**
+ * @summary Schedule or update a scheduled draft.
+ */
+export type upsertScheduledMessageResponse200 = {
+  data: UpsertScheduledResponse;
+  status: 200;
+};
+
+export type upsertScheduledMessageResponse401 = {
+  data: ErrorResponse;
+  status: 401;
+};
+
+export type upsertScheduledMessageResponse404 = {
+  data: ErrorResponse;
+  status: 404;
+};
+
+export type upsertScheduledMessageResponse500 = {
+  data: ErrorResponse;
+  status: 500;
+};
+
+export type upsertScheduledMessageResponseSuccess =
+  upsertScheduledMessageResponse200 & {
+    headers: Headers;
+  };
+export type upsertScheduledMessageResponseError = (
+  | upsertScheduledMessageResponse401
+  | upsertScheduledMessageResponse404
+  | upsertScheduledMessageResponse500
+) & {
+  headers: Headers;
+};
+
+export type upsertScheduledMessageResponse =
+  | upsertScheduledMessageResponseSuccess
+  | upsertScheduledMessageResponseError;
+
+export const getUpsertScheduledMessageUrl = (id: string) => {
+  return `/email/drafts/scheduled/${id}`;
+};
+
+export const upsertScheduledMessage = async (
+  id: string,
+  upsertScheduledRequest: UpsertScheduledRequest,
+  options?: RequestInit
+): Promise<upsertScheduledMessageResponse> => {
+  const res = await fetch(getUpsertScheduledMessageUrl(id), {
+    ...options,
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(upsertScheduledRequest),
+  });
+
+  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
+
+  const data: upsertScheduledMessageResponse['data'] = body
+    ? JSON.parse(body)
+    : {};
+  return {
+    data,
+    status: res.status,
+    headers: res.headers,
+  } as upsertScheduledMessageResponse;
+};
+
+/**
+ * @summary Remove the scheduled send from a draft.
+ */
+export type deleteScheduledDraftResponse204 = {
+  data: void;
+  status: 204;
+};
+
+export type deleteScheduledDraftResponse400 = {
+  data: ErrorResponse;
+  status: 400;
+};
+
+export type deleteScheduledDraftResponse401 = {
+  data: ErrorResponse;
+  status: 401;
+};
+
+export type deleteScheduledDraftResponse404 = {
+  data: ErrorResponse;
+  status: 404;
+};
+
+export type deleteScheduledDraftResponse500 = {
+  data: ErrorResponse;
+  status: 500;
+};
+
+export type deleteScheduledDraftResponseSuccess =
+  deleteScheduledDraftResponse204 & {
+    headers: Headers;
+  };
+export type deleteScheduledDraftResponseError = (
+  | deleteScheduledDraftResponse400
+  | deleteScheduledDraftResponse401
+  | deleteScheduledDraftResponse404
+  | deleteScheduledDraftResponse500
+) & {
+  headers: Headers;
+};
+
+export type deleteScheduledDraftResponse =
+  | deleteScheduledDraftResponseSuccess
+  | deleteScheduledDraftResponseError;
+
+export const getDeleteScheduledDraftUrl = (messageId: string) => {
+  return `/email/drafts/scheduled/${messageId}`;
+};
+
+export const deleteScheduledDraft = async (
+  messageId: string,
+  options?: RequestInit
+): Promise<deleteScheduledDraftResponse> => {
+  const res = await fetch(getDeleteScheduledDraftUrl(messageId), {
+    ...options,
+    method: 'DELETE',
+  });
+
+  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
+
+  const data: deleteScheduledDraftResponse['data'] = body
+    ? JSON.parse(body)
+    : {};
+  return {
+    data,
+    status: res.status,
+    headers: res.headers,
+  } as deleteScheduledDraftResponse;
 };
 
 /**
@@ -702,6 +1121,129 @@ export const removeDraftAttachment = async (
 };
 
 /**
+ * @summary Add a forwarded attachment to a draft.
+ */
+export type addForwardedAttachmentResponse201 = {
+  data: AddForwardedAttachmentResponse;
+  status: 201;
+};
+
+export type addForwardedAttachmentResponse404 = {
+  data: ErrorResponse;
+  status: 404;
+};
+
+export type addForwardedAttachmentResponse500 = {
+  data: ErrorResponse;
+  status: 500;
+};
+
+export type addForwardedAttachmentResponseSuccess =
+  addForwardedAttachmentResponse201 & {
+    headers: Headers;
+  };
+export type addForwardedAttachmentResponseError = (
+  | addForwardedAttachmentResponse404
+  | addForwardedAttachmentResponse500
+) & {
+  headers: Headers;
+};
+
+export type addForwardedAttachmentResponse =
+  | addForwardedAttachmentResponseSuccess
+  | addForwardedAttachmentResponseError;
+
+export const getAddForwardedAttachmentUrl = (id: string) => {
+  return `/email/drafts/${id}/forwarded-attachments`;
+};
+
+export const addForwardedAttachment = async (
+  id: string,
+  addForwardedAttachmentRequest: AddForwardedAttachmentRequest,
+  options?: RequestInit
+): Promise<addForwardedAttachmentResponse> => {
+  const res = await fetch(getAddForwardedAttachmentUrl(id), {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(addForwardedAttachmentRequest),
+  });
+
+  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
+
+  const data: addForwardedAttachmentResponse['data'] = body
+    ? JSON.parse(body)
+    : {};
+  return {
+    data,
+    status: res.status,
+    headers: res.headers,
+  } as addForwardedAttachmentResponse;
+};
+
+/**
+ * @summary Remove a forwarded attachment from a draft.
+ */
+export type removeForwardedAttachmentResponse204 = {
+  data: void;
+  status: 204;
+};
+
+export type removeForwardedAttachmentResponse404 = {
+  data: ErrorResponse;
+  status: 404;
+};
+
+export type removeForwardedAttachmentResponse500 = {
+  data: ErrorResponse;
+  status: 500;
+};
+
+export type removeForwardedAttachmentResponseSuccess =
+  removeForwardedAttachmentResponse204 & {
+    headers: Headers;
+  };
+export type removeForwardedAttachmentResponseError = (
+  | removeForwardedAttachmentResponse404
+  | removeForwardedAttachmentResponse500
+) & {
+  headers: Headers;
+};
+
+export type removeForwardedAttachmentResponse =
+  | removeForwardedAttachmentResponseSuccess
+  | removeForwardedAttachmentResponseError;
+
+export const getRemoveForwardedAttachmentUrl = (
+  id: string,
+  attachmentId: string
+) => {
+  return `/email/drafts/${id}/forwarded-attachments/${attachmentId}`;
+};
+
+export const removeForwardedAttachment = async (
+  id: string,
+  attachmentId: string,
+  options?: RequestInit
+): Promise<removeForwardedAttachmentResponse> => {
+  const res = await fetch(getRemoveForwardedAttachmentUrl(id, attachmentId), {
+    ...options,
+    method: 'DELETE',
+  });
+
+  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
+
+  const data: removeForwardedAttachmentResponse['data'] = body
+    ? JSON.parse(body)
+    : {};
+  return {
+    data,
+    status: res.status,
+    headers: res.headers,
+  } as removeForwardedAttachmentResponse;
+};
+
+/**
  * @summary Initialize email functionality for the user. Populates initial threads and enables inbox syncing.
  */
 export type initUserResponse200 = {
@@ -756,16 +1298,11 @@ export const initUser = async (
 };
 
 /**
- * @summary List user labels.
+ * @summary List all labels for the user's email link.
  */
 export type listLabelsResponse200 = {
   data: ListLabelsResponse;
   status: 200;
-};
-
-export type listLabelsResponse400 = {
-  data: ErrorResponse;
-  status: 400;
 };
 
 export type listLabelsResponse401 = {
@@ -782,7 +1319,6 @@ export type listLabelsResponseSuccess = listLabelsResponse200 & {
   headers: Headers;
 };
 export type listLabelsResponseError = (
-  | listLabelsResponse400
   | listLabelsResponse401
   | listLabelsResponse500
 ) & {
@@ -1025,7 +1561,7 @@ export const listLinks = async (
 };
 
 /**
- * @summary Send an email message.
+ * @summary Send a message.
  */
 export type sendMessageResponse201 = {
   data: SendMessageResponse;
@@ -1037,9 +1573,9 @@ export type sendMessageResponse400 = {
   status: 400;
 };
 
-export type sendMessageResponse401 = {
+export type sendMessageResponse404 = {
   data: ErrorResponse;
-  status: 401;
+  status: 404;
 };
 
 export type sendMessageResponse500 = {
@@ -1052,7 +1588,7 @@ export type sendMessageResponseSuccess = sendMessageResponse201 & {
 };
 export type sendMessageResponseError = (
   | sendMessageResponse400
-  | sendMessageResponse401
+  | sendMessageResponse404
   | sendMessageResponse500
 ) & {
   headers: Headers;
@@ -1350,66 +1886,6 @@ export const patchSettings = async (
 };
 
 /**
- * @summary Enables inbox syncing for user.
- */
-export type enableSyncResponse201 = {
-  data: EmptyResponse;
-  status: 201;
-};
-
-export type enableSyncResponse400 = {
-  data: ErrorResponse;
-  status: 400;
-};
-
-export type enableSyncResponse401 = {
-  data: ErrorResponse;
-  status: 401;
-};
-
-export type enableSyncResponse500 = {
-  data: ErrorResponse;
-  status: 500;
-};
-
-export type enableSyncResponseSuccess = enableSyncResponse201 & {
-  headers: Headers;
-};
-export type enableSyncResponseError = (
-  | enableSyncResponse400
-  | enableSyncResponse401
-  | enableSyncResponse500
-) & {
-  headers: Headers;
-};
-
-export type enableSyncResponse =
-  | enableSyncResponseSuccess
-  | enableSyncResponseError;
-
-export const getEnableSyncUrl = () => {
-  return `/email/sync`;
-};
-
-export const enableSync = async (
-  options?: RequestInit
-): Promise<enableSyncResponse> => {
-  const res = await fetch(getEnableSyncUrl(), {
-    ...options,
-    method: 'POST',
-  });
-
-  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
-
-  const data: enableSyncResponse['data'] = body ? JSON.parse(body) : {};
-  return {
-    data,
-    status: res.status,
-    headers: res.headers,
-  } as enableSyncResponse;
-};
-
-/**
  * @summary Disables inbox syncing for user.
  */
 export type disableSyncResponse204 = {
@@ -1550,86 +2026,6 @@ export const previewsInboxCursor = async (
 };
 
 /**
- * @summary Get a thread with a paginated number of messages.
- */
-export type getThreadResponse200 = {
-  data: GetThreadResponse;
-  status: 200;
-};
-
-export type getThreadResponse400 = {
-  data: ErrorResponse;
-  status: 400;
-};
-
-export type getThreadResponse401 = {
-  data: ErrorResponse;
-  status: 401;
-};
-
-export type getThreadResponse404 = {
-  data: ErrorResponse;
-  status: 404;
-};
-
-export type getThreadResponse500 = {
-  data: ErrorResponse;
-  status: 500;
-};
-
-export type getThreadResponseSuccess = getThreadResponse200 & {
-  headers: Headers;
-};
-export type getThreadResponseError = (
-  | getThreadResponse400
-  | getThreadResponse401
-  | getThreadResponse404
-  | getThreadResponse500
-) & {
-  headers: Headers;
-};
-
-export type getThreadResponse =
-  | getThreadResponseSuccess
-  | getThreadResponseError;
-
-export const getGetThreadUrl = (id: string, params: GetThreadParams) => {
-  const normalizedParams = new URLSearchParams();
-
-  Object.entries(params || {}).forEach(([key, value]) => {
-    if (value !== undefined) {
-      normalizedParams.append(key, value === null ? 'null' : value.toString());
-    }
-  });
-
-  const stringifiedParams = normalizedParams.toString();
-
-  return stringifiedParams.length > 0
-    ? `/email/threads/${id}?${stringifiedParams}`
-    : `/email/threads/${id}`;
-};
-
-export const getThread = async (
-  id: string,
-  params: GetThreadParams,
-  options?: RequestInit
-): Promise<getThreadResponse> => {
-  const res = await fetch(getGetThreadUrl(id, params), {
-    ...options,
-    method: 'GET',
-  });
-
-  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
-
-  const data: getThreadResponse['data'] = body ? JSON.parse(body) : {};
-  return {
-    data,
-    status: res.status,
-    headers: res.headers,
-  } as getThreadResponse;
-};
-
-/**
  * @summary Change the archived status of a thread.
  */
 export type archiveThreadResponse200 = {
@@ -1691,6 +2087,79 @@ export const archiveThread = async (
     status: res.status,
     headers: res.headers,
   } as archiveThreadResponse;
+};
+
+/**
+ * @summary Add or remove a label from all messages in a thread.
+ */
+export type addRemoveThreadLabelResponse200 = {
+  data: UpdateThreadLabelsResponse;
+  status: 200;
+};
+
+export type addRemoveThreadLabelResponse400 = {
+  data: ErrorResponse;
+  status: 400;
+};
+
+export type addRemoveThreadLabelResponse401 = {
+  data: ErrorResponse;
+  status: 401;
+};
+
+export type addRemoveThreadLabelResponse404 = {
+  data: ErrorResponse;
+  status: 404;
+};
+
+export type addRemoveThreadLabelResponse500 = {
+  data: ErrorResponse;
+  status: 500;
+};
+
+export type addRemoveThreadLabelResponseSuccess =
+  addRemoveThreadLabelResponse200 & {
+    headers: Headers;
+  };
+export type addRemoveThreadLabelResponseError = (
+  | addRemoveThreadLabelResponse400
+  | addRemoveThreadLabelResponse401
+  | addRemoveThreadLabelResponse404
+  | addRemoveThreadLabelResponse500
+) & {
+  headers: Headers;
+};
+
+export type addRemoveThreadLabelResponse =
+  | addRemoveThreadLabelResponseSuccess
+  | addRemoveThreadLabelResponseError;
+
+export const getAddRemoveThreadLabelUrl = (id: string) => {
+  return `/email/threads/${id}/labels`;
+};
+
+export const addRemoveThreadLabel = async (
+  id: string,
+  updateThreadLabelRequest: UpdateThreadLabelRequest,
+  options?: RequestInit
+): Promise<addRemoveThreadLabelResponse> => {
+  const res = await fetch(getAddRemoveThreadLabelUrl(id), {
+    ...options,
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(updateThreadLabelRequest),
+  });
+
+  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
+
+  const data: addRemoveThreadLabelResponse['data'] = body
+    ? JSON.parse(body)
+    : {};
+  return {
+    data,
+    status: res.status,
+    headers: res.headers,
+  } as addRemoveThreadLabelResponse;
 };
 
 export type getThreadMessagesHandlerResponse200 = {
@@ -1835,6 +2304,153 @@ export const threadSeen = async (
     status: res.status,
     headers: res.headers,
   } as threadSeenResponse;
+};
+
+/**
+ * @summary Get a thread with paginated messages.
+ */
+export type getThreadResponse200 = {
+  data: GetThreadResponse;
+  status: 200;
+};
+
+export type getThreadResponse400 = {
+  data: ErrorResponse;
+  status: 400;
+};
+
+export type getThreadResponse401 = {
+  data: ErrorResponse;
+  status: 401;
+};
+
+export type getThreadResponse404 = {
+  data: ErrorResponse;
+  status: 404;
+};
+
+export type getThreadResponse500 = {
+  data: ErrorResponse;
+  status: 500;
+};
+
+export type getThreadResponseSuccess = getThreadResponse200 & {
+  headers: Headers;
+};
+export type getThreadResponseError = (
+  | getThreadResponse400
+  | getThreadResponse401
+  | getThreadResponse404
+  | getThreadResponse500
+) & {
+  headers: Headers;
+};
+
+export type getThreadResponse =
+  | getThreadResponseSuccess
+  | getThreadResponseError;
+
+export const getGetThreadUrl = (threadId: string, params?: GetThreadParams) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/email/threads/${threadId}?${stringifiedParams}`
+    : `/email/threads/${threadId}`;
+};
+
+export const getThread = async (
+  threadId: string,
+  params?: GetThreadParams,
+  options?: RequestInit
+): Promise<getThreadResponse> => {
+  const res = await fetch(getGetThreadUrl(threadId, params), {
+    ...options,
+    method: 'GET',
+  });
+
+  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
+
+  const data: getThreadResponse['data'] = body ? JSON.parse(body) : {};
+  return {
+    data,
+    status: res.status,
+    headers: res.headers,
+  } as getThreadResponse;
+};
+
+/**
+ * @summary Update the project assignment for a thread.
+ */
+export type updateThreadProjectResponse200 = {
+  data: UpdateThreadProjectResponse;
+  status: 200;
+};
+
+export type updateThreadProjectResponse401 = {
+  data: ErrorResponse;
+  status: 401;
+};
+
+export type updateThreadProjectResponse404 = {
+  data: ErrorResponse;
+  status: 404;
+};
+
+export type updateThreadProjectResponse500 = {
+  data: ErrorResponse;
+  status: 500;
+};
+
+export type updateThreadProjectResponseSuccess =
+  updateThreadProjectResponse200 & {
+    headers: Headers;
+  };
+export type updateThreadProjectResponseError = (
+  | updateThreadProjectResponse401
+  | updateThreadProjectResponse404
+  | updateThreadProjectResponse500
+) & {
+  headers: Headers;
+};
+
+export type updateThreadProjectResponse =
+  | updateThreadProjectResponseSuccess
+  | updateThreadProjectResponseError;
+
+export const getUpdateThreadProjectUrl = (threadId: string) => {
+  return `/email/threads/${threadId}/project`;
+};
+
+export const updateThreadProject = async (
+  threadId: string,
+  updateThreadProjectRequest: UpdateThreadProjectRequest,
+  options?: RequestInit
+): Promise<updateThreadProjectResponse> => {
+  const res = await fetch(getUpdateThreadProjectUrl(threadId), {
+    ...options,
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(updateThreadProjectRequest),
+  });
+
+  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
+
+  const data: updateThreadProjectResponse['data'] = body
+    ? JSON.parse(body)
+    : {};
+  return {
+    data,
+    status: res.status,
+    headers: res.headers,
+  } as updateThreadProjectResponse;
 };
 
 /**

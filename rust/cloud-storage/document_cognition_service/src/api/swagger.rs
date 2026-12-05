@@ -1,50 +1,28 @@
 use crate::{
     api::{
-        attachments::{
-            get_chats_for_attachment,
-            get_models_for_attachments::{
-                self, GetModelsForAttachmentsRequest, GetModelsForAttachmentsResponse,
-            },
-            verify_attachments::{self, VerifyAttachmentsRequest, VerifyAttachmentsResponse},
-        },
+        attachments::get_chats_for_attachment,
         chats::{
             chat_history, chat_history_batch_messages, copy_chat, create_user_chat, delete_chat,
-            get_chat, get_chat_permissions, get_chats, revert_delete_chat,
+            get_chat, get_chat_permissions, patch_chat, revert_delete_chat,
         },
-        citations,
-        completions::get_completion::{self, GetCompletionRequest, GetCompletionResponse},
-        completions::structured_output::{
-            self, StructedOutputCompletionRequest, StructedOutputCompletionResponse,
-        },
-        document_text::upsert_document_text,
-        health,
-        macros::{
-            create_macro, delete_macro, get_macro, get_macro_permissions, get_macros, patch_macro,
-        },
+        citations, health,
         models::get_models,
         preview::get_batch_preview,
-        ws::{self},
+        stream::chat_message::{
+            self, ChatMessageError, HttpSendChatMessageRequest, SendChatMessageResponse,
+        },
     },
     model::{
-        request::{
-            chats::{
-                CopyChatRequest, CreateChatRequest, GetChatPathParams, NewAttachment,
-                PatchChatRequest, PatchChatRequestV2,
-            },
-            document_text::{CreateTextRequestBody, CreateTextRequestParams},
-            macros::{CreateMacroRequest, GetMacroPathParams, PatchMacroRequest},
+        request::chats::{
+            CopyChatRequest, CreateChatRequest, GetChatPathParams, NewAttachment, PatchChatRequest,
+            PatchChatRequestV2,
         },
         response::{
             attachments::GetChatsForAttachmentResponse,
             chats::{GetChatPermissionsResponseV2, GetChatResponse, GetModelsResponse},
-            macros::GetMacroResponse,
             models::AIModel,
         },
-        ws::{
-            ExtractionStatusPayload, FromWebSocketMessage, SelectModelPayload,
-            SendChatMessagePayload, SendCompletionPayload, StopChatMessagePayload,
-            ToWebSocketMessage, WebSocketError,
-        },
+        stream::{ChatStream, SendChatMessagePayload, StreamError, ToolSet},
     },
 };
 
@@ -52,7 +30,7 @@ use crate::api::preview::get_batch_preview::{GetBatchPreviewRequest, GetBatchPre
 
 use ai::types::{ModelMetadata, Provider};
 
-use crate::model::chats::{ChatResponse, ChatsResponse};
+use crate::model::chats::ChatResponse;
 
 use model::{
     chat::{
@@ -60,7 +38,6 @@ use model::{
         ChatHistory, ChatMessage, ChatMessageWithAttachments, ConversationRecord,
         MessageWithAttachments, NewChatMessage, NewMessageAttachment,
     },
-    macros::{Macro, MacroResponse, MacrosResponse},
     response::{GenericErrorResponse, StringIDResponse},
     version::DocumentCognitionServiceApiVersion,
 };
@@ -82,31 +59,20 @@ use utoipa::OpenApi;
         paths(
             health::health_handler,
             get_chat::get_chat_handler,
-            ws::connection::ws_handler,
             create_user_chat::create_chat_handler,
             copy_chat::copy_chat_handler,
             get_chat_permissions::get_chat_permissions_handler_v2,
             delete_chat::delete_chat_handler,
             delete_chat::permanently_delete_chat_handler,
             get_models::get_models_handler,
-            get_chats::get_chats_handler,
-            get_macro::get_macro_handler,
-            get_macros::get_macros_handler,
-            get_macro_permissions::get_macro_permissions_handler,
-            delete_macro::delete_macro_handler,
-            create_macro::create_macro_handler,
-            patch_macro::patch_macro_handler,
-            upsert_document_text::upsert_text_handler,
             get_chats_for_attachment::get_chats_for_attachment_handler,
-            verify_attachments::verify_attachments_handler,
             citations::get_citation_handler,
             get_batch_preview::handler,
-            structured_output::handler,
-            get_models_for_attachments::get_models_for_attachments_handler,
-            get_completion::get_completion_handler,
             revert_delete_chat::handler,
             chat_history::get_chat_history_handler,
             chat_history_batch_messages::get_chat_history_batch_messages_handler,
+            chat_message::send_chat_message,
+            patch_chat::patch_chat_handler
         ),
         components(
             schemas(
@@ -150,56 +116,32 @@ use utoipa::OpenApi;
                 PatchChatRequestV2,
                 AttachmentMetadata,
                 CopyChatRequest,
-                GetModelsForAttachmentsResponse,
                 // Chat Response
                 GetChatPermissionsResponseV2,
                 GetChatResponse,
-                ChatsResponse,
-
-                // Document Text
-                CreateTextRequestBody,
-                CreateTextRequestParams,
-
-                // Macro Prompt
-                Macro,
-                MacroResponse,
-                CreateMacroRequest,
-                GetMacroPathParams,
-                GetMacroResponse,
-                MacrosResponse,
-                PatchMacroRequest,
-
 
                 // Share Permission
                 UpdateOperation,
 
-                // WebSocket
-                ToWebSocketMessage,
-                FromWebSocketMessage,
+                //stream
+                ChatStream,
                 SendChatMessagePayload,
-                StopChatMessagePayload,
-                WebSocketError,
-                SelectModelPayload,
-                ExtractionStatusPayload,
-                SendCompletionPayload,
+                StreamError,
 
                 // Attachments
                 GetChatsForAttachmentResponse,
                 NewAttachment,
-                VerifyAttachmentsRequest,
-                VerifyAttachmentsResponse,
-                GetModelsForAttachmentsResponse,
-                GetModelsForAttachmentsRequest,
 
                 // Preview
                 GetBatchPreviewRequest,
                 GetBatchPreviewResponse,
 
-                // Completions
-                StructedOutputCompletionRequest,
-                StructedOutputCompletionResponse,
-                GetCompletionRequest,
-                GetCompletionResponse,
+                // Stream HTTP API
+                HttpSendChatMessageRequest,
+                SendChatMessageResponse,
+                ChatMessageError,
+                StreamError,
+                ToolSet,
 
                 // Tools
                 ai::tool::schema::ToolSchema,

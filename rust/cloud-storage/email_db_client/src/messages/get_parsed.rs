@@ -1,6 +1,6 @@
 use crate::parse::db_to_service::{self};
 use crate::{contacts, labels};
-use anyhow::Context;
+
 use futures::future::join_all;
 use models_email::email::service::message;
 use models_email::email::{db, service};
@@ -10,7 +10,7 @@ use sqlx::types::Uuid;
 
 /// retreive a parsed message by its id.
 /// returns None if no message was found.
-#[tracing::instrument(skip(pool))]
+#[tracing::instrument(skip(pool), err)]
 pub async fn get_parsed_message_by_id(
     pool: &PgPool,
     message_id: &Uuid,
@@ -36,13 +36,7 @@ pub async fn get_parsed_message_by_id(
         message_id,
     )
         .fetch_optional(&mut *conn)
-        .await
-        .with_context(|| {
-            format!(
-                "Failed to fetch message {}",
-                message_id
-            )
-        })?;
+        .await?;
 
     let db_message: db::message::Message = if let Some(db_message) = db_message {
         db_message
@@ -52,17 +46,12 @@ pub async fn get_parsed_message_by_id(
 
     let message_ids: Vec<Uuid> = vec![db_message.id];
 
-    let senders_map = contacts::get::get_senders_contacts_map(&mut *conn, &message_ids)
-        .await
-        .context("Failed to fetch senders in bulk")?;
+    let senders_map = contacts::get::get_senders_contacts_map(&mut *conn, &message_ids).await?;
 
-    let recipients_map = contacts::get::fetch_db_recipients_in_bulk(&mut *conn, &message_ids)
-        .await
-        .context("Failed to fetch recipients in bulk")?;
+    let recipients_map =
+        contacts::get::fetch_db_recipients_in_bulk(&mut *conn, &message_ids).await?;
 
-    let labels_map = labels::get::fetch_message_labels_in_bulk(&mut *conn, &message_ids)
-        .await
-        .context("Failed to fetch message labels in bulk")?;
+    let labels_map = labels::get::fetch_message_labels_in_bulk(&mut *conn, &message_ids).await?;
 
     let sender = db_message
         .from_contact_id
@@ -83,7 +72,7 @@ pub async fn get_parsed_message_by_id(
 }
 
 /// retreive a list of parsed message by their ids
-#[tracing::instrument(skip(pool))]
+#[tracing::instrument(skip(pool), err)]
 pub async fn get_parsed_messages_by_id_batch(
     pool: &PgPool,
     message_ids: &[Uuid],
@@ -117,17 +106,12 @@ pub async fn get_parsed_messages_by_id_batch(
 
     let message_ids: Vec<Uuid> = db_messages.iter().map(|m| m.id).collect();
 
-    let senders_map = contacts::get::get_senders_contacts_map(&mut *conn, &message_ids)
-        .await
-        .context("Failed to fetch senders in bulk")?;
+    let senders_map = contacts::get::get_senders_contacts_map(&mut *conn, &message_ids).await?;
 
-    let recipients_map = contacts::get::fetch_db_recipients_in_bulk(&mut *conn, &message_ids)
-        .await
-        .context("Failed to fetch recipients in bulk")?;
+    let recipients_map =
+        contacts::get::fetch_db_recipients_in_bulk(&mut *conn, &message_ids).await?;
 
-    let labels_map = labels::get::fetch_message_labels_in_bulk(&mut *conn, &message_ids)
-        .await
-        .context("Failed to fetch message labels in bulk")?;
+    let labels_map = labels::get::fetch_message_labels_in_bulk(&mut *conn, &message_ids).await?;
 
     let tasks: Vec<_> = db_messages
         .into_iter()
@@ -158,17 +142,14 @@ pub async fn get_parsed_messages_by_id_batch(
 }
 
 /// get a paginated number of messages for a given thread.
-#[tracing::instrument(skip(pool))]
+#[tracing::instrument(skip(pool), err)]
 pub async fn get_paginated_parsed_messages_by_thread_id(
     pool: &PgPool,
     thread_id: Uuid,
     offset: i64,
     limit: i64,
 ) -> anyhow::Result<Vec<message::ParsedMessage>> {
-    let mut conn = pool
-        .acquire()
-        .await
-        .context("failed to acquire connection")?;
+    let mut conn = pool.acquire().await?;
 
     // Get messages for thread
     let db_messages: Vec<db::message::Message> = sqlx::query_as!(
@@ -221,17 +202,12 @@ pub async fn get_paginated_parsed_messages_by_thread_id(
 
     let message_ids: Vec<Uuid> = db_messages.iter().map(|m| m.id).collect();
 
-    let senders_map = contacts::get::get_senders_contacts_map(&mut *conn, &message_ids)
-        .await
-        .context("Failed to fetch senders in bulk")?;
+    let senders_map = contacts::get::get_senders_contacts_map(&mut *conn, &message_ids).await?;
 
-    let recipients_map = contacts::get::fetch_db_recipients_in_bulk(&mut *conn, &message_ids)
-        .await
-        .context("Failed to fetch recipients in bulk")?;
+    let recipients_map =
+        contacts::get::fetch_db_recipients_in_bulk(&mut *conn, &message_ids).await?;
 
-    let labels_map = labels::get::fetch_message_labels_in_bulk(&mut *conn, &message_ids)
-        .await
-        .context("Failed to fetch message labels in bulk")?;
+    let labels_map = labels::get::fetch_message_labels_in_bulk(&mut *conn, &message_ids).await?;
 
     let tasks: Vec<_> = db_messages
         .into_iter()

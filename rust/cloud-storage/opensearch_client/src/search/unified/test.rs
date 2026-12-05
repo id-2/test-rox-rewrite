@@ -401,18 +401,6 @@ fn test_deserialization() -> anyhow::Result<()> {
 }
 
 #[test]
-fn test_fail_on_name_search() {
-    let err = build_unified_search_request(&UnifiedSearchArgs {
-        search_on: SearchOn::Name,
-        ..Default::default()
-    })
-    .err()
-    .unwrap();
-
-    assert_eq!(err, OpensearchClientError::InvalidSearchOn);
-}
-
-#[test]
 fn test_build_unified_search_request_content() -> anyhow::Result<()> {
     let entity_id = uuid::Uuid::new_v4();
     let time = Utc::now();
@@ -427,33 +415,36 @@ fn test_build_unified_search_request_content() -> anyhow::Result<()> {
         ]
         .into_iter()
         .collect(),
-        terms: vec!["test".to_string()],
         user_id: "user".to_string(),
         page: 1,
         page_size: 20,
         match_type: "exact".to_string(),
-        search_on: SearchOn::Content,
+
         collapse: true,
-        disable_recency: false,
         document_search_args: UnifiedDocumentSearchArgs {
+            terms: vec!["test".to_string()],
             document_ids: vec!["id1".to_string(), "id2".to_string()],
             ids_only: false,
         },
         email_search_args: UnifiedEmailSearchArgs {
+            terms: vec!["test".to_string()],
             thread_ids: vec!["id1".to_string(), "id2".to_string()],
             link_ids: vec!["id1".to_string(), "id2".to_string()],
             sender: vec!["id1".to_string(), "id2".to_string()],
             cc: vec!["id1".to_string(), "id2".to_string()],
             bcc: vec!["id1".to_string(), "id2".to_string()],
             recipients: vec!["id1".to_string(), "id2".to_string()],
+            ..Default::default()
         },
         channel_message_search_args: UnifiedChannelMessageSearchArgs {
+            terms: vec!["test".to_string()],
             channel_ids: vec!["id1".to_string(), "id2".to_string()],
             thread_ids: vec!["id1".to_string(), "id2".to_string()],
             mentions: vec!["id1".to_string(), "id2".to_string()],
             sender_ids: vec!["id1".to_string(), "id2".to_string()],
         },
         chat_search_args: UnifiedChatSearchArgs {
+            terms: vec!["test".to_string()],
             chat_ids: vec!["id1".to_string(), "id2".to_string()],
             role: vec!["id1".to_string(), "id2".to_string()],
             ids_only: false,
@@ -473,7 +464,7 @@ fn test_build_unified_search_request_content() -> anyhow::Result<()> {
       "highlight": {
         "fields": {
           "content": {
-            "number_of_fragments": 500,
+            "number_of_fragments": 1,
             "post_tags": ["</macro_em>"],
             "pre_tags": ["<macro_em>"],
             "type": "plain"
@@ -549,7 +540,7 @@ fn test_build_unified_search_request_content() -> anyhow::Result<()> {
                   },
                   {
                     "term": {
-                      "_index": "emails"
+                      "_index": "emails_alias"
                     }
                   },
                   {
@@ -661,13 +652,6 @@ fn test_build_unified_search_request_content() -> anyhow::Result<()> {
                           }
                         }
                       ]
-                    }
-                  }
-                ],
-                "must_not": [
-                  {
-                    "term": {
-                      "labels": "TRASH"
                     }
                   }
                 ]
@@ -803,33 +787,36 @@ fn test_build_unified_search_request_content() -> anyhow::Result<()> {
         ]
         .into_iter()
         .collect(),
-        terms: vec!["test".to_string()],
         user_id: "user".to_string(),
         page: 1,
         page_size: 20,
         match_type: "exact".to_string(),
-        search_on: SearchOn::NameContent,
+
         collapse: true,
-        disable_recency: false,
         document_search_args: UnifiedDocumentSearchArgs {
+            terms: vec!["test".to_string()],
             document_ids: vec!["id1".to_string(), "id2".to_string()],
             ids_only: false,
         },
         email_search_args: UnifiedEmailSearchArgs {
+            terms: vec!["test".to_string()],
             thread_ids: vec!["id1".to_string(), "id2".to_string()],
             link_ids: vec!["id1".to_string(), "id2".to_string()],
             sender: vec!["id1".to_string(), "id2".to_string()],
             cc: vec!["id1".to_string(), "id2".to_string()],
             bcc: vec!["id1".to_string(), "id2".to_string()],
             recipients: vec!["id1".to_string(), "id2".to_string()],
+            ..Default::default()
         },
         channel_message_search_args: UnifiedChannelMessageSearchArgs {
+            terms: vec!["test".to_string()],
             channel_ids: vec!["id1".to_string(), "id2".to_string()],
             thread_ids: vec!["id1".to_string(), "id2".to_string()],
             mentions: vec!["id1".to_string(), "id2".to_string()],
             sender_ids: vec!["id1".to_string(), "id2".to_string()],
         },
         chat_search_args: UnifiedChatSearchArgs {
+            terms: vec!["test".to_string()],
             chat_ids: vec!["id1".to_string(), "id2".to_string()],
             role: vec!["id1".to_string(), "id2".to_string()],
             ids_only: false,
@@ -851,15 +838,14 @@ fn test_build_unified_search_request_content() -> anyhow::Result<()> {
 fn test_build_unified_search_request_single_index() -> anyhow::Result<()> {
     let unified_search_args = UnifiedSearchArgs {
         search_indices: vec![SearchEntityType::Documents].into_iter().collect(),
-        terms: vec!["test".to_string()],
         user_id: "user".to_string(),
         page: 1,
         page_size: 20,
         match_type: "exact".to_string(),
-        search_on: SearchOn::Content,
+
         collapse: true,
-        disable_recency: false,
         document_search_args: UnifiedDocumentSearchArgs {
+            terms: vec!["test".to_string()],
             document_ids: vec!["id1".to_string(), "id2".to_string()],
             ids_only: false,
         },
@@ -875,7 +861,7 @@ fn test_build_unified_search_request_single_index() -> anyhow::Result<()> {
       "highlight": {
         "fields": {
           "content": {
-            "number_of_fragments": 500,
+            "number_of_fragments": 1,
             "post_tags": ["</macro_em>"],
             "pre_tags": ["<macro_em>"],
             "type": "plain"

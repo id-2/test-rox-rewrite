@@ -1,19 +1,20 @@
 import type { Component } from 'solid-js';
 import { createSignal, Show } from 'solid-js';
-import { usePropertiesContext } from '../../context/PropertiesContext';
 import { formatDate } from '../../utils';
 import {
   EmptyValue,
   PropertyValueDeleteButton,
+  stubSaveHandler,
   type PropertyValueProps,
 } from './ValueComponents';
+import { cn } from '@ui/utils/classname';
 
 /**
  * Display component for date properties
  * Opens date picker modal on click
  */
 export const DateValue: Component<PropertyValueProps> = (props) => {
-  const { saveHandler } = usePropertiesContext();
+  const saveHandler = () => props.saveHandler ?? stubSaveHandler;
   const [isHovered, setIsHovered] = createSignal(false);
   const [isSaving, setIsSaving] = createSignal(false);
 
@@ -29,7 +30,7 @@ export const DateValue: Component<PropertyValueProps> = (props) => {
     setIsSaving(true);
 
     try {
-      await saveHandler.saveProperty(props.property, {
+      await saveHandler().saveProperty(props.property, {
         valueType: 'DATE',
         value: null,
       });
@@ -56,10 +57,12 @@ export const DateValue: Component<PropertyValueProps> = (props) => {
     >
       <button
         onClick={handleClick}
-        class="text-left px-2 py-0.5 border border-edge-muted bg-transparent inline-block max-w-full break-words shrink-0"
-        classList={{
-          'text-ink-muted cursor-default': true,
-        }}
+        class={cn(
+          'inline-flex items-center leading-none shrink-0 py-1.5 h-6.5 transition-colors border border-edge-muted px-1.5',
+          {
+            'hover:border-edge-muted hover:bg-hover/50': props.canEdit,
+          }
+        )}
       >
         <Show when={displayValue} fallback={<EmptyValue />}>
           <span class="block truncate max-w-full">{displayValue}</span>

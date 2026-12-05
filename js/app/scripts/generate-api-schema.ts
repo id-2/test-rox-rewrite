@@ -13,9 +13,10 @@ import { type Service, services } from './services';
 // Map service names to Rust crate names
 const serviceToCrate: Record<string, string> = {
   'cloud-storage': 'document_storage_service',
+  'comms-service': 'comms_service',
+  'properties-service': 'properties_service',
   'document-cognition': 'document_cognition_service',
   'auth-service': 'authentication_service',
-  'comms-service': 'comms_service',
   'notification-service': 'notification_service',
   'static-files': 'static_file_service',
   'connection-gateway': 'connection_gateway',
@@ -23,8 +24,6 @@ const serviceToCrate: Record<string, string> = {
   'unfurl-service': 'unfurl_service',
   'email-service': 'email_service',
   'search-service': 'search_service',
-  'properties-service': 'properties_service',
-  'organization-service': 'organization_service',
 };
 
 const getRustCloudStorageDir = () => path.resolve(import.meta.dirname, '../../../rust/cloud-storage');
@@ -32,9 +31,34 @@ const getServiceClientsDir = () => path.resolve(import.meta.dirname, '../package
 // Parse arguments
 const getTargetServices = () => process.argv.slice(2).filter(arg => arg !== '--check');
 
+// Build all OpenAPI binaries in a single cargo invocation (parallelized internally by cargo)
+async function buildOpenApiBinaries(crateNames: string[], rustCloudStorageDir = getRustCloudStorageDir()): Promise<void> {
+  if (crateNames.length === 0) return;
 
-async function generateOpenApiFromCrate(crateName: string, rustCloudStorageDir = getRustCloudStorageDir()): Promise<string> {
-  const result = await $`cd ${rustCloudStorageDir} && SQLX_OFFLINE=true cargo run -p ${crateName} --bin ${crateName}_openapi`.text();
+  const packageArgs = crateNames.flatMap(crate => ['-p', crate]);
+  const binArgs = crateNames.flatMap(crate => ['--bin', `${crate}_openapi`]);
+
+  // Also build the DCS models binary if document_cognition_service is included
+  if (crateNames.includes('document_cognition_service')) {
+    binArgs.push('--bin', 'document_cognition_service_models');
+  }
+
+  console.log(`Building ${crateNames.length} OpenAPI binaries in parallel...`);
+  await $`cd ${rustCloudStorageDir} && SQLX_OFFLINE=true cargo build --release ${packageArgs} ${binArgs}`;
+  console.log('Build complete.\n');
+}
+
+// Run pre-built binary directly (no cargo lock needed)
+async function runOpenApiBinary(crateName: string, rustCloudStorageDir = getRustCloudStorageDir()): Promise<string> {
+  const binaryPath = path.join(rustCloudStorageDir, 'target', 'release', `${crateName}_openapi`);
+  const result = await $`${binaryPath}`.text();
+  return result;
+}
+
+// Run a named binary from the release directory
+async function runBinary(binaryName: string, rustCloudStorageDir = getRustCloudStorageDir()): Promise<string> {
+  const binaryPath = path.join(rustCloudStorageDir, 'target', 'release', binaryName);
+  const result = await $`${binaryPath}`.text();
   return result;
 }
 
@@ -79,12 +103,12 @@ const getServicesToProcess = (targetServices: string[]) => {
 }
 
 
-// Process all services in parallel
+// Process a single service (assumes binary is already built)
 const processService = async (service: Service, { serviceClientsDir }: { serviceClientsDir: string }) => {
   const crateName = serviceToCrate[service.name];
   if (!crateName) {
     console.error(`[${service.name}] No crate mapping found, skipping`);
-    return { service: service.name, status: 'skipped' };
+    return { service: service.name, status: 'skipped' as const };
   }
 
   try {
@@ -92,55 +116,67 @@ const processService = async (service: Service, { serviceClientsDir }: { service
     const generatedDir = path.resolve(outputDir, 'generated');
     const openApiPath = path.join(outputDir, 'openapi.json');
 
-    console.log(`[${service.name}] Generating OpenAPI spec from ${crateName}...`);
+    console.log(`[${service.name}] Running OpenAPI binary...`);
 
-    // Generate OpenAPI JSON from Rust binary
-    let openApiJson = await generateOpenApiFromCrate(crateName);
-
+    // Run pre-built binary directly
+    const openApiJson = await runOpenApiBinary(crateName);
 
     // Remove existing generated dir
-    console.log(`[${service.name}] Removing existing generated dir`, generatedDir);
-    await $`rm -rf ${generatedDir}`;
+    await $`rm -rf ${generatedDir}`.quiet();
 
     // Write the OpenAPI JSON
     await write(openApiPath, openApiJson);
-    console.log(`[${service.name}] Saved OpenAPI spec to ${openApiPath}`);
+    console.log(`[${service.name}] Saved OpenAPI spec`);
 
     // Run orval to generate types
-    await $`cd ${serviceClientsDir} && bun run orval --config orval.config.ts --project ${service.orvalKey}`;
-
-    // Organize imports in generated files to ensure deterministic ordering
-    await $`bunx biome check --write --unsafe ${outputDir}`;
+    await $`cd ${serviceClientsDir} && bun run orval --config orval.config.ts --project ${service.orvalKey}`.quiet();
 
     // Special handling for document-cognition
     if (service.name === 'document-cognition') {
-      await $`cd ${path.resolve(import.meta.dirname, '..')} && bun scripts/generate-dcs-types.ts`;
+      // Run the models binary to get the models JSON from local Rust code
+      const rustCloudStorageDir = getRustCloudStorageDir();
+      const modelsJson = await runBinary('document_cognition_service_models', rustCloudStorageDir);
+      const modelsJsonPath = path.join(import.meta.dirname, '.models.json');
+      await write(modelsJsonPath, modelsJson);
+
+      const appDir = path.resolve(import.meta.dirname, '..');
+      try {
+        await $`cd ${appDir} && MODELS_JSON=${modelsJsonPath} bun scripts/generate-dcs-types.ts`.quiet();
+      } finally {
+        await $`rm -f ${modelsJsonPath}`.quiet();
+      }
     }
 
-    console.log(`[${service.name}] Successfully processed`);
-    return { service: service.name, status: 'success' };
+    console.log(`[${service.name}] ✓ Done`);
+    return { service: service.name, status: 'success' as const };
   } catch (error) {
-    console.error(`[${service.name}] Failed to process:`, error);
-    return { service: service.name, status: 'failed', error };
+    console.error(`[${service.name}] Failed:`, error);
+    return { service: service.name, status: 'failed' as const, error };
   }
 };
 
 
-// Process services sequentially to avoid cargo lock contention
 async function main() {
   const serviceClientsDir = getServiceClientsDir();
   const checkMode = process.argv.includes('--check');
   const targetServices = getTargetServices();
   const servicesToProcess = getServicesToProcess(targetServices);
-  console.log(
-    `\nProcessing ${servicesToProcess.length} service(s)...\n`
-  );
 
-  const results = [];
-  for (const service of servicesToProcess) {
-    const result = await processService(service, { serviceClientsDir } );
-    results.push(result);
-  }
+  // Get crate names for services that have mappings
+  const crateNames = servicesToProcess
+    .map(s => serviceToCrate[s.name])
+    .filter((crate): crate is string => !!crate);
+
+  console.log(`\nProcessing ${servicesToProcess.length} service(s)...\n`);
+
+  // Phase 1: Build all binaries in a single cargo invocation (parallelized by cargo)
+  await buildOpenApiBinaries(crateNames);
+
+  // Phase 2: Run binaries and generate TypeScript in parallel
+  console.log('Generating TypeScript clients in parallel...\n');
+  const results = await Promise.all(
+    servicesToProcess.map(service => processService(service, { serviceClientsDir }))
+  );
 
   // Summary report
   console.log('\nProcessing Summary:');
@@ -160,7 +196,15 @@ async function main() {
     });
     process.exit(1);
   }
-  await $`bunx biome check --write --unsafe packages/service-clients/`;
+  // On NixOS, the npm-installed biome binary doesn't work due to dynamic linking issues.
+  // We detect NixOS and use the system biome instead.
+  const isNixOS = process.env.NIX_PATH !== undefined || (await Bun.file("/etc/os-release").exists() && (await Bun.file("/etc/os-release").text()).includes("NixOS"));
+  if (isNixOS) {
+    const systemBiomePath = await $`bash -c 'PATH=$(echo "$PATH" | tr ":" "\n" | grep -v node_modules | tr "\n" ":") which biome'`.text();
+    await $`${systemBiomePath.trim()} check --write --unsafe packages/service-clients/`;
+  } else {
+    await $`biome check --write --unsafe packages/service-clients/`;
+  }
 
   // In check mode, verify no uncommitted changes
   if (checkMode) {

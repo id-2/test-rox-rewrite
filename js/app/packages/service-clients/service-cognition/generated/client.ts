@@ -7,10 +7,8 @@
 import type {
   ChatHistory,
   ChatHistoryBatchMessagesRequest,
-  ChatsResponse,
+  ChatMessageError,
   CopyChatRequest,
-  CreateMacroRequest,
-  CreateTextRequestBody,
   DocumentTextPart,
   EmptyResponse,
   GenericErrorResponse,
@@ -19,148 +17,13 @@ import type {
   GetChatPermissionsResponseV2,
   GetChatResponse,
   GetChatsForAttachmentResponse,
-  GetCompletionRequest,
-  GetCompletionResponse,
-  GetMacroPermissionsResponseV2,
-  GetMacroResponse,
-  GetModelsForAttachmentsRequest,
-  GetModelsForAttachmentsResponse,
   GetModelsResponse,
-  MacrosResponse,
-  PatchMacroRequest,
+  HttpSendChatMessageRequest,
+  PatchChatRequestV2,
+  SendChatMessageResponse,
   StringIDResponse,
-  StructedOutputCompletionRequest,
-  StructedOutputCompletionResponse,
   SuccessResponse,
-  VerifyAttachmentsRequest,
-  VerifyAttachmentsResponse,
 } from './schemas';
-
-export type getModelsForAttachmentsHandlerResponse200 = {
-  data: GetModelsForAttachmentsResponse;
-  status: 200;
-};
-
-export type getModelsForAttachmentsHandlerResponse401 = {
-  data: string;
-  status: 401;
-};
-
-export type getModelsForAttachmentsHandlerResponse404 = {
-  data: string;
-  status: 404;
-};
-
-export type getModelsForAttachmentsHandlerResponse500 = {
-  data: string;
-  status: 500;
-};
-
-export type getModelsForAttachmentsHandlerResponseSuccess =
-  getModelsForAttachmentsHandlerResponse200 & {
-    headers: Headers;
-  };
-export type getModelsForAttachmentsHandlerResponseError = (
-  | getModelsForAttachmentsHandlerResponse401
-  | getModelsForAttachmentsHandlerResponse404
-  | getModelsForAttachmentsHandlerResponse500
-) & {
-  headers: Headers;
-};
-
-export type getModelsForAttachmentsHandlerResponse =
-  | getModelsForAttachmentsHandlerResponseSuccess
-  | getModelsForAttachmentsHandlerResponseError;
-
-export const getGetModelsForAttachmentsHandlerUrl = () => {
-  return `/attachments/get_models_for_attachments`;
-};
-
-export const getModelsForAttachmentsHandler = async (
-  getModelsForAttachmentsRequest: GetModelsForAttachmentsRequest,
-  options?: RequestInit
-): Promise<getModelsForAttachmentsHandlerResponse> => {
-  const res = await fetch(getGetModelsForAttachmentsHandlerUrl(), {
-    ...options,
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...options?.headers },
-    body: JSON.stringify(getModelsForAttachmentsRequest),
-  });
-
-  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
-
-  const data: getModelsForAttachmentsHandlerResponse['data'] = body
-    ? JSON.parse(body)
-    : {};
-  return {
-    data,
-    status: res.status,
-    headers: res.headers,
-  } as getModelsForAttachmentsHandlerResponse;
-};
-
-export type verifyAttachmentsHandlerResponse200 = {
-  data: VerifyAttachmentsResponse;
-  status: 200;
-};
-
-export type verifyAttachmentsHandlerResponse401 = {
-  data: string;
-  status: 401;
-};
-
-export type verifyAttachmentsHandlerResponse404 = {
-  data: string;
-  status: 404;
-};
-
-export type verifyAttachmentsHandlerResponse500 = {
-  data: string;
-  status: 500;
-};
-
-export type verifyAttachmentsHandlerResponseSuccess =
-  verifyAttachmentsHandlerResponse200 & {
-    headers: Headers;
-  };
-export type verifyAttachmentsHandlerResponseError = (
-  | verifyAttachmentsHandlerResponse401
-  | verifyAttachmentsHandlerResponse404
-  | verifyAttachmentsHandlerResponse500
-) & {
-  headers: Headers;
-};
-
-export type verifyAttachmentsHandlerResponse =
-  | verifyAttachmentsHandlerResponseSuccess
-  | verifyAttachmentsHandlerResponseError;
-
-export const getVerifyAttachmentsHandlerUrl = () => {
-  return `/attachments/verify`;
-};
-
-export const verifyAttachmentsHandler = async (
-  verifyAttachmentsRequest: VerifyAttachmentsRequest,
-  options?: RequestInit
-): Promise<verifyAttachmentsHandlerResponse> => {
-  const res = await fetch(getVerifyAttachmentsHandlerUrl(), {
-    ...options,
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...options?.headers },
-    body: JSON.stringify(verifyAttachmentsRequest),
-  });
-
-  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
-
-  const data: verifyAttachmentsHandlerResponse['data'] = body
-    ? JSON.parse(body)
-    : {};
-  return {
-    data,
-    status: res.status,
-    headers: res.headers,
-  } as verifyAttachmentsHandlerResponse;
-};
 
 export type getChatsForAttachmentHandlerResponse200 = {
   data: GetChatsForAttachmentResponse;
@@ -221,66 +84,6 @@ export const getChatsForAttachmentHandler = async (
     status: res.status,
     headers: res.headers,
   } as getChatsForAttachmentHandlerResponse;
-};
-
-/**
- * @summary Gets all the chats for a user
- */
-export type getChatsHandlerResponse200 = {
-  data: ChatsResponse;
-  status: 200;
-};
-
-export type getChatsHandlerResponse401 = {
-  data: string;
-  status: 401;
-};
-
-export type getChatsHandlerResponse404 = {
-  data: string;
-  status: 404;
-};
-
-export type getChatsHandlerResponse500 = {
-  data: string;
-  status: 500;
-};
-
-export type getChatsHandlerResponseSuccess = getChatsHandlerResponse200 & {
-  headers: Headers;
-};
-export type getChatsHandlerResponseError = (
-  | getChatsHandlerResponse401
-  | getChatsHandlerResponse404
-  | getChatsHandlerResponse500
-) & {
-  headers: Headers;
-};
-
-export type getChatsHandlerResponse =
-  | getChatsHandlerResponseSuccess
-  | getChatsHandlerResponseError;
-
-export const getGetChatsHandlerUrl = () => {
-  return `/chats`;
-};
-
-export const getChatsHandler = async (
-  options?: RequestInit
-): Promise<getChatsHandlerResponse> => {
-  const res = await fetch(getGetChatsHandlerUrl(), {
-    ...options,
-    method: 'GET',
-  });
-
-  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
-
-  const data: getChatsHandlerResponse['data'] = body ? JSON.parse(body) : {};
-  return {
-    data,
-    status: res.status,
-    headers: res.headers,
-  } as getChatsHandlerResponse;
 };
 
 export type createChatHandlerResponse201 = {
@@ -587,6 +390,67 @@ export const deleteChatHandler = async (
   } as deleteChatHandlerResponse;
 };
 
+export type patchChatHandlerResponse200 = {
+  data: void;
+  status: 200;
+};
+
+export type patchChatHandlerResponse400 = {
+  data: string;
+  status: 400;
+};
+
+export type patchChatHandlerResponse401 = {
+  data: string;
+  status: 401;
+};
+
+export type patchChatHandlerResponse500 = {
+  data: string;
+  status: 500;
+};
+
+export type patchChatHandlerResponseSuccess = patchChatHandlerResponse200 & {
+  headers: Headers;
+};
+export type patchChatHandlerResponseError = (
+  | patchChatHandlerResponse400
+  | patchChatHandlerResponse401
+  | patchChatHandlerResponse500
+) & {
+  headers: Headers;
+};
+
+export type patchChatHandlerResponse =
+  | patchChatHandlerResponseSuccess
+  | patchChatHandlerResponseError;
+
+export const getPatchChatHandlerUrl = (chatId: string) => {
+  return `/chats/${chatId}`;
+};
+
+export const patchChatHandler = async (
+  chatId: string,
+  patchChatRequestV2: PatchChatRequestV2,
+  options?: RequestInit
+): Promise<patchChatHandlerResponse> => {
+  const res = await fetch(getPatchChatHandlerUrl(chatId), {
+    ...options,
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(patchChatRequestV2),
+  });
+
+  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
+
+  const data: patchChatHandlerResponse['data'] = body ? JSON.parse(body) : {};
+  return {
+    data,
+    status: res.status,
+    headers: res.headers,
+  } as patchChatHandlerResponse;
+};
+
 export type copyChatHandlerResponse201 = {
   data: StringIDResponse;
   status: 201;
@@ -826,189 +690,6 @@ export const getCitationHandler = async (
   } as getCitationHandlerResponse;
 };
 
-export type getCompletionHandlerResponse200 = {
-  data: GetCompletionResponse;
-  status: 200;
-};
-
-export type getCompletionHandlerResponse400 = {
-  data: string;
-  status: 400;
-};
-
-export type getCompletionHandlerResponse401 = {
-  data: string;
-  status: 401;
-};
-
-export type getCompletionHandlerResponse422 = {
-  data: string;
-  status: 422;
-};
-
-export type getCompletionHandlerResponse500 = {
-  data: string;
-  status: 500;
-};
-
-export type getCompletionHandlerResponseSuccess =
-  getCompletionHandlerResponse200 & {
-    headers: Headers;
-  };
-export type getCompletionHandlerResponseError = (
-  | getCompletionHandlerResponse400
-  | getCompletionHandlerResponse401
-  | getCompletionHandlerResponse422
-  | getCompletionHandlerResponse500
-) & {
-  headers: Headers;
-};
-
-export type getCompletionHandlerResponse =
-  | getCompletionHandlerResponseSuccess
-  | getCompletionHandlerResponseError;
-
-export const getGetCompletionHandlerUrl = () => {
-  return `/completions/get_completion`;
-};
-
-export const getCompletionHandler = async (
-  getCompletionRequest: GetCompletionRequest,
-  options?: RequestInit
-): Promise<getCompletionHandlerResponse> => {
-  const res = await fetch(getGetCompletionHandlerUrl(), {
-    ...options,
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...options?.headers },
-    body: JSON.stringify(getCompletionRequest),
-  });
-
-  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
-
-  const data: getCompletionHandlerResponse['data'] = body
-    ? JSON.parse(body)
-    : {};
-  return {
-    data,
-    status: res.status,
-    headers: res.headers,
-  } as getCompletionHandlerResponse;
-};
-
-export type handlerResponse200 = {
-  data: StructedOutputCompletionResponse;
-  status: 200;
-};
-
-export type handlerResponse401 = {
-  data: string;
-  status: 401;
-};
-
-export type handlerResponse404 = {
-  data: string;
-  status: 404;
-};
-
-export type handlerResponse500 = {
-  data: string;
-  status: 500;
-};
-
-export type handlerResponseSuccess = handlerResponse200 & {
-  headers: Headers;
-};
-export type handlerResponseError = (
-  | handlerResponse401
-  | handlerResponse404
-  | handlerResponse500
-) & {
-  headers: Headers;
-};
-
-export type handlerResponse = handlerResponseSuccess | handlerResponseError;
-
-export const getHandlerUrl = () => {
-  return `/completions/structured_output`;
-};
-
-export const handler = async (
-  structedOutputCompletionRequest: StructedOutputCompletionRequest,
-  options?: RequestInit
-): Promise<handlerResponse> => {
-  const res = await fetch(getHandlerUrl(), {
-    ...options,
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...options?.headers },
-    body: JSON.stringify(structedOutputCompletionRequest),
-  });
-
-  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
-
-  const data: handlerResponse['data'] = body ? JSON.parse(body) : {};
-  return { data, status: res.status, headers: res.headers } as handlerResponse;
-};
-
-export type upsertTextHandlerResponse201 = {
-  data: void;
-  status: 201;
-};
-
-export type upsertTextHandlerResponse401 = {
-  data: string;
-  status: 401;
-};
-
-export type upsertTextHandlerResponse404 = {
-  data: string;
-  status: 404;
-};
-
-export type upsertTextHandlerResponse500 = {
-  data: string;
-  status: 500;
-};
-
-export type upsertTextHandlerResponseSuccess = upsertTextHandlerResponse201 & {
-  headers: Headers;
-};
-export type upsertTextHandlerResponseError = (
-  | upsertTextHandlerResponse401
-  | upsertTextHandlerResponse404
-  | upsertTextHandlerResponse500
-) & {
-  headers: Headers;
-};
-
-export type upsertTextHandlerResponse =
-  | upsertTextHandlerResponseSuccess
-  | upsertTextHandlerResponseError;
-
-export const getUpsertTextHandlerUrl = () => {
-  return `/document_text/:document_id`;
-};
-
-export const upsertTextHandler = async (
-  createTextRequestBody: CreateTextRequestBody,
-  options?: RequestInit
-): Promise<upsertTextHandlerResponse> => {
-  const res = await fetch(getUpsertTextHandlerUrl(), {
-    ...options,
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...options?.headers },
-    body: JSON.stringify(createTextRequestBody),
-  });
-
-  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
-
-  const data: upsertTextHandlerResponse['data'] = body ? JSON.parse(body) : {};
-  return {
-    data,
-    status: res.status,
-    headers: res.headers,
-  } as upsertTextHandlerResponse;
-};
-
 /**
  * @summary Health check
  */
@@ -1043,369 +724,6 @@ export const healthHandler = async (
     status: res.status,
     headers: res.headers,
   } as healthHandlerResponse;
-};
-
-/**
- * @summary Gets all the macros for a user.
- */
-export type getMacrosHandlerResponse200 = {
-  data: MacrosResponse;
-  status: 200;
-};
-
-export type getMacrosHandlerResponse401 = {
-  data: string;
-  status: 401;
-};
-
-export type getMacrosHandlerResponse404 = {
-  data: string;
-  status: 404;
-};
-
-export type getMacrosHandlerResponse500 = {
-  data: string;
-  status: 500;
-};
-
-export type getMacrosHandlerResponseSuccess = getMacrosHandlerResponse200 & {
-  headers: Headers;
-};
-export type getMacrosHandlerResponseError = (
-  | getMacrosHandlerResponse401
-  | getMacrosHandlerResponse404
-  | getMacrosHandlerResponse500
-) & {
-  headers: Headers;
-};
-
-export type getMacrosHandlerResponse =
-  | getMacrosHandlerResponseSuccess
-  | getMacrosHandlerResponseError;
-
-export const getGetMacrosHandlerUrl = () => {
-  return `/macros`;
-};
-
-export const getMacrosHandler = async (
-  options?: RequestInit
-): Promise<getMacrosHandlerResponse> => {
-  const res = await fetch(getGetMacrosHandlerUrl(), {
-    ...options,
-    method: 'GET',
-  });
-
-  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
-
-  const data: getMacrosHandlerResponse['data'] = body ? JSON.parse(body) : {};
-  return {
-    data,
-    status: res.status,
-    headers: res.headers,
-  } as getMacrosHandlerResponse;
-};
-
-export type createMacroHandlerResponse201 = {
-  data: StringIDResponse;
-  status: 201;
-};
-
-export type createMacroHandlerResponse401 = {
-  data: string;
-  status: 401;
-};
-
-export type createMacroHandlerResponse404 = {
-  data: string;
-  status: 404;
-};
-
-export type createMacroHandlerResponse500 = {
-  data: string;
-  status: 500;
-};
-
-export type createMacroHandlerResponseSuccess =
-  createMacroHandlerResponse201 & {
-    headers: Headers;
-  };
-export type createMacroHandlerResponseError = (
-  | createMacroHandlerResponse401
-  | createMacroHandlerResponse404
-  | createMacroHandlerResponse500
-) & {
-  headers: Headers;
-};
-
-export type createMacroHandlerResponse =
-  | createMacroHandlerResponseSuccess
-  | createMacroHandlerResponseError;
-
-export const getCreateMacroHandlerUrl = () => {
-  return `/macros`;
-};
-
-export const createMacroHandler = async (
-  createMacroRequest: CreateMacroRequest,
-  options?: RequestInit
-): Promise<createMacroHandlerResponse> => {
-  const res = await fetch(getCreateMacroHandlerUrl(), {
-    ...options,
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...options?.headers },
-    body: JSON.stringify(createMacroRequest),
-  });
-
-  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
-
-  const data: createMacroHandlerResponse['data'] = body ? JSON.parse(body) : {};
-  return {
-    data,
-    status: res.status,
-    headers: res.headers,
-  } as createMacroHandlerResponse;
-};
-
-/**
- * @summary Gets a particular macro by its id
- */
-export type getMacroHandlerResponse200 = {
-  data: GetMacroResponse;
-  status: 200;
-};
-
-export type getMacroHandlerResponse401 = {
-  data: string;
-  status: 401;
-};
-
-export type getMacroHandlerResponse404 = {
-  data: string;
-  status: 404;
-};
-
-export type getMacroHandlerResponse500 = {
-  data: string;
-  status: 500;
-};
-
-export type getMacroHandlerResponseSuccess = getMacroHandlerResponse200 & {
-  headers: Headers;
-};
-export type getMacroHandlerResponseError = (
-  | getMacroHandlerResponse401
-  | getMacroHandlerResponse404
-  | getMacroHandlerResponse500
-) & {
-  headers: Headers;
-};
-
-export type getMacroHandlerResponse =
-  | getMacroHandlerResponseSuccess
-  | getMacroHandlerResponseError;
-
-export const getGetMacroHandlerUrl = (macroPromptId: string) => {
-  return `/macros/${macroPromptId}`;
-};
-
-export const getMacroHandler = async (
-  macroPromptId: string,
-  options?: RequestInit
-): Promise<getMacroHandlerResponse> => {
-  const res = await fetch(getGetMacroHandlerUrl(macroPromptId), {
-    ...options,
-    method: 'GET',
-  });
-
-  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
-
-  const data: getMacroHandlerResponse['data'] = body ? JSON.parse(body) : {};
-  return {
-    data,
-    status: res.status,
-    headers: res.headers,
-  } as getMacroHandlerResponse;
-};
-
-/**
- * @summary Deletes a particular macro by its id
- */
-export type deleteMacroHandlerResponse200 = {
-  data: void;
-  status: 200;
-};
-
-export type deleteMacroHandlerResponse401 = {
-  data: string;
-  status: 401;
-};
-
-export type deleteMacroHandlerResponse404 = {
-  data: string;
-  status: 404;
-};
-
-export type deleteMacroHandlerResponse500 = {
-  data: string;
-  status: 500;
-};
-
-export type deleteMacroHandlerResponseSuccess =
-  deleteMacroHandlerResponse200 & {
-    headers: Headers;
-  };
-export type deleteMacroHandlerResponseError = (
-  | deleteMacroHandlerResponse401
-  | deleteMacroHandlerResponse404
-  | deleteMacroHandlerResponse500
-) & {
-  headers: Headers;
-};
-
-export type deleteMacroHandlerResponse =
-  | deleteMacroHandlerResponseSuccess
-  | deleteMacroHandlerResponseError;
-
-export const getDeleteMacroHandlerUrl = (macroPromptId: string) => {
-  return `/macros/${macroPromptId}`;
-};
-
-export const deleteMacroHandler = async (
-  macroPromptId: string,
-  options?: RequestInit
-): Promise<deleteMacroHandlerResponse> => {
-  const res = await fetch(getDeleteMacroHandlerUrl(macroPromptId), {
-    ...options,
-    method: 'DELETE',
-  });
-
-  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
-
-  const data: deleteMacroHandlerResponse['data'] = body ? JSON.parse(body) : {};
-  return {
-    data,
-    status: res.status,
-    headers: res.headers,
-  } as deleteMacroHandlerResponse;
-};
-
-export type patchMacroHandlerResponse200 = {
-  data: void;
-  status: 200;
-};
-
-export type patchMacroHandlerResponse401 = {
-  data: string;
-  status: 401;
-};
-
-export type patchMacroHandlerResponse404 = {
-  data: string;
-  status: 404;
-};
-
-export type patchMacroHandlerResponse500 = {
-  data: string;
-  status: 500;
-};
-
-export type patchMacroHandlerResponseSuccess = patchMacroHandlerResponse200 & {
-  headers: Headers;
-};
-export type patchMacroHandlerResponseError = (
-  | patchMacroHandlerResponse401
-  | patchMacroHandlerResponse404
-  | patchMacroHandlerResponse500
-) & {
-  headers: Headers;
-};
-
-export type patchMacroHandlerResponse =
-  | patchMacroHandlerResponseSuccess
-  | patchMacroHandlerResponseError;
-
-export const getPatchMacroHandlerUrl = (macroPromptId: string) => {
-  return `/macros/${macroPromptId}`;
-};
-
-export const patchMacroHandler = async (
-  macroPromptId: string,
-  patchMacroRequest: PatchMacroRequest,
-  options?: RequestInit
-): Promise<patchMacroHandlerResponse> => {
-  const res = await fetch(getPatchMacroHandlerUrl(macroPromptId), {
-    ...options,
-    method: 'PATCH',
-    headers: { 'Content-Type': 'application/json', ...options?.headers },
-    body: JSON.stringify(patchMacroRequest),
-  });
-
-  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
-
-  const data: patchMacroHandlerResponse['data'] = body ? JSON.parse(body) : {};
-  return {
-    data,
-    status: res.status,
-    headers: res.headers,
-  } as patchMacroHandlerResponse;
-};
-
-/**
- * @summary Gets the current macro share permissions
- */
-export type getMacroPermissionsHandlerResponse200 = {
-  data: GetMacroPermissionsResponseV2;
-  status: 200;
-};
-
-export type getMacroPermissionsHandlerResponse404 = {
-  data: string;
-  status: 404;
-};
-
-export type getMacroPermissionsHandlerResponse500 = {
-  data: string;
-  status: 500;
-};
-
-export type getMacroPermissionsHandlerResponseSuccess =
-  getMacroPermissionsHandlerResponse200 & {
-    headers: Headers;
-  };
-export type getMacroPermissionsHandlerResponseError = (
-  | getMacroPermissionsHandlerResponse404
-  | getMacroPermissionsHandlerResponse500
-) & {
-  headers: Headers;
-};
-
-export type getMacroPermissionsHandlerResponse =
-  | getMacroPermissionsHandlerResponseSuccess
-  | getMacroPermissionsHandlerResponseError;
-
-export const getGetMacroPermissionsHandlerUrl = (macroPromptId: string) => {
-  return `/macros/${macroPromptId}/permissions`;
-};
-
-export const getMacroPermissionsHandler = async (
-  macroPromptId: string,
-  options?: RequestInit
-): Promise<getMacroPermissionsHandlerResponse> => {
-  const res = await fetch(getGetMacroPermissionsHandlerUrl(macroPromptId), {
-    ...options,
-    method: 'GET',
-  });
-
-  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
-
-  const data: getMacroPermissionsHandlerResponse['data'] = body
-    ? JSON.parse(body)
-    : {};
-  return {
-    data,
-    status: res.status,
-    headers: res.headers,
-  } as getMacroPermissionsHandlerResponse;
 };
 
 /**
@@ -1498,47 +816,69 @@ export const getBatchPreview = async (
   } as getBatchPreviewResponse;
 };
 
-export type wsHandlerResponse200 = {
-  data: void;
+/**
+ * This endpoint initiates a chat message and streams the response via the stream service.
+The client should subscribe to the returned stream_id via connection_gateway to receive chunks.
+ * @summary Send a new chat message and stream the AI response.
+ */
+export type sendChatMessageResponse200 = {
+  data: SendChatMessageResponse;
   status: 200;
 };
 
-export type wsHandlerResponse500 = {
-  data: string;
-  status: 500;
+export type sendChatMessageResponse400 = {
+  data: ChatMessageError;
+  status: 400;
 };
 
-export type wsHandlerResponseSuccess = wsHandlerResponse200 & {
+export type sendChatMessageResponse401 = {
+  data: void;
+  status: 401;
+};
+
+export type sendChatMessageResponse403 = {
+  data: void;
+  status: 403;
+};
+
+export type sendChatMessageResponseSuccess = sendChatMessageResponse200 & {
   headers: Headers;
 };
-export type wsHandlerResponseError = wsHandlerResponse500 & {
+export type sendChatMessageResponseError = (
+  | sendChatMessageResponse400
+  | sendChatMessageResponse401
+  | sendChatMessageResponse403
+) & {
   headers: Headers;
 };
 
-export type wsHandlerResponse =
-  | wsHandlerResponseSuccess
-  | wsHandlerResponseError;
+export type sendChatMessageResponse =
+  | sendChatMessageResponseSuccess
+  | sendChatMessageResponseError;
 
-export const getWsHandlerUrl = () => {
-  return `/stream`;
+export const getSendChatMessageUrl = () => {
+  return `/stream/chat/message`;
 };
 
-export const wsHandler = async (
+export const sendChatMessage = async (
+  httpSendChatMessageRequest: HttpSendChatMessageRequest,
   options?: RequestInit
-): Promise<wsHandlerResponse> => {
-  const res = await fetch(getWsHandlerUrl(), {
+): Promise<sendChatMessageResponse> => {
+  const res = await fetch(getSendChatMessageUrl(), {
     ...options,
-    method: 'GET',
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(httpSendChatMessageRequest),
   });
 
   const body = [204, 205, 304].includes(res.status) ? null : await res.text();
 
-  const data: wsHandlerResponse['data'] = body ? JSON.parse(body) : {};
+  const data: sendChatMessageResponse['data'] = body ? JSON.parse(body) : {};
   return {
     data,
     status: res.status,
     headers: res.headers,
-  } as wsHandlerResponse;
+  } as sendChatMessageResponse;
 };
 
 /**

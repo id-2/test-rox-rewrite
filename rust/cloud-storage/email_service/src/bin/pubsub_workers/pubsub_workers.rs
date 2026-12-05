@@ -1,9 +1,12 @@
+#![recursion_limit = "256"]
 use anyhow::Context;
 use document_storage_service_client::DocumentStorageServiceClient;
-use email_service::config::{CloudfrontSignerPrivateKey, Config};
+use email_service::config::{Config, EmailServiceCloudfrontSignerPrivateKey};
 use macro_entrypoint::MacroEntrypoint;
 use macro_env::Environment;
 use macro_middleware::auth::internal_access::InternalApiSecretKey;
+use notification::domain::service::SqsNotificationIngress;
+use notification::outbound::queue::SqsIngressQueue;
 use secretsmanager_client::SecretManager;
 use sqlx::postgres::PgPoolOptions;
 use static_file_service_client::StaticFileServiceClient;
@@ -16,20 +19,16 @@ async fn main() -> anyhow::Result<()> {
     MacroEntrypoint::default().init();
     let env = Environment::new_or_prod();
 
-    // new
-    let aws_config = aws_config::defaults(aws_config::BehaviorVersion::latest())
-        .region("us-east-1")
-        .load()
-        .await;
+    let aws_config = macro_aws_config::get_macro_aws_config().await;
 
-    let s3_client = s3_client::S3::new(aws_sdk_s3::Client::new(&aws_config));
+    let s3_client = s3_client::S3::new(macro_aws_config::s3_client().await);
 
     let secretsmanager_client = secretsmanager_client::SecretsManager::new(
         aws_sdk_secretsmanager::Client::new(&aws_config),
     );
 
     let cloudfront_signer_private_key = secretsmanager_client
-        .get_maybe_secret_value(env, CloudfrontSignerPrivateKey::new()?)
+        .get_maybe_secret_value(env, EmailServiceCloudfrontSignerPrivateKey::new()?)
         .await?;
 
     // Parse our configuration from the environment.
@@ -73,18 +72,7 @@ async fn main() -> anyhow::Result<()> {
         .await
         .context("could not connect to backfill db")?;
 
-    let gmail_queue_aws_config = if cfg!(feature = "local_queue") {
-        aws_config::defaults(aws_config::BehaviorVersion::latest())
-            .region("us-east-1")
-            .endpoint_url(&config.gmail_inbox_sync_queue)
-            .load()
-            .await
-    } else {
-        aws_config::defaults(aws_config::BehaviorVersion::latest())
-            .region("us-east-1")
-            .load()
-            .await
-    };
+    let gmail_queue_aws_config = macro_aws_config::get_macro_aws_config().await;
 
     let sqs_client = sqs_client::SQS::new(aws_sdk_sqs::Client::new(&gmail_queue_aws_config))
         .gmail_inbox_sync_queue(&config.gmail_inbox_sync_queue)
@@ -93,14 +81,9 @@ async fn main() -> anyhow::Result<()> {
         .email_backfill_queue(&config.backfill_queue)
         .email_scheduled_queue(&config.email_scheduled_queue)
         .sfs_uploader_queue(&config.sfs_uploader_queue)
+        .sfs_delete_queue(&config.sfs_delete_queue)
         .contacts_queue(&config.contacts_queue)
         .email_link_manager_queue(&config.link_manager_queue);
-
-    let macro_notify_client = macro_notify::MacroNotify::new(
-        config.notification_queue.clone(),
-        "email_service".to_string(),
-    )
-    .await;
 
     let link_manager_worker = sqs_worker::SQSWorker::new(
         aws_sdk_sqs::Client::new(&gmail_queue_aws_config),
@@ -126,6 +109,13 @@ async fn main() -> anyhow::Result<()> {
             )
         })
         .collect::<Vec<_>>();
+
+    let sfs_delete_worker = sqs_worker::SQSWorker::new(
+        aws_sdk_sqs::Client::new(&gmail_queue_aws_config),
+        config.sfs_delete_queue.clone(),
+        config.queue_max_messages,
+        config.queue_wait_time_seconds,
+    );
 
     let backfill_workers = (0..config.backfill_queue_workers)
         .map(|_| {
@@ -179,6 +169,14 @@ async fn main() -> anyhow::Result<()> {
         })
         .context("failed to connect to redis")?;
 
+    let ingress_queue = SqsIngressQueue {
+        client: aws_sdk_sqs::Client::new(&aws_config),
+        queue_url: config.notification_queue.clone(),
+    };
+    let notification_ingress_service = Arc::new(SqsNotificationIngress {
+        queue: ingress_queue,
+    });
+
     let redis_client = email_service::util::redis::RedisClient::new(
         redis_inner_client,
         config.redis_rate_limit_reqs,
@@ -214,7 +212,7 @@ async fn main() -> anyhow::Result<()> {
         let gmail_client_inbox_sync = gmail_client.clone();
         let auth_service_client_inbox_sync = auth_service_client.clone();
         let redis_client_inbox_sync = redis_client.clone();
-        let macro_notify_client_inbox_sync = macro_notify_client.clone();
+        let notification_ingress_service_inbox_sync = notification_ingress_service.clone();
         let sfs_client_inbox_sync = sfs_client.clone();
         let connection_gateway_client_inbox_sync = connection_gateway_client.clone();
         let dss_client_inbox_sync = dss_client.clone();
@@ -227,7 +225,7 @@ async fn main() -> anyhow::Result<()> {
                 gmail_client_inbox_sync,
                 auth_service_client_inbox_sync,
                 redis_client_inbox_sync,
-                macro_notify_client_inbox_sync,
+                notification_ingress_service_inbox_sync,
                 sfs_client_inbox_sync,
                 connection_gateway_client_inbox_sync,
                 dss_client_inbox_sync,
@@ -250,7 +248,7 @@ async fn main() -> anyhow::Result<()> {
         let gmail_client_inbox_sync = gmail_client.clone();
         let auth_service_client_inbox_sync = auth_service_client.clone();
         let redis_client_inbox_sync = redis_client.clone();
-        let macro_notify_client_inbox_sync = macro_notify_client.clone();
+        let notification_ingress_service_inbox_sync = notification_ingress_service.clone();
         let sfs_client_inbox_sync = sfs_client.clone();
         let connection_gateway_client_inbox_sync = connection_gateway_client.clone();
         let dss_client_inbox_sync = dss_client.clone();
@@ -263,7 +261,7 @@ async fn main() -> anyhow::Result<()> {
                 gmail_client_inbox_sync,
                 auth_service_client_inbox_sync,
                 redis_client_inbox_sync,
-                macro_notify_client_inbox_sync,
+                notification_ingress_service_inbox_sync,
                 sfs_client_inbox_sync,
                 connection_gateway_client_inbox_sync,
                 dss_client_inbox_sync,
@@ -276,7 +274,7 @@ async fn main() -> anyhow::Result<()> {
     }
     tracing::info!(
         num_workers = config.inbox_sync_queue_workers,
-        "inbox_sync workers started"
+        "inbox_sync retry workers started"
     );
 
     // backfill user emails upon signup
@@ -286,7 +284,7 @@ async fn main() -> anyhow::Result<()> {
         let gmail_client_backfill = gmail_client.clone();
         let auth_service_client_backfill = auth_service_client.clone();
         let redis_client_backfill = redis_client.clone();
-        let macro_notify_client_backfill = macro_notify_client.clone();
+        let notification_ingress_service_backfill = notification_ingress_service.clone();
         let sfs_client_backfill = sfs_client.clone();
         let connection_gateway_client_backfill = connection_gateway_client.clone();
         let dss_client_backfill = dss_client.clone();
@@ -299,7 +297,7 @@ async fn main() -> anyhow::Result<()> {
                 gmail_client_backfill,
                 auth_service_client_backfill,
                 redis_client_backfill,
-                macro_notify_client_backfill,
+                notification_ingress_service_backfill,
                 sfs_client_backfill,
                 connection_gateway_client_backfill,
                 dss_client_backfill,
@@ -370,6 +368,21 @@ async fn main() -> anyhow::Result<()> {
             num_workers = config.sfs_uploader_workers,
             "sfs uploader workers started"
         );
+    }
+
+    if cfg!(feature = "sfs_delete") {
+        let db_sfs_delete = db.clone();
+        let sfs_client_sfs_delete = sfs_client.clone();
+        // delete orphaned sfs attachments
+        tokio::spawn(async move {
+            email_service::pubsub::sfs_deleter::worker::run_worker(
+                sfs_delete_worker,
+                db_sfs_delete,
+                sfs_client_sfs_delete,
+            )
+            .await;
+        });
+        tracing::info!("sfs delete worker started");
     }
 
     tracing::info!("All workers started successfully");

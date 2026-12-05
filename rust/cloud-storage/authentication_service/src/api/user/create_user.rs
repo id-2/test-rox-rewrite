@@ -83,12 +83,13 @@ pub async fn handler(
 
     ctx.auth_client
         .create_user(
-            authentication_service::service::fusionauth_client::user::create::User {
+            fusionauth::user::create::User {
                 email: email.into(),
                 password: req.password.into(),
                 username: Some(req.username.into()),
             },
             false,
+            &ip_context.client_ip,
         )
         .await
         .map_err(|e| {

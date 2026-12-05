@@ -5,9 +5,9 @@ pub mod create_user_chat;
 pub mod delete_chat;
 pub mod get_chat;
 pub mod get_chat_permissions;
-pub mod get_chats;
 pub mod patch_chat;
 pub mod revert_delete_chat;
+pub mod tool;
 
 use super::context::ApiContext;
 use axum::{
@@ -42,7 +42,7 @@ pub fn router(state: ApiContext) -> Router<ApiContext> {
             ),
         )
         .route(
-            "/:chat_id/copy",
+            "/{chat_id}/copy",
             post(copy_chat::copy_chat_handler).layer(
                 ServiceBuilder::new()
                     .layer(axum::middleware::from_fn(
@@ -52,18 +52,12 @@ pub fn router(state: ApiContext) -> Router<ApiContext> {
             ),
         )
         .route(
-            "/",
-            get(get_chats::get_chats_handler).layer(ServiceBuilder::new().layer(
-                axum::middleware::from_fn(macro_middleware::auth::ensure_user_exists::handler),
-            )),
-        )
-        .route(
-            "/:chat_id",
+            "/{chat_id}",
             get(get_chat::get_chat_handler)
                 .layer(ServiceBuilder::new().layer(ensure_chat_exists.clone())),
         )
         .route(
-            "/:chat_id/revert_delete",
+            "/{chat_id}/revert_delete",
             put(revert_delete_chat::handler).layer(
                 ServiceBuilder::new()
                     .layer(axum::middleware::from_fn(
@@ -73,7 +67,7 @@ pub fn router(state: ApiContext) -> Router<ApiContext> {
             ),
         )
         .route(
-            "/:chat_id",
+            "/{chat_id}",
             delete(delete_chat::delete_chat_handler).layer(
                 ServiceBuilder::new()
                     .layer(axum::middleware::from_fn(
@@ -83,7 +77,7 @@ pub fn router(state: ApiContext) -> Router<ApiContext> {
             ),
         )
         .route(
-            "/:chat_id/permanent",
+            "/{chat_id}/permanent",
             delete(delete_chat::permanently_delete_chat_handler).layer(
                 ServiceBuilder::new()
                     .layer(axum::middleware::from_fn(
@@ -93,7 +87,7 @@ pub fn router(state: ApiContext) -> Router<ApiContext> {
             ),
         )
         .route(
-            "/:chat_id",
+            "/{chat_id}",
             patch(patch_chat::patch_chat_handler).layer(
                 ServiceBuilder::new()
                     .layer(axum::middleware::from_fn(
@@ -103,7 +97,7 @@ pub fn router(state: ApiContext) -> Router<ApiContext> {
             ),
         )
         .route(
-            "/:chat_id/permissions",
+            "/{chat_id}/permissions",
             get(get_chat_permissions::get_chat_permissions_handler).layer(
                 ServiceBuilder::new()
                     .layer(axum::middleware::from_fn(
@@ -112,8 +106,18 @@ pub fn router(state: ApiContext) -> Router<ApiContext> {
                     .layer(ensure_chat_exists.clone()),
             ),
         )
+        .nest(
+            "/{chat_id}/tool",
+            tool::router().layer(
+                ServiceBuilder::new()
+                    .layer(axum::middleware::from_fn(
+                        macro_middleware::auth::ensure_user_exists::handler,
+                    ))
+                    .layer(ensure_chat_exists.clone()),
+            ),
+        )
         .route(
-            "/history/:chat_id",
+            "/history/{chat_id}",
             get(chat_history::get_chat_history_handler).layer(
                 ServiceBuilder::new()
                     .layer(axum::middleware::from_fn(

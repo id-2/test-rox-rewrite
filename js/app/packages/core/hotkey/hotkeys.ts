@@ -22,7 +22,9 @@ import {
   setPressedKeys,
 } from './state';
 import {
+  HOTKEY_PRIORITY_DEFAULT,
   type HotkeyCommand,
+  type HotkeyGroup,
   type HotkeyRegistrationOptions,
   isBaseKeyboardValue,
   type KeypressContext,
@@ -37,6 +39,7 @@ import {
   getScopeId,
   normalizeEventKeyPress,
   registerScope,
+  removeCommandsFromTokenMap,
   removeScope,
   runCommand,
 } from './utils';
@@ -111,22 +114,32 @@ export function registerHotkey(
     keyDownHandler,
     keyUpHandler,
     activateCommandScope,
+    activateCommandScopeId: providedCommandScopeId,
     runWithInputFocused,
     hotkeyToken,
     displayPriority,
+    handlerPriority,
+    registrationType = 'override',
     hide,
     icon,
     tags,
     shouldReturnFocusOnClose,
   } = args;
 
+  const noopDisposer: RegisterHotkeyReturn = {
+    dispose: () => {},
+    withGroup: (group) => {
+      group.add(noopDisposer);
+      return noopDisposer;
+    },
+  };
+
   if (!scopeId) {
     logger.error('Scope ID is required for hotkey registration.', {
       error: new Error('No scope ID provided'),
       scopeId,
     });
-    // Return a no-op disposer
-    return { dispose: () => {} };
+    return noopDisposer;
   }
   const scopeNode = hotkeyScopeTree.get(scopeId);
   if (!scopeNode) {
@@ -134,7 +147,7 @@ export function registerHotkey(
       error: new Error('Scope ID not found'),
       scopeId,
     });
-    return { dispose: () => {} };
+    return noopDisposer;
   }
 
   // Convert single hotkey to array for consistent handling
@@ -167,7 +180,26 @@ export function registerHotkey(
   }
 
   let commandScopeId: string | undefined;
-  if (activateCommandScope) {
+  // If a specific command scope ID is provided, use it instead of creating a new one
+  if (providedCommandScopeId) {
+    const existingScope = hotkeyScopeTree.get(providedCommandScopeId);
+    if (!existingScope) {
+      logger.error('Provided command scope ID not found.', {
+        error: new Error('Provided command scope ID not found'),
+        providedCommandScopeId,
+      });
+      return noopDisposer;
+    }
+    if (existingScope.type !== 'command') {
+      logger.error('Provided scope is not a command scope.', {
+        error: new Error('Provided scope is not a command scope'),
+        providedCommandScopeId,
+        scopeType: existingScope.type,
+      });
+      return noopDisposer;
+    }
+    commandScopeId = providedCommandScopeId;
+  } else if (activateCommandScope) {
     commandScopeId = getScopeId('command-scope-' + scopeId);
     // When a command scope is registered, its parent scope is set as the scopeId of the registered hotkey. It will be registered as a child of that scope. When the command scope is activated, its parent scope will get set to whatever scope is active where it was called, so that when the command scope is deactivated, it willl return to the correct scope.
     registerScope({
@@ -189,24 +221,28 @@ export function registerHotkey(
     activateCommandScopeId: commandScopeId,
     runWithInputFocused: runWithInputFocused ?? false,
     displayPriority: displayPriority ?? 0,
+    handlerPriority: handlerPriority ?? HOTKEY_PRIORITY_DEFAULT,
     hide,
     icon,
     tags,
     shouldReturnFocusOnClose,
   };
 
-  // Check for existing hotkeys in the scope
-  hotkeys?.forEach((h) => {
-    if (scopeNode.hotkeyCommands.has(h)) {
-      logger.log(
-        `Hotkey ${h} already registered in scope ${scopeId}. Previous hotkey is being overwritten.`,
-        {
-          level: 'warn',
-          error: new Error('Hotkey already registered in scope'),
-        }
-      );
-    }
-  });
+  // Check for existing hotkeys in the scope and warn if overriding
+  if (registrationType === 'override') {
+    hotkeys?.forEach((h) => {
+      const existingHandlers = scopeNode.hotkeyCommands.get(h);
+      if (existingHandlers && existingHandlers.length > 0) {
+        logger.log(
+          `Hotkey ${h} already registered in scope ${scopeId}. Previous hotkey is being overwritten.`,
+          {
+            level: 'warn',
+            error: new Error('Hotkey already registered in scope'),
+          }
+        );
+      }
+    });
+  }
 
   if (hotkeyToken) {
     setHotkeyTokenMap((prev) => {
@@ -221,7 +257,13 @@ export function registerHotkey(
     // Register each hotkey with the same command
     if (hotkeys) {
       hotkeys.forEach((h) => {
-        scopeNode.hotkeyCommands.set(h, command);
+        const existingHandlers = scopeNode.hotkeyCommands.get(h) || [];
+        if (registrationType === 'add') {
+          scopeNode.hotkeyCommands.set(h, [...existingHandlers, command]);
+        } else {
+          // Override: replace with single-element array
+          scopeNode.hotkeyCommands.set(h, [command]);
+        }
       });
     } else {
       scopeNode.unkeyedCommands.push(command);
@@ -233,38 +275,101 @@ export function registerHotkey(
     dispose: () => {
       // Remove from hotkey token map if it exists
       if (hotkeyToken) {
-        setHotkeyTokenMap((prev) => {
-          const newMap = new Map(prev);
-          const existingCommands = newMap.get(hotkeyToken) || [];
-          const newCommands = existingCommands.filter(
-            (c) => c.scopeId !== scopeId
-          );
-          if (newCommands.length > 0) {
-            newMap.set(hotkeyToken, newCommands);
-          } else {
-            newMap.delete(hotkeyToken);
-          }
-          return newMap;
-        });
+        setHotkeyTokenMap((prev) =>
+          removeCommandsFromTokenMap(prev, [command])
+        );
       }
 
-      // Remove hotkeys from scope
+      // Remove this specific command from scope's hotkey handlers
       const scope = hotkeyScopeTree.get(scopeId);
       if (scope && hotkeys) {
         hotkeys.forEach((h) => {
-          scope.hotkeyCommands.delete(h);
+          const existingHandlers = scope.hotkeyCommands.get(h);
+          if (existingHandlers) {
+            const newHandlers = existingHandlers.filter((c) => c !== command);
+            if (newHandlers.length > 0) {
+              scope.hotkeyCommands.set(h, newHandlers);
+            } else {
+              scope.hotkeyCommands.delete(h);
+            }
+          }
         });
       }
 
-      // Remove command scope if it was created
-      if (commandScopeId) {
+      // Remove command scope only if we created it (not if we're using a shared one)
+      if (commandScopeId && !providedCommandScopeId) {
         removeScope(commandScopeId);
       }
     },
     commandScopeId,
+    withGroup: (group) => {
+      group.add(disposer);
+      return disposer;
+    },
   };
 
   return disposer;
+}
+
+/**
+ * Creates a group for collecting hotkey registrations and disposing them all at once.
+ *
+ * @returns A group object with `add` and `dispose` methods
+ *
+ * @example
+ * ```tsx
+ * const group = createHotkeyGroup();
+ *
+ * // Add registrations using group.add()
+ * group.add(registerHotkey({
+ *   scopeId: 'my-scope',
+ *   description: 'Delete item',
+ *   hotkey: 'delete',
+ *   keyDownHandler: () => true,
+ * }));
+ *
+ * // Or use .withGroup() on the registration
+ * registerHotkey({
+ *   scopeId: 'my-scope',
+ *   description: 'Copy item',
+ *   hotkey: 'cmd+c',
+ *   keyDownHandler: () => true,
+ * }).withGroup(group);
+ *
+ * // Access commandScopeId naturally
+ * const { commandScopeId } = group.add(registerHotkey({
+ *   scopeId: 'my-scope',
+ *   description: 'Open menu',
+ *   hotkey: 'cmd+k',
+ *   activateCommandScope: true,
+ *   keyDownHandler: () => true,
+ * }));
+ *
+ * group.add(registerHotkey({
+ *   scopeId: commandScopeId,
+ *   description: 'Menu option',
+ *   hotkey: '1',
+ *   keyDownHandler: () => true,
+ * }));
+ *
+ * // Dispose all at once
+ * onCleanup(() => group.dispose());
+ * ```
+ */
+export function createHotkeyGroup(): HotkeyGroup {
+  const registrations: RegisterHotkeyReturn[] = [];
+
+  return {
+    add: <T extends RegisterHotkeyReturn>(registration: T): T => {
+      registrations.push(registration);
+      return registration;
+    },
+    dispose: () => {
+      for (const registration of registrations) {
+        registration.dispose();
+      }
+    },
+  };
 }
 
 // Variables for tracking event propagation
@@ -362,7 +467,6 @@ export function useHotkeyDOMScope(
     }
     if (DOMScope?.type === 'dom') {
       DOMScope.parentScopeId = parentScopeId;
-      DOMScope.element = el;
     }
 
     el.addEventListener('focusin', handleFocusIn);
@@ -524,16 +628,36 @@ export function useHotKeyRoot() {
     let commandScopeActivated = false;
 
     while (scopeNode) {
-      const command = scopeNode.hotkeyCommands.get(pressedKeysString);
-      if (command && (command.runWithInputFocused || !isEditableFocused)) {
-        const result = runCommand(
-          command,
-          e,
-          pressedKeysString,
-          scopeNode.scopeId
+      const commands = scopeNode.hotkeyCommands.get(pressedKeysString);
+      if (commands && commands.length > 0) {
+        // Sort commands by handlerPriority (higher priority first)
+        const sortedCommands = [...commands].sort(
+          (a, b) => (b.handlerPriority ?? 0) - (a.handlerPriority ?? 0)
         );
-        commandCaptured = result.commandCaptured;
-        commandScopeActivated = result.commandScopeActivated;
+
+        // Run handlers in priority order
+        for (const command of sortedCommands) {
+          if (command.runWithInputFocused || !isEditableFocused) {
+            const result = runCommand(
+              command,
+              e,
+              pressedKeysString,
+              scopeNode.scopeId
+            );
+
+            if (result.commandCaptured) {
+              commandCaptured = result.commandCaptured;
+            }
+            if (result.commandScopeActivated) {
+              commandScopeActivated = true;
+            }
+
+            // stops running handlers up the scope and laterally
+            if (result.stopPropagation) {
+              break;
+            }
+          }
+        }
       }
 
       if (

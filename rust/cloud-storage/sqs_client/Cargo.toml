@@ -18,15 +18,17 @@ default = [
   "gmail",
   "organization_retention",
   "search",
+  "sfs_delete",
   "sfs_uploader",
   "upload_extractor",
 ]
 document = []
 document_text_extractor = []
-email = ["model", "models_email"]
+email = ["uuid", "models_email", "dep:email"]
 gmail = ["model", "uuid"]
 organization_retention = []
 search = ["chrono", "model", "models_opensearch", "uuid", "futures"]
+sfs_delete = []
 sfs_uploader = []
 upload_extractor = []
 
@@ -34,6 +36,7 @@ upload_extractor = []
 anyhow = { workspace = true }
 aws-sdk-sqs = { workspace = true }
 chrono = { workspace = true, optional = true }
+email = { path = "../email", features = ["ports"], optional = true }
 model = { path = "../model", optional = true }
 models_email = { path = "../models_email", optional = true }
 serde = { workspace = true }

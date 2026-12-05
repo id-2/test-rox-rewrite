@@ -1,52 +1,47 @@
-import { useGlobalBlockOrchestrator } from '@app/component/GlobalAppState';
-import { PreviewPanel } from '@app/component/PreviewPanel';
+import { useMaybePreviewPanel } from '@app/component/PreviewPanel';
 import { SplitPanelContext } from '@app/component/split-layout/context';
 import { useSplitPanelOrThrow } from '@app/component/split-layout/layoutUtils';
-import { UnifiedListView } from '@app/component/UnifiedListView';
-import { PROJECT_VIEWCONFIG_BASE } from '@app/component/ViewConfig';
-import { playSound } from '@app/util/sound';
 import { getIsSpecialProject } from '@block-project/isSpecial';
 import { useBlockId } from '@core/block';
 import { DocumentBlockContainer } from '@core/component/DocumentBlockContainer';
+import { useBlockEntityCommands } from '@app/component/next-soup/actions';
+import { FileDropOverlay } from '@core/component/FileDropOverlay';
 import { ENABLE_PROJECT_VIEW_PREVIEW } from '@core/constant/featureFlags';
 import { fileFolderDrop } from '@core/directive/fileFolderDrop';
 import { fileSelector } from '@core/directive/fileSelector';
-import { registerHotkey } from '@core/hotkey/hotkeys';
+import { registerHotkey, useHotkeyDOMScope } from '@core/hotkey/hotkeys';
 import { TOKENS } from '@core/hotkey/tokens';
 import {
   handleFileFolderDrop,
   type UploadInput,
   uploadFiles,
 } from '@core/util/upload';
-import {
-  queryKeys,
-  useQueryClient as useEntityQueryClient,
-} from '@macro-entity';
-import Files from '@phosphor-icons/core/duotone/files-duotone.svg?component-solid';
+import { refetchSoupEntity } from '@queries/soup/cache';
 import { refetchResources } from '@service-storage/util/refetchResources';
 import { toast } from 'core/component/Toast/Toast';
-import {
-  type Component,
-  createMemo,
-  createRenderEffect,
-  createSignal,
-  onCleanup,
-  Show,
-  untrack,
-} from 'solid-js';
-import { projectBlockDataSignal } from '../signal/projectBlockData';
+import { type Component, createSignal, Show } from 'solid-js';
+import { ModalsProvider } from './ModalsProvider';
 import { TopBar } from './TopBar';
+import { SoupContextProvider } from '@app/component/next-soup/soup-context';
+import {
+  createSoupState,
+  type SoupState,
+} from '@app/component/next-soup/create-soup-state';
+import { SoupViewContextProvider } from '@app/component/next-soup/soup-view/soup-view-context';
+import { SoupViewList } from '@app/component/next-soup/soup-view/soup-view';
+import { NIL_UUID } from '@app/component/next-soup/filters/query-filters';
 
 // HACK: prevent lint error on custom directive
 false && fileFolderDrop;
 false && fileSelector;
 
+const PROJECT_ENTITY_TYPES = ['document', 'task', 'chat', 'project', 'email'];
+
 const Block: Component = () => {
+  useBlockEntityCommands();
   const [isDragging, setIsDragging] = createSignal(false);
   const projectId = useBlockId();
   const isSpecialProject = getIsSpecialProject(projectId);
-  const name = () => projectBlockDataSignal()?.projectMetadata.name;
-  const entityQueryClient = useEntityQueryClient();
 
   const handleFileUpload = async (files: UploadInput[]) => {
     if (files.length === 0) return;
@@ -64,12 +59,14 @@ const Block: Component = () => {
 
       const uploads = results.filter((result) => !result.failed);
 
-      // show documents that were immediately uploaded
+      // refetch successfully uploaded documents into soup
       const successfulUploads = uploads.filter((result) => !result.pending);
+      for (const upload of successfulUploads) {
+        if (upload.type === 'document') {
+          refetchSoupEntity(upload.documentId, 'document');
+        }
+      }
       if (successfulUploads.length > 0) {
-        entityQueryClient.invalidateQueries({
-          queryKey: queryKeys.all.dss,
-        });
         refetchResources();
       }
 
@@ -79,10 +76,12 @@ const Block: Component = () => {
         .filter((result) => result.type === 'folder')
         .map((result) => result.projectId);
       if (pendingFolderUploads.length > 0) {
-        await Promise.all(pendingFolderUploads);
-        entityQueryClient.invalidateQueries({
-          queryKey: queryKeys.all.dss,
-        });
+        const resolved = await Promise.all(pendingFolderUploads);
+        for (const projectId of resolved) {
+          if (projectId) {
+            refetchSoupEntity(projectId, 'project');
+          }
+        }
         refetchResources();
       }
     } catch (error) {
@@ -91,27 +90,19 @@ const Block: Component = () => {
     }
   };
 
-  const orchestrator = useGlobalBlockOrchestrator();
-  const splitPanelContext = useSplitPanelOrThrow();
-  const {
-    selectedView,
-    setSelectedView,
-    setViewDataStore,
-    isRenderedFromPreview,
-    viewsDataStore: viewsData,
-  } = splitPanelContext.soupContext;
-  const [preview, setPreview] = splitPanelContext.previewState;
-  const view = createMemo(() => viewsData[selectedView()]);
-  const selectedEntity = () => view().selectedEntity;
+  const previewPanel = useMaybePreviewPanel();
 
-  if (!isRenderedFromPreview) {
+  const splitPanelContext = useSplitPanelOrThrow();
+
+  const [preview, setPreview] = splitPanelContext.previewState;
+
+  if (!previewPanel) {
     registerHotkey({
-      hotkey: ['p'],
+      hotkey: ['space'],
       scopeId: splitPanelContext.splitHotkeyScope,
       description: 'Toggle Preview',
       hotkeyToken: TOKENS.unifiedList.togglePreview,
       keyDownHandler: () => {
-        playSound('open');
         setPreview((prev) => !prev);
         return true;
       },
@@ -119,31 +110,23 @@ const Block: Component = () => {
     });
   }
 
-  createRenderEffect(() => {
-    const previousView = untrack(selectedView);
-
-    setSelectedView(projectId);
-
-    setViewDataStore(projectId, {
-      ...PROJECT_VIEWCONFIG_BASE,
-      id: projectId,
-      view: name() ?? 'folder',
-      multiSelectEntities: [],
-      filters: {
-        ...PROJECT_VIEWCONFIG_BASE.filters,
-        projectFilter: projectId,
+  const projectSoup = createSoupState({
+    initialFilters: ['project-content'],
+    filterConfigs: [
+      {
+        id: 'project-content',
+        predicate: (entity) => PROJECT_ENTITY_TYPES.includes(entity.type),
       },
-    });
-
-    onCleanup(() => {
-      setSelectedView(previousView);
-      setViewDataStore(projectId, undefined);
-    });
+    ],
+    filterGroups: [],
   });
+
+  const [attachHotkeys, projectViewScope] = useHotkeyDOMScope('project-view');
 
   return (
     <DocumentBlockContainer>
       <div
+        ref={attachHotkeys}
         class="w-full h-full bg-panel flex flex-col relative"
         use:fileFolderDrop={{
           onDragStart: () => setIsDragging(true),
@@ -154,40 +137,73 @@ const Block: Component = () => {
           disabled: isSpecialProject,
         }}
       >
-        <Show when={isDragging() && !isSpecialProject}>
-          <div class="hidden sm:flex flex-col absolute top-0 left-0 w-full h-full backdrop-blur-sm bg-accent/10 items-center justify-center space-y-3 z-3">
-            <Files class="w-[80px] h-[80px] text-ink" />
-            <h3 class="text-2xl font-semibold text-ink">
-              Upload to {name() ?? 'folder'}
-            </h3>
-            <p class="text-sm text-ink-muted">
-              Drop files or folders here to upload
-            </p>
-          </div>
-        </Show>
-        <TopBar />
-        <Show when={ENABLE_PROJECT_VIEW_PREVIEW} fallback={<UnifiedListView />}>
-          <div class="flex size-full">
-            <SplitPanelContext.Provider
-              value={{
-                ...splitPanelContext,
-                halfSplitState: () =>
-                  preview() ? { side: 'left', percentage: 30 } : undefined,
-              }}
-            >
-              <UnifiedListView hideToolbar={isRenderedFromPreview} />
-            </SplitPanelContext.Provider>
-            <Show when={preview()}>
-              <PreviewPanel
-                selectedEntity={selectedEntity()}
-                orchestrator={orchestrator}
-                splitPanelContext={splitPanelContext}
+        <ModalsProvider>
+          <Show when={isDragging() && !isSpecialProject}>
+            <FileDropOverlay>Upload to this folder</FileDropOverlay>
+          </Show>
+          <TopBar />
+          <Show
+            when={ENABLE_PROJECT_VIEW_PREVIEW}
+            fallback={
+              <ProjectEntityList
+                projectId={projectId}
+                soup={projectSoup}
+                scopeId={projectViewScope}
               />
-            </Show>
-          </div>
-        </Show>
+            }
+          >
+            <div class="flex size-full">
+              <SplitPanelContext.Provider
+                value={{
+                  ...splitPanelContext,
+                  halfSplitState: () =>
+                    preview() ? { side: 'left', percentage: 30 } : undefined,
+                }}
+              >
+                <ProjectEntityList
+                  projectId={projectId}
+                  soup={projectSoup}
+                  scopeId={projectViewScope}
+                />
+              </SplitPanelContext.Provider>
+            </div>
+          </Show>
+        </ModalsProvider>
       </div>
     </DocumentBlockContainer>
+  );
+};
+
+const ProjectEntityList = (props: {
+  scopeId: string;
+  projectId: string;
+  soup: SoupState;
+}) => {
+  return (
+    <SoupContextProvider soup={props.soup}>
+      <SoupViewContextProvider
+        soup={props.soup}
+        queryFilters={{
+          channel_filters: {
+            channel_ids: [NIL_UUID],
+          },
+          chat_filters: {
+            project_ids: [props.projectId],
+          },
+          project_filters: {
+            project_ids: [props.projectId],
+          },
+          document_filters: {
+            project_ids: [props.projectId],
+          },
+          email_filters: {
+            project_ids: [props.projectId],
+          },
+        }}
+      >
+        <SoupViewList customScrollbarHidden={true} scopeId={props.scopeId} />
+      </SoupViewContextProvider>
+    </SoupContextProvider>
   );
 };
 

@@ -1,5 +1,6 @@
-use crate::tool_context::{RequestContext, ToolServiceContext};
-use ai::tool::{AsyncTool, ToolCallError, ToolResult};
+use crate::serde_utils::deserialize_permissive_datetime_opt;
+use crate::tool_context::ToolScribe;
+use ai_toolset::{AsyncTool, RequestContext, ServiceContext, ToolCallError, ToolResult};
 use anyhow::anyhow;
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
@@ -7,8 +8,9 @@ use model::chat::ChatHistory;
 use models_email::email::service::message::ParsedMessage;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use std::sync::Arc;
 
-pub const MAX_MESSAGES: i64 = 300;
+pub const MAX_MESSAGES: i64 = 150;
 
 #[derive(Debug, JsonSchema, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -23,9 +25,6 @@ pub struct ReadResponse {
 #[serde(rename_all = "camelCase")]
 #[serde(tag = "type")]
 pub enum ReadContent {
-    Documents {
-        documents: Vec<DocumentItem>,
-    },
     Channel {
         channel_id: String,
         channel_name: Option<String>,
@@ -53,12 +52,6 @@ pub struct DocumentMetadata {
     pub file_type: Option<String>,
     pub project_id: Option<String>,
     pub deleted: bool,
-}
-
-#[derive(Debug, JsonSchema, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct DocumentItem {
-    pub formatted_document: String,
 }
 
 #[derive(Debug, JsonSchema, Serialize)]
@@ -98,30 +91,30 @@ impl From<ParsedMessage> for EmailMessage {
 #[derive(Debug, JsonSchema, Deserialize, Clone)]
 #[serde(rename_all = "camelCase")]
 #[schemars(
-    description = "Read content by ID(s). Supports reading documents, channels, chats, and emails by their respective IDs. Use this tool when you need to retrieve the full content of a specific item(s).
-    Channel transcripts only include 300 messages. Use 'messages_since' to see messages in a different time window.",
-    title = "Read"
+    description = "Read threaded content by ID(s). Supports reading channels, chats, emails, and projects by their respective IDs. Use this tool when you need to retrieve the full content of a specific item(s). For documents, use ReadContent or ReadMetadata instead.
+    Channel transcripts only include the latest 150 messages. Use 'messages_since' to see messages in a different time window.",
+    title = "ReadThread"
 )]
-pub struct Read {
+pub struct ReadThread {
     #[schemars(
         description = "The type of content to read. Choose based on the type of content you want to retrieve."
     )]
     pub content_type: ContentType,
     #[schemars(
-        description = "ID(s) of the content to read. IMPORTANT: document, channel-message, chat-message, and email-message content types support MULTIPLE ids! For all other content types (channel, chat-thread, email-thread) provide a single id."
+        description = "ID(s) of the content to read. IMPORTANT: channel-message, chat-message, and email-message content types support MULTIPLE ids! For all other content types (channel, chat-thread, email-thread) provide a single id."
     )]
     pub ids: Vec<String>,
     #[schemars(
-        description = "A local datetime of the earliest message to include in a channel transcript ex: 2025-11-25 12:00:09 EST, only applicable to channels"
+        description = "A local datetime of the earliest message to include in a channel transcript following ISO 8601 format, only applicable to channels"
     )]
-    pub messages_since: Option<chrono::DateTime<chrono::Local>>,
+    #[serde(default, deserialize_with = "deserialize_permissive_datetime_opt")]
+    pub messages_since: Option<DateTime<Utc>>,
 }
 
 #[derive(Debug, JsonSchema, Deserialize, Clone, strum::EnumString, strum::Display)]
 #[serde(rename_all = "kebab-case")]
 #[strum(serialize_all = "kebab-case")]
 pub enum ContentType {
-    Document,
     Channel,
     ChannelMessage,
     ChatThread,
@@ -132,16 +125,16 @@ pub enum ContentType {
 }
 
 #[async_trait]
-impl AsyncTool<ToolServiceContext, RequestContext> for Read {
+impl AsyncTool<Arc<ToolScribe>> for ReadThread {
     type Output = ReadResponse;
 
-    #[tracing::instrument(skip_all, fields(user_id=?request_context.user_id), err)]
+    #[tracing::instrument(skip_all, fields(user_id=?(*request_context.user_id).as_ref()), err)]
     async fn call(
         &self,
-        context: ToolServiceContext,
+        scribe: ServiceContext<Arc<ToolScribe>>,
         request_context: RequestContext,
     ) -> ToolResult<Self::Output> {
-        tracing::info!(self=?self, "Read tool params");
+        tracing::info!(self=?self, "ReadThread tool params");
 
         if self.ids.is_empty() {
             return Err(ToolCallError {
@@ -151,19 +144,15 @@ impl AsyncTool<ToolServiceContext, RequestContext> for Read {
         }
 
         let content = match self.content_type {
-            ContentType::Document => self.read_document(&context, &request_context).await?,
-            ContentType::Channel => self.read_channel(&context, &request_context).await?,
+            ContentType::Channel => self.read_channel(&scribe, &request_context).await?,
             ContentType::ChannelMessage => {
-                self.read_channel_message(&context, &request_context)
-                    .await?
+                self.read_channel_message(&scribe, &request_context).await?
             }
-            ContentType::ChatThread => self.read_chat_thread(&context, &request_context).await?,
-            ContentType::ChatMessage => self.read_chat_messages(&context, &request_context).await?,
-            ContentType::EmailThread => self.read_email_thread(&context, &request_context).await?,
-            ContentType::EmailMessage => {
-                self.read_email_message(&context, &request_context).await?
-            }
-            ContentType::Project => self.read_project(&context, &request_context).await?,
+            ContentType::ChatThread => self.read_chat_thread(&scribe, &request_context).await?,
+            ContentType::ChatMessage => self.read_chat_messages(&scribe, &request_context).await?,
+            ContentType::EmailThread => self.read_email_thread(&scribe, &request_context).await?,
+            ContentType::EmailMessage => self.read_email_message(&scribe, &request_context).await?,
+            ContentType::Project => self.read_project(&scribe, &request_context).await?,
         };
 
         let tool_response = ReadResponse { content };
@@ -172,7 +161,7 @@ impl AsyncTool<ToolServiceContext, RequestContext> for Read {
     }
 }
 
-impl Read {
+impl ReadThread {
     fn provide_single_id(&self) -> Result<String, ToolCallError> {
         if self.ids.len() > 1 {
             return Err(ToolCallError {
@@ -188,9 +177,10 @@ impl Read {
         Ok(self.ids[0].clone())
     }
 
+    #[allow(deprecated)]
     async fn read_project(
         &self,
-        context: &ToolServiceContext,
+        scribe: &ToolScribe,
         request_context: &RequestContext,
     ) -> Result<ReadContent, ToolCallError> {
         let id = self.ids.first().ok_or(ToolCallError {
@@ -198,10 +188,9 @@ impl Read {
             internal_error: anyhow!("Bad tool args"),
         })?;
 
-        context
-            .scribe
+        scribe
             .document
-            .fetch_project(id.to_owned(), request_context.jwt_token.clone())
+            .fetch_project(id.to_owned(), (*request_context.jwt).clone())
             .content()
             .await
             .map_err(|err| ToolCallError {
@@ -213,62 +202,21 @@ impl Read {
             })
     }
 
-    async fn read_document(
-        &self,
-        context: &ToolServiceContext,
-        request_context: &RequestContext,
-    ) -> Result<ReadContent, ToolCallError> {
-        let mut documents = Vec::new();
-
-        for id in &self.ids {
-            let document_fetcher = context
-                .scribe
-                .document
-                .fetch_with_auth(id, request_context.jwt_token.clone());
-
-            let document_with_content = match document_fetcher.document_content().await {
-                Ok(doc) => doc,
-                Err(e) => {
-                    tracing::warn!("failed to fetch document {}: {}", id, e);
-                    continue; // Skip failed documents instead of failing the entire request
-                }
-            };
-
-            if let Some(doc) = document_with_content.text_attachment() {
-                documents.push(DocumentItem {
-                    formatted_document: doc.to_string(),
-                });
-            } else {
-                tracing::warn!("Unexpected document type for fetch");
-            }
-        }
-
-        if documents.is_empty() {
-            return Err(ToolCallError {
-                description: "failed to fetch any documents".to_string(),
-                internal_error: anyhow::anyhow!("all document fetches failed"),
-            });
-        }
-
-        Ok(ReadContent::Documents { documents })
-    }
-
+    #[allow(deprecated)]
     async fn read_channel(
         &self,
-        context: &ToolServiceContext,
+        scribe: &ToolScribe,
         request_context: &RequestContext,
     ) -> Result<ReadContent, ToolCallError> {
         let id = self.provide_single_id()?;
 
         let since = self
             .messages_since
-            .map(DateTime::<Utc>::from)
             .unwrap_or_else(|| chrono::Utc::now() - chrono::Duration::days(7));
         // Get channel metadata
-        let metadata = context
-            .scribe
+        let metadata = scribe
             .channel
-            .get_channel_metadata(id.as_str(), Some(&request_context.jwt_token))
+            .get_channel_metadata(id.as_str(), Some(&*request_context.jwt))
             .await
             .map_err(|e| ToolCallError {
                 description: format!("failed to fetch channel metadata: {}", e),
@@ -276,12 +224,11 @@ impl Read {
             })?;
 
         // Get channel transcript
-        let transcript = context
-            .scribe
+        let transcript = scribe
             .channel
             .get_channel_transcript(
                 id.as_str(),
-                Some(&request_context.jwt_token),
+                Some(&*request_context.jwt),
                 Some(since),
                 Some(MAX_MESSAGES),
             )
@@ -298,9 +245,10 @@ impl Read {
         })
     }
 
+    #[allow(deprecated)]
     async fn read_channel_message(
         &self,
-        context: &ToolServiceContext,
+        scribe: &ToolScribe,
         request_context: &RequestContext,
     ) -> Result<ReadContent, ToolCallError> {
         let mut transcripts = Vec::new();
@@ -308,10 +256,9 @@ impl Read {
 
         for id in &self.ids {
             // Get messages with context
-            let transcript = match context
-                .scribe
+            let transcript = match scribe
                 .channel
-                .get_message_with_context(id.as_str(), 0, 0, &request_context.jwt_token)
+                .get_message_with_context(id.as_str(), 0, 0, &request_context.jwt)
                 .await
             {
                 Ok(t) => t,
@@ -353,16 +300,16 @@ impl Read {
         })
     }
 
+    #[allow(deprecated)]
     async fn read_chat_thread(
         &self,
-        context: &ToolServiceContext,
+        scribe: &ToolScribe,
         request_context: &RequestContext,
     ) -> Result<ReadContent, ToolCallError> {
         let id = self.provide_single_id()?;
-        let history = context
-            .scribe
+        let history = scribe
             .chat
-            .get_chat_history(&id, Some(&request_context.jwt_token))
+            .get_chat_history(&id, &request_context.jwt)
             .await
             .map_err(|e| ToolCallError {
                 description: format!("failed to fetch chat thread: {}", e),
@@ -372,17 +319,17 @@ impl Read {
         Ok(ReadContent::Chat { history })
     }
 
+    #[allow(deprecated)]
     async fn read_chat_messages(
         &self,
-        context: &ToolServiceContext,
+        scribe: &ToolScribe,
         request_context: &RequestContext,
     ) -> Result<ReadContent, ToolCallError> {
         let message_ids = &self.ids;
 
-        let history = context
-            .scribe
+        let history = scribe
             .chat
-            .get_chat_history_for_messages(message_ids, Some(&request_context.jwt_token))
+            .get_chat_history_for_messages(message_ids, &request_context.jwt)
             .await
             .map_err(|e| ToolCallError {
                 description: format!("failed to fetch chat messages: {}", e),
@@ -392,16 +339,16 @@ impl Read {
         Ok(ReadContent::Chat { history })
     }
 
+    #[allow(deprecated)]
     async fn read_email_thread(
         &self,
-        context: &ToolServiceContext,
+        scribe: &ToolScribe,
         request_context: &RequestContext,
     ) -> Result<ReadContent, ToolCallError> {
         let id = self.provide_single_id()?;
-        let messages = context
-            .scribe
+        let messages = scribe
             .email
-            .get_email_messages_by_thread_id(&id, 0, 100, Some(&request_context.jwt_token))
+            .get_email_messages_by_thread_id(&id, 0, 100, Some(&*request_context.jwt))
             .await
             .map_err(|e| ToolCallError {
                 description: format!("failed to fetch email thread messages: {}", e),
@@ -418,9 +365,10 @@ impl Read {
         })
     }
 
+    #[allow(deprecated)]
     async fn read_email_message(
         &self,
-        context: &ToolServiceContext,
+        scribe: &ToolScribe,
         request_context: &RequestContext,
     ) -> Result<ReadContent, ToolCallError> {
         let mut email_messages = Vec::new();
@@ -428,10 +376,9 @@ impl Read {
         let mut thread_id = String::new();
 
         for id in &self.ids {
-            let parsed_message = match context
-                .scribe
+            let parsed_message = match scribe
                 .email
-                .get_email_message_by_id(id, Some(&request_context.jwt_token))
+                .get_email_message_by_id(id, Some(&*request_context.jwt))
                 .await
             {
                 Ok(msg) => msg,
@@ -472,14 +419,14 @@ impl Read {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ai::tool::types::tool_object::validate_tool_schema;
-    use ai::{generate_tool_input_schema, generate_tool_output_schema};
+    use ai_toolset::tool_object::validate_tool_schema;
+    use ai_toolset::{generate_tool_input_schema, generate_tool_output_schema};
 
     // run `cargo test -p ai_tools read::tests::print_input_schema -- --nocapture --include-ignored`
     #[test]
     #[ignore = "prints the input schema"]
     fn print_input_schema() {
-        let schema = generate_tool_input_schema!(Read);
+        let schema = generate_tool_input_schema!(ReadThread);
         println!("{}", serde_json::to_string_pretty(&schema).unwrap());
     }
 
@@ -493,15 +440,18 @@ mod tests {
 
     #[test]
     fn test_read_schema_validation() {
-        let schema = generate_tool_input_schema!(Read);
+        let schema = generate_tool_input_schema!(ReadThread);
 
         let result = validate_tool_schema(&schema);
         assert!(result.is_ok(), "{:?}", result);
 
         let (name, description) = result.unwrap();
-        assert_eq!(name, "Read", "Tool name should match the schemars title");
+        assert_eq!(
+            name, "ReadThread",
+            "Tool name should match the schemars title"
+        );
         assert!(
-            description.contains("Read content by ID"),
+            description.contains("Read threaded content by ID"),
             "Description should contain expected text"
         );
     }

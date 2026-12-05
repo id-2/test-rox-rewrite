@@ -1,15 +1,15 @@
 import type { PreviewViewStandardLabel } from '@service-email/generated/schemas';
-import type { ApiPaginatedThreadCursor } from '@service-email/generated/schemas/apiPaginatedThreadCursor';
 import type { PreviewsInboxCursorParams } from '@service-email/generated/schemas/previewsInboxCursorParams';
+import { emailClient } from '@service-email/client';
 import { useInfiniteQuery } from '@tanstack/solid-query';
-import { SERVER_HOSTS } from 'core/constant/servers';
-import { platformFetch } from 'core/util/platformFetch';
+import { isErr } from 'core/util/maybeResult';
 import { type Accessor, createMemo } from 'solid-js';
-import type { EmailEntity } from '../types/entity';
-import { createApiTokenQuery } from './auth';
+import type { EmailEntity } from '@entity';
+import { createApiTokenQuery, withApiTokenRetry } from './auth';
 import { queryKeys } from './key';
+import type { SafeFetchInit } from '@core/util/safeFetch';
 
-export type FetchPaginatedEmailsParams = PreviewsInboxCursorParams & {
+type FetchPaginatedEmailsParams = PreviewsInboxCursorParams & {
   // path parameter
   view: PreviewViewStandardLabel;
 };
@@ -18,27 +18,27 @@ const fetchPaginatedEmails = async ({
   apiToken,
   view,
   ...params
-}: FetchPaginatedEmailsParams & {
-  apiToken?: string;
-}) => {
-  if (!apiToken) throw new Error('No API token provided');
+}: FetchPaginatedEmailsParams & { apiToken: string }) => {
   const Authorization = `Bearer ${apiToken}`;
-
-  const url = new URL(
-    `${SERVER_HOSTS['email-service']}/email/threads/previews/cursor/${view}`
-  );
-  Object.entries(params).forEach(([key, value]) => {
-    if (value) url.searchParams.set(key, value.toString());
-  });
-
-  const response = await platformFetch(url.toString(), {
+  const init: SafeFetchInit = {
     headers: { Authorization },
-  });
-  if (!response.ok)
-    throw new Error('Failed to fetch email', { cause: response });
+  };
 
-  const previews: ApiPaginatedThreadCursor = await response.json();
-  return previews;
+  const result = await emailClient.getPreviews(
+    {
+      view,
+      limit: params.limit,
+      sort_method: params.sort_method,
+      cursor: params.cursor,
+    },
+    init
+  );
+
+  if (isErr(result)) {
+    throw new Error('Failed to fetch email');
+  }
+
+  return result[1];
 };
 
 export function createEmailsInfiniteQuery(
@@ -70,7 +70,9 @@ export function createEmailsInfiniteQuery(
     return {
       queryKey: queryKeys.email({ infinite: true, ...params() }),
       queryFn: ({ pageParam }) =>
-        fetchPaginatedEmails({ apiToken: authQuery.data, ...pageParam }),
+        withApiTokenRetry(authQuery, (apiToken) =>
+          fetchPaginatedEmails({ apiToken, ...pageParam })
+        ),
       initialPageParam: params(),
       getNextPageParam: ({ next_cursor: cursor }) =>
         cursor ? { ...params(), cursor } : undefined,
@@ -86,8 +88,10 @@ export function createEmailsInfiniteQuery(
               ...email,
               type: 'email',
               name: email.name || 'No Subject',
+              createdAt: email.createdAt,
+              updatedAt: email.updatedAt,
               frecencyScore: email.frecencyScore ?? undefined,
-              viewedAt: email.viewedAt ?? undefined,
+              viewedAt: email.viewedAt,
               snippet: email.snippet ?? undefined,
               isImportant: email.isImportant ?? false,
               done: !email.inboxVisible,

@@ -1,13 +1,14 @@
 use crate::messages::get::fetch_messages_metadata;
-use anyhow::Context;
+
 use chrono::{DateTime, Utc};
 use models_email::email::service::message::{is_inbound, is_outbound, is_spam_or_trash};
 use models_email::service;
+use models_email::service::message::is_macro_draft;
 use sqlx::types::Uuid;
 
 /// Updates a thread's metadata
 #[expect(clippy::too_many_arguments, reason = "too annoying to fix right now")]
-#[tracing::instrument(skip(tx), level = "debug")]
+#[tracing::instrument(skip(tx), err)]
 async fn update_db_thread_metadata(
     tx: &mut sqlx::PgConnection,
     thread_id: Uuid,
@@ -41,17 +42,13 @@ async fn update_db_thread_metadata(
         link_id,
     )
     .execute(tx)
-    .await
-    .context(format!(
-        "Failed to update timestamps for thread ID {} with link_id {}",
-        thread_id, link_id
-    ))?;
+    .await?;
 
     Ok(())
 }
 
 // updates a thread's archived status to the passed boolean without performing checks
-#[tracing::instrument(skip(conn))]
+#[tracing::instrument(skip(conn), err)]
 pub async fn update_inbox_visible_status(
     conn: &mut sqlx::PgConnection,
     thread_id: Uuid,
@@ -73,11 +70,7 @@ pub async fn update_inbox_visible_status(
         link_id,
     )
     .execute(conn)
-    .await
-    .context(format!(
-        "Failed to update archived status to {} for thread ID {} with link_id {}",
-        inbox_visible, thread_id, link_id
-    ))?;
+    .await?;
 
     Ok(())
 }
@@ -113,7 +106,7 @@ where
 }
 
 /// Updates a thread's provider_id
-#[tracing::instrument(skip(conn))]
+#[tracing::instrument(skip(conn), err)]
 pub async fn update_thread_provider_id(
     conn: &mut sqlx::PgConnection,
     thread_id: Uuid,
@@ -135,36 +128,42 @@ pub async fn update_thread_provider_id(
         link_id,
     )
     .execute(conn)
-    .await
-    .context(format!(
-        "Failed to update provider_id to '{}' for thread ID {} with link_id {}",
-        provider_id, thread_id, link_id
-    ))?;
+    .await?;
 
     Ok(())
 }
 
 // Updates a thread's metadata (archived status, latest_timestamps)
-#[tracing::instrument(skip(tx), level = "debug")]
+#[tracing::instrument(skip(tx), err)]
 pub async fn update_thread_metadata(
     tx: &mut sqlx::PgConnection,
     thread_db_id: Uuid,
     link_id: Uuid,
 ) -> anyhow::Result<()> {
-    let messages = fetch_messages_metadata(&mut *tx, thread_db_id)
-        .await
-        .context("Failed to get messages for thread")?;
+    let messages = fetch_messages_metadata(&mut *tx, thread_db_id).await?;
 
-    // if any message in the thread has the INBOX label, the thread is visible in the inbox
+    // if any non-sent message in the thread has the INBOX label, the thread is visible in the inbox
     let inbox_visible = messages.iter().any(|message| {
-        message
+        let has_inbox = message
             .labels
             .iter()
-            .any(|label| label.provider_label_id == service::label::system_labels::INBOX)
+            .any(|label| label.provider_label_id == service::label::system_labels::INBOX);
+        let has_sent = message
+            .labels
+            .iter()
+            .any(|label| label.provider_label_id == service::label::system_labels::SENT);
+
+        (has_inbox && !has_sent) || is_macro_draft(message)
     });
 
     // if any message in the thread is unread, the thread is considered unread in the FE
     let is_read = !messages.iter().any(|message| !message.is_read);
+
+    let latest_draft_ts = messages
+        .iter()
+        .filter(|msg| is_macro_draft(msg))
+        .map(|msg| msg.updated_at)
+        .max();
 
     let latest_inbound_timestamp_ts = messages
         .iter()
@@ -172,17 +171,28 @@ pub async fn update_thread_metadata(
         .map(|msg| msg.internal_date_ts)
         .unwrap_or_else(|| None);
 
+    let latest_inbound_or_draft_ts = [latest_inbound_timestamp_ts, latest_draft_ts]
+        .into_iter()
+        .flatten()
+        .max();
+
     let latest_outbound_message_ts = messages
         .iter()
         .find(|msg| is_outbound(msg))
         .map(|msg| msg.internal_date_ts)
         .unwrap_or_else(|| None);
 
-    let latest_non_spam_message_ts = messages
+    // latest non-spam message timestamp is the latest macro draft or provider message
+    let latest_provider_message_ts = messages
         .iter()
         .find(|msg| !is_spam_or_trash(msg))
         .map(|msg| msg.internal_date_ts)
         .unwrap_or_else(|| None);
+
+    let latest_non_spam_message_ts = [latest_provider_message_ts, latest_draft_ts]
+        .into_iter()
+        .flatten()
+        .max();
 
     update_db_thread_metadata(
         &mut *tx,
@@ -190,12 +200,11 @@ pub async fn update_thread_metadata(
         link_id,
         inbox_visible,
         is_read,
-        latest_inbound_timestamp_ts,
+        latest_inbound_or_draft_ts,
         latest_outbound_message_ts,
         latest_non_spam_message_ts,
     )
-    .await
-    .context("Failed to update thread timestamps")?;
+    .await?;
 
     Ok(())
 }
